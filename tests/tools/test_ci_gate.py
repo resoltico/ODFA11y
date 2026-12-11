@@ -116,7 +116,7 @@ def test_parallel_native_tests_still_require_tools_and_reject_worker_crashes() -
     assert commands == (
         [sys.executable, "-m", "pytest", "tests/integration", "-n", "2", "--max-worker-restart=0"],
     )
-    assert "os: [ubuntu-latest, macos-latest, windows-latest]" in integration
+    assert "os: [ubuntu-latest, macos-15, windows-latest]" in integration
 
 
 def test_native_installer_has_a_bounded_step_and_one_checked_path_per_application() -> None:
