@@ -10,7 +10,7 @@
 ### Contributors
 
 - Use uv 0.13.14 and restore the refreshed lockfile for linting, type checking, tests and audits. CI uses Go 1.27.5 and updated setup actions.
-- CI runs full macOS verification on the macOS 15 arm64 hosted image.
+- CI runs full macOS verification on the macOS 15 arm64 hosted image with the refreshed upstream LibreOffice installer checksum.
 
 ## [0.9.0] - 2026-11-17
 
