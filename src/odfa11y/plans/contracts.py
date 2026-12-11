@@ -3,11 +3,10 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, make_dataclass
-from functools import reduce
-from operator import or_
 from typing import Literal, Protocol, cast
 
 from odfa11y.contracts import fields_of, mapping_contract
+from odfa11y.contracts.types import runtime_union
 from odfa11y.decisions import Decision, DecisionKind, DecisionScope
 from odfa11y.decisions.decision import QuestionContext
 from odfa11y.errors import PlanError
@@ -55,11 +54,11 @@ def target_answer(kind: DecisionKind) -> type[object]:
 
 def file_contract(kinds: Mapping[str, DecisionKind]) -> type[PlanFile]:
     tables = {
-        kind.id: reduce(or_, (kind.answer_type, UnansweredDocument))
+        kind.id: runtime_union((kind.answer_type, UnansweredDocument))
         if kind.scope is DecisionScope.DOCUMENT
         else dict.__class_getitem__((
             TargetPath,
-            reduce(or_, (target_answer(kind), UnansweredTarget)),
+            runtime_union((target_answer(kind), UnansweredTarget)),
         ))
         for kind in kinds.values()
     }
@@ -94,7 +93,7 @@ def decision_contract(kinds: Mapping[str, DecisionKind], *, open_decision: bool)
         variants.append(mapping_contract(kind.answer_type.__name__ + "Decision", fields))
     if not variants:
         return mapping_contract("NoDecisions", {})
-    return reduce(or_, variants)
+    return runtime_union(tuple(variants))
 
 
 def to_file(plan: Plan) -> PlanFile:

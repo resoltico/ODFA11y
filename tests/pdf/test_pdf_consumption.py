@@ -75,7 +75,7 @@ def test_extraction_depth_is_a_controlled_failure(tmp_path: Path) -> None:
     path = tmp_path / "deep.pdf"
     writer.write(path)
     assert rules.PDF001.id in {f.rule_id for f in audit_pdfua(path).findings}
-    with pytest.raises(ToolFailure, match="recursion"):
+    with pytest.raises(ToolFailure, match="Cannot extract bounded PDF text"):
         read_snapshot(path)
 
 

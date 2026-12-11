@@ -2,8 +2,6 @@
 """The single catalogue of published result and plan-file contracts."""
 
 from dataclasses import dataclass
-from functools import reduce
-from operator import or_
 from typing import Literal, get_args
 
 from odfa11y.application import (
@@ -19,7 +17,7 @@ from odfa11y.audit.package import PackageMeasurements
 from odfa11y.batch.record import BatchRecord
 from odfa11y.concepts.metadata import DocumentMetadata
 from odfa11y.contracts import JsonObject, mapping_contract, schema_for
-from odfa11y.contracts.types import computed_hints, record_hints, split
+from odfa11y.contracts.types import computed_hints, record_hints, runtime_union, split
 from odfa11y.decisions import Decision, OpenDecision
 from odfa11y.families.chart.audit import ChartMeasurements
 from odfa11y.families.database.audit import DatabaseMeasurements
@@ -118,9 +116,8 @@ def generated_schemas() -> dict[str, JsonObject]:
         | PdfStructureMeasurements
         | ValidationMeasurements
     )
-    findings = reduce(
-        or_,
-        (
+    findings = runtime_union(
+        tuple(
             mapping_contract(
                 rule.id + "Finding",
                 {

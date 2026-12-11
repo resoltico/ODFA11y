@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Action required
+
+- Use lxml 6.2.1 or newer for XML memory-safety fixes (GHSA-59qx-3jjv-x996, GHSA-27mw-m39x-fm32, GHSA-23p9-v872-36p9, GHSA-p8vp-2pg3-qf7w).
+- Use pypdf 7.3.1 or newer for PDF memory-use fixes, including GHSA-q6rc-4jr6-xr5p, GHSA-qhwx-25gm-r8w7 and GHSA-cqgj-xrgp-fjxw.
+
+### Contributors
+
+- Use uv 0.13.14 and restore the refreshed lockfile for linting, type checking, tests and audits. CI uses Go 1.27.5 and updated setup actions.
+
 ## [0.9.0] - 2026-11-17
 
 - Owner-authored code is AGPL-3.0-only; standards keep their terms. Contributions require the commercial-licensing grant in [PROJECT-NOTICE.md](PROJECT-NOTICE.md).
