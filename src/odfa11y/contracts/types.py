@@ -2,10 +2,7 @@
 """Runtime annotation inspection shared by all contract operations."""
 
 import dataclasses
-import types
 from collections.abc import Callable, Mapping
-from functools import reduce
-from operator import or_
 from typing import (
     Annotated,
     Any,
@@ -79,6 +76,12 @@ def record_hints(value_type: object) -> dict[str, object]:
     }
 
 
+def runtime_union(members: tuple[object, ...]) -> object:
+    """Build a union annotation from members supplied at runtime."""
+    constructor = Union
+    return constructor[members]
+
+
 def bind(annotation: object, bindings: Mapping[object, object]) -> object:
     if isinstance(annotation, TypeVar):
         return bindings.get(annotation, object)
@@ -86,8 +89,8 @@ def bind(annotation: object, bindings: Mapping[object, object]) -> object:
     if not origin or not args or origin is Literal:
         return annotation
     values = tuple(bind(value, bindings) for value in args)
-    if origin in (types.UnionType, Union):
-        return reduce(or_, values)
+    if origin is Union:
+        return runtime_union(values)
     if origin is Annotated:
         return Annotated[values]
     return origin[values[0]] if len(values) == 1 else origin[values]
