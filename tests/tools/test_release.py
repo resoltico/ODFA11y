@@ -510,6 +510,7 @@ def test_draft_bundle_refuses_an_existing_destination(
     artifact = directory / "odfa11y.whl"
     original = artifact.read_bytes()
     bundle = tmp_path / "draft"
+    original_link = None
     match collision:
         case "directory":
             bundle.mkdir()
@@ -520,11 +521,12 @@ def test_draft_bundle_refuses_an_existing_destination(
                 bundle.symlink_to(artifact)
             except (OSError, NotImplementedError) as error:
                 pytest.skip(str(error))
+            original_link = bundle.readlink()
     monkeypatch.setattr(release_checks, "qualify", lambda *args, **kwargs: None)
     with pytest.raises(odfa11y.OutputOccupied, match="fresh output directory"):
         check_release(None, directory, qualify_build=True, draft_bundle=bundle)
     assert artifact.read_bytes() == original
     if collision == "directory":
         assert list(bundle.iterdir()) == []
-    if collision == "symlink":
-        assert bundle.readlink() == artifact
+    if original_link is not None:
+        assert bundle.readlink() == original_link
