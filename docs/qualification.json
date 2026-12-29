@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "observed_on": "2026-12-29",
+  "scope": "Separate local qualification records for development artifacts",
+  "published_version": "0.9.0",
+  "development_wheel_sha256": "ca502242b896b203d75c0a98711c21c800ef607201a13dda89d6ab2d3eb861b2",
+  "oci_index_digest": "sha256:617fca7847b39865ed9c15e389c7c3e63f5bd58d53e8ad33c6a6cd4d8181e76e",
+  "wording_followup": {
+    "wheel_sha256": "d6da616540cdfc692a8824ab3a22e38c52087bce51c14a39038accc2d16532f0",
+    "oci_index_digest": null,
+    "scope": "Independently rebuilt wheel, native macOS integration, short Writer wording and real PDF/UA-2 namespace controls; precedes the review-contract cutover"
+  },
+  "review_cutover": {
+    "wheel_sha256": "c43f98f5d04dd439222aac8babcc4b4e935bd5a883b51c5df8aa84793682ca9e",
+    "sdist_sha256": "8957041ea6a714a4c246f4bafa6f03bae592867ce170126521356cfbd8561339",
+    "oci_index_digest": "sha256:3063fdc83469703bc4896cbf79b8ad3ab708335aa448d5f67e919a94e4329ec9",
+    "scope": "Locked source and installed-wheel checks, native macOS UA-2 cutover control, and offline production UA-1 smoke in Linux amd64 emulation with the byte-identical wheel"
+  },
+  "bounded_review_evidence": {
+    "wheel_sha256": "d0c3ca949e03a0a968c60279ae7de787e48b653640cf4091e4ea86ad9b07371b",
+    "sdist_sha256": "8a126117404cd961b654331322ebf9a05386e57a27d94719e09a2082767081b1",
+    "oci_index_digest": "sha256:d0ba4119eddf0e1550a6308ae95808d526d5ad9481f20a4d4b53ce2d932dffdd",
+    "scope": "Writer evidence size and review groups, Chrome disclosure keyboard and accessibility-tree check, native macOS UA-2 cutover, and offline UA-1 smoke with the byte-identical wheel in Linux amd64 emulation"
+  },
+  "invocation_provenance": {
+    "wheel_sha256": "72ac49ae7cc1ccad132f0be6eebe70c969fb4a5caf99871e721c9ba64c1984f6",
+    "sdist_sha256": "85fcb4a0460eca3132c7f22cde9590e664b33abd72eb7e4bb68e2cf0603030d6",
+    "oci_index_digest": "sha256:2099570b6ec0ab7eb334f80f9295b5c67c5d019fa21040ba8333b181afd10633",
+    "scope": "Native macOS Writer locale resume, LibreOffice cache cleanup, UA-2 cutover, private validator output failure and retry, and offline UA-1 smoke with the byte-identical wheel in Linux amd64 emulation"
+  },
+  "native_launcher_context": {
+    "wheel_sha256": "ac6ae022e5471c38484aac838f4556e6b9cb4f3a974c8c2cd3574c8c98257c16",
+    "sdist_sha256": "b527bb608b0bfb2dc15dadc6d00bba38dc736fdb2b452d4b60c0510549a42a3a",
+    "oci_index_digest": "sha256:2733e88d138ee87e8699947a9b88af48fed7b790e3be430033bbec76c52f091b",
+    "scope": "Relative CLI and configuration paths, PATH precedence, captured locale during real native probes and runs, and text and JSON side-output failure on macOS; offline UA-1 smoke in Linux amd64 emulation"
+  },
+  "native_version_probes": {
+    "wheel_sha256": "e0c78ed661bb84f2969db8f139eb562e5dcd0d70e4249645ebae5a4a084ce84b",
+    "sdist_sha256": "1157c38387a21dc2bf774d3ff3457346bf2dc1458dac0acac15d1c78ee4ddaa5",
+    "oci_index_digest": "sha256:627b1ea5e9367a4cdacd4e992e96c247d47c60ad39b4d1c535c367213d2e9899",
+    "scope": "Successful, failed and ambiguous LibreOffice and veraPDF version probes on macOS, real UA-2 validation and cutover, simulated Windows ProductVersion, and offline UA-1 smoke in Linux amd64 emulation"
+  },
+  "validator_stdout": {
+    "wheel_sha256": "a25e2cc4066329eabd326c14a181b4c98724628de1cb11faf3d2e243e0177f82",
+    "sdist_sha256": "79d921d895499f14252f8f2e00dc702d814e1a23e179d284dd433fdc8d401dc7",
+    "oci_index_digest": "sha256:8c8e547c185af9063c48cb30d90e555b7bf3588224f1ab23545c7e42029f9f15",
+    "scope": "Real macOS validator stdout and stderr EOF controls, compliant and noncompliant validation, Writer UA-2 publication gating, and offline UA-1 smoke in Linux amd64 emulation"
+  },
+  "validator_artifact_binding": {
+    "wheel_sha256": "2ebf0730f82e670fa1f14a2ebf9fd3bba978f5e80902c75b0be9bb58e78b6d96",
+    "sdist_sha256": "bedb524fdd1c3ca6bc5998994a6f04a818712319fb019b69d6a609ea7aa848c7",
+    "oci_index_digest": "sha256:31883f917c2ee7e206fe59c682fc6c8e1f84ce2977c9245ff5a08badd12fbf15",
+    "scope": "Real macOS file export with staged PDF guard, offline verification of bound Writer UA-2 report and candidate, mixed-report and changed-candidate refusals, and offline UA-1 smoke in Linux amd64 emulation"
+  },
+  "validator_findings": {
+    "wheel_sha256": "5f5a46bc4ba02c8e8216481a28cb6cbda824380e5023a02018463af15d7fe84d",
+    "sdist_sha256": "bfbc5ea9a94b094e74a6c6d7125daeaa79f64bc93632675687a595ce5696e4ee",
+    "oci_index_digest": "sha256:545cef1d6a919ae0a0841dcf1e90b6c123f74d7cf9ebb50c265f04e4e949bbec",
+    "scope": "Real macOS export and zero-page producer refusal, genuine Writer UA-2 noncompliance and offline detailed finding reconciliation, and offline UA-1 smoke in Linux amd64 emulation"
+  },
+  "sealed_run_ledger": {
+    "wheel_sha256": "953103ffc414bd090cdce4542d95d3d2a77849ee9e5f5fc28b359de8bc7c7711",
+    "sdist_sha256": "e00e1ec846e3aa5221a6eda15316a7fca3961e87dc18e62e922e6aa6fee8ff55",
+    "oci_index_digest": "sha256:1c0a9d2ce50e90149ef9417c87799b35e427bd8887128bc4561db705dc39df21",
+    "scope": "Guarded native acquisition, typed Writer UA-2 evidence and detached-review cutover, sampled veraPDF rule counts, and offline production UA-1 in Linux amd64 emulation with the byte-identical wheel"
+  },
+  "remediation_and_batch_recovery": {
+    "wheel_sha256": "b9047680fd39e78b78fd1446835814f0168f0f92faf0856677ece851b2378ee0",
+    "sdist_sha256": "5d943348a4fb6463cd061b841f2c0e3c944b8bd72e04be39cc821823da50d5a5",
+    "oci_index_digest": "sha256:e53073409a0155f6f19690dfc62556468c30323b2930f4c78f75d758b01c2850",
+    "scope": "Remediation evidence and review cutover, real macOS Writer PDF/UA-2 sealed item recovery without execution after interruption before promotion, and offline PDF/UA-1 production in Linux amd64 emulation"
+  },
+  "remediation_invariants": {
+    "wheel_sha256": "a5291a35bf75e117d93f1fdc44ee95529002b2b64d60949771302bb0920f2e73",
+    "sdist_sha256": "065ab259c80cfe0c3a682328006a71145760793224a2e33b2a16b39a91ab1d25",
+    "oci_index_digest": "sha256:902553c1999bb48f9b605e3e70ccbe1dd4cdc04e1a0a4de9382007a49fa4ee0f",
+    "scope": "Shared decision scope and completed/skipped schema checks, ODF 1.2 to 1.4 source-edition control, macOS Writer PDF/UA-2 recovery and contract refusal, and offline PDF/UA-1 production in Linux amd64 emulation"
+  },
+  "schema_observations": {
+    "wheel_sha256": "10562ae89e09a75a55c5bdc7521be0f92d06cc6ca144c8b20597ebc0f8f8c77b",
+    "sdist_sha256": "9157d89698f7702be6d21a4c3068923d4e2c837494c948592f696c1e6e4f3fc7",
+    "oci_index_digest": "sha256:69bfb861b10fd24324456d95db33b3ad531123966180b0ab89c833dfa0360028",
+    "scope": "Two whole-schema passes for a real Writer title edit, offline rejection of conflicting source totals and candidate editions, native UA-2 staged recovery, and offline UA-1 production in Linux amd64 emulation"
+  },
+  "schema_diagnostics": {
+    "wheel_sha256": "08b850f8b7a638ca2ee40651170e6264b1b17e47238865674384c40a85400cf6",
+    "sdist_sha256": "bf0fc82b8a82b16c02715755f0c0dcac365ae4eca86131872e4299893b3d84b5",
+    "oci_index_digest": "sha256:2325ba99589140e4a95c7e0a475c1073bd1fdd183ebef1ceab448ce28d3051f9",
+    "scope": "Strict and review policy on a real retained Writer schema warning, candidate advisory binding in real Writer PDF/UA-2 production, 72 measured MathML diagnostics with eight samples, and offline PDF/UA-1 production in Linux amd64 emulation"
+  },
+  "concurrent_schema_validation": {
+    "wheel_sha256": "a5d3367ed94cee1f364676dc6b28ea45931c9acc487b4dfef6be7c68564ef894",
+    "sdist_sha256": "da8087239bd1dbdf7977a110361a3488a120a8818004ea109519875ae71ff608",
+    "oci_index_digest": "sha256:944b6f4792108b4bfe716fdc029f4881f57bb8e9e8c45ddbcc8b51ac6323e125",
+    "scope": "Parallel public schema audits and strict Writer runs matched serial observations, native Writer PDF/UA-2 recovery and advisory checks, and offline PDF/UA-1 production in Linux amd64 emulation"
+  },
+  "explicit_architecture_boundaries": {
+    "wheel_sha256": "6ce8ab2fd144f39db89bc0ef5a845ae89f74bd3b2f7169f7acd9e06bb40c90d6",
+    "sdist_sha256": "77d071bed0e73ec54fda241cd78430ae5ecaab85c9cf6450e95e160769bfefa4",
+    "oci_index_digest": "sha256:bdb85015d1b66bb540bb765944d9e1bb1301a59871cbad99194b0caa6583340d",
+    "scope": "Exact production dependency and facade controls, unchanged CLI JSON/SARIF exits and evidence contracts, native macOS integration, and offline production PDF/UA-1 in Linux amd64 emulation"
+  },
+  "config_baseline_commit": "7adda0f",
+  "runtimes": [
+    {
+      "os": "macOS 27.3.1",
+      "arch": "arm64",
+      "python": "3.15.2",
+      "libreoffice": "26.8.4.1",
+      "verapdf": "1.30.4",
+      "scope": "Real native integration and scoped Writer PDF/UA-2 qualification"
+    },
+    {
+      "os": "Debian trixie OCI",
+      "arch": "amd64",
+      "emulated": true,
+      "python": "3.15.2",
+      "libreoffice": "26.8.4.1",
+      "verapdf": "1.30.4",
+      "java": "21.0.13.1",
+      "scope": "Offline production UA-1 smoke using the byte-identical local wheel"
+    }
+  ],
+  "namespace_control": {
+    "specimen_sha256": "abfa2ffabafd9d88d3f632b82779deb15547ffa4c443d324baf5907bcdd73f68",
+    "requested_profile": "ua2",
+    "independent_validator_passed": true,
+    "resolved_paragraph_roles": 1
+  },
+  "contrast_control": {
+    "tagged_ratio": 1.2538626591661473,
+    "untagged_ratio": 1.2538626591661473,
+    "source_and_candidate_reference_ratio": 1.1602304710270739,
+    "required_minimum": 4.5
+  },
+  "writer_trace": {
+    "reviewed_link_preservation": true,
+    "changed_pdf_link_semantics_rejected": true,
+    "ordinary_native_table_with_no_cell_actualtext": "unqualified"
+  },
+  "graphic_style_growth": [
+    {
+      "frames": 100,
+      "style_index_additions": 300,
+      "source_bytes": 18561,
+      "json_bytes": 4190
+    },
+    {
+      "frames": 200,
+      "style_index_additions": 600,
+      "source_bytes": 36461,
+      "json_bytes": 4190
+    },
+    {
+      "frames": 400,
+      "style_index_additions": 1200,
+      "source_bytes": 72261,
+      "json_bytes": 4190
+    },
+    {
+      "frames": 800,
+      "style_index_additions": 2400,
+      "source_bytes": 143861,
+      "json_bytes": 4190
+    },
+    {
+      "frames": 1600,
+      "style_index_additions": 4800,
+      "source_bytes": 289461,
+      "json_bytes": 4193
+    }
+  ],
+  "unqualified": [
+    "Windows native",
+    "native Linux outside emulation",
+    "manual reader and assistive technology",
+    "real PAC session",
+    "ordinary native Writer table trace",
+    "native WTPDF export",
+    "hosted registry promotion"
+  ],
+  "release_gate": {
+    "dependency_audit": "failed",
+    "dependency": "Pillow 13.0.0",
+    "advisory": "CVE-2026-137940",
+    "reported_fix_version": null
+  }
+}

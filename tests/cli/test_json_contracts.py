@@ -7,14 +7,17 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from jsonschema import Draft202012Validator
 
 import odfa11y as api
 from odfa11y.cli import main
+from odfa11y.cli.exit_codes import command_exit
 from odfa11y.cli.parser import build_parser
 from odfa11y.rules import registry as rules
 from tests.batch.test_batch import write_batch_file
 from tests.fixtures.documents import Variant, make_flat, make_package
 from tests.fixtures.native import native_fakes, refusing
+from tests.fixtures.paths import REPOSITORY
 from tests.fixtures.plans import plan_header
 from tests.fixtures.schema import assert_record_schema
 from tests.fixtures.writer import make_minimal_odt
@@ -48,7 +51,7 @@ def test_json_is_exactly_the_result_contract(tmp_path: Path, capsys, command: st
             arguments = [command, str(source)]
         case "plan":
             result = api.plan(source)
-            arguments = [command, str(source)]
+            arguments = [command, "create", str(source)]
         case "remediate":
             result = api.remediate(source, api_dir / "reviewed.odt", plan)
             arguments = [command, str(source), str(cli_dir / "reviewed.odt"), "--plan", str(plan)]
@@ -90,7 +93,9 @@ def test_json_is_exactly_the_result_contract(tmp_path: Path, capsys, command: st
             result = api.doctor(native_tools=native)
             arguments = [command]
     expected = assert_record_schema(result)
-    assert main([*arguments, "--format", "json"], native_tools=native) == result.exit_status
+    assert main([*arguments, "--format", "json"], native_tools=native) == command_exit(
+        result.outcome_kind
+    )
     captured = capsys.readouterr()
     assert json.loads(captured.out) == expected
     assert not captured.err
@@ -133,7 +138,7 @@ def test_every_positional_has_help_and_shared_options_have_one_description() -> 
 def test_unknown_output_format_is_a_usage_error(command: str, tmp_path: Path) -> None:
     required = {
         "audit": ["source.odt"],
-        "plan": ["source.odt"],
+        "plan": ["create", "source.odt"],
         "remediate": ["source.odt", "out.odt", "--plan", "plan.toml"],
         "export": ["source.odt", "out.pdf"],
         "compare": ["a.pdf", "b.pdf"],
@@ -174,7 +179,9 @@ def test_sarif_preflight_happens_before_any_required_native_tool(tmp_path: Path)
         native_fakes(), validator=refusing(calls), locate=refusing(calls), export=refusing(calls)
     )
     with pytest.raises(api.InvalidOption):
-        api.audit(source, validate_pdf=True, sarif=api.SarifOptions(root), native_tools=native)
+        api.audit(
+            source, pdf_target=api.PdfTarget.UA1, sarif=api.SarifOptions(root), native_tools=native
+        )
     with pytest.raises(api.InvalidOption):
         api.compare(source, source, sarif=api.SarifOptions(root), native_tools=native)
     assert not calls
@@ -206,7 +213,12 @@ def test_sarif_failure_keeps_the_specific_reason_without_private_diagnostics(
         == 3
     )
     output = capsys.readouterr()
-    assert not output.out
+    payload = json.loads(output.out)
+    (invocation,) = payload["runs"][0]["invocations"]
+    assert invocation["exitCode"] == 3
+    assert invocation["executionSuccessful"] is False
+    assert "private-person" not in output.out
+    assert "user:secret" not in output.out
     assert "Conversion refused" in output.err
     assert "private-person" not in output.err
     assert "user:secret" not in output.err
@@ -253,7 +265,7 @@ def test_unknown_odf_media_type_retains_public_package_diagnostics(
     assert not result.inputs[0].plannable
     assert rules.ODF006.id in {finding.rule_id for finding in result.reports[0].findings}
     assert result.reports[0].facts
-    assert result.exit_status == 2
+    assert result.outcome_kind == "errors"
     expected = assert_record_schema(result)
     assert main(["audit", str(source), "--format", "json"]) == 2
     assert json.loads(capsys.readouterr().out) == expected
@@ -269,3 +281,25 @@ def test_unrelated_input_remains_a_public_input_failure(tmp_path, capsys, conten
     assert isinstance(result.inputs[0].error, api.DocumentRefusal)
     assert main(["audit", str(source), "--format", "json"]) == 2
     assert json.loads(capsys.readouterr().out) == assert_record_schema(result)
+
+
+def test_missing_audit_tool_has_an_independently_validated_json_envelope(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code = main([
+        "audit",
+        str(tmp_path / "input.pdf"),
+        "--pdf-target",
+        "ua1",
+        "--verapdf",
+        str(tmp_path / "missing-tool"),
+        "--format",
+        "json",
+    ])
+    assert code == 3
+    payload = json.loads(capsys.readouterr().out)
+    schema = REPOSITORY / "src/odfa11y/schemas/invocation-failure.schema.json"
+    Draft202012Validator(json.loads(schema.read_text())).validate(payload)
+    assert payload["error"]["outcome_kind"] == "execution-failure"
+    assert "inputs" not in payload

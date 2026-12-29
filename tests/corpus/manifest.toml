@@ -669,3 +669,15 @@ producer = "Producer not recorded in authoring source"
 schema_violations = 0
 sha256 = "d2f442ab7d9db8cc8e9ed86ebad7ea0b1cb101555bdd7047d4e37f496f2a5781"
 builder = "copy"
+
+[[document]]
+file = "first-run.fodt"
+family = "text"
+purposes = ["installed-sample"]
+producer = "Hand-authored flat ODF"
+odf_version = "1.4"
+rules = ["META001"]
+rules_after_plan = []
+schema_violations = 0
+sha256 = "6b1bc5507a35a68110ca0996f4c21f055ec34787ef1db49a927e45aebb0948dd"
+builder = "bundled"

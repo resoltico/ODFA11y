@@ -3,40 +3,67 @@
 
 import hashlib
 import json
-import os
 import platform
 import sys
 from dataclasses import dataclass, field
 from importlib import metadata
-from typing import Literal
+from typing import Annotated, Literal, get_args
 
-from odfa11y.contracts import JsonProperty, record_dict
-from odfa11y.native.libreoffice import EXPORT_OPTIONS
-from odfa11y.native.tools import Toolchain
+from odfa11y.contracts import JsonProperty, Pattern, record_dict
+from odfa11y.errors import Failure, IoFailure
+from odfa11y.native.libreoffice import pdf_export_options
+from odfa11y.native.tools import NativeLocale, Toolchain
 from odfa11y.odf import Detection, provenance
-from odfa11y.plans import Plan
+from odfa11y.pdf.validation import PdfTarget
+from odfa11y.plans import SOURCE_SHA256_PATTERN, Plan
 from odfa11y.status import (
-    ExitStatus,
     GateFailed,
+    OutcomeKind,
     Passed,
     Profile,
     StageOutcome,
-    combine_statuses,
+    WarningPolicy,
 )
 from odfa11y.version import __version__
 lazy from odfa11y.contracts import JsonObject
 lazy from odfa11y.decisions import Decision
-lazy from odfa11y.families.spec import ReviewItem
 lazy from odfa11y.pdf.structure.fonts import Font
-lazy from odfa11y.plans import PlanHeader
-lazy from odfa11y.plans.fidelity import FidelityPolicy
-lazy from odfa11y.progress import Stage
+lazy from odfa11y.plans import FidelityPolicy, PlanHeader
+lazy from odfa11y.progress import ProgressDeliveryFailure, Stage
 lazy from odfa11y.remediate import RemediationResult
 lazy from odfa11y.report import Report
+lazy from odfa11y.targets import Fingerprint
 
-RECORD_SCHEMA_VERSION = 1
-LOCALE_VARIABLES = ("LANG", "LC_ALL", "LC_MESSAGES")
+RECORD_SCHEMA_VERSION = 2
+MAX_RUN_BYTES = 32 * 1024 * 1024
+CANDIDATE_PDF_NAME = "remediated.pdf"
+VALIDATOR_REPORT_NAME = "verapdf.xml"
+RunContract = Literal["assurance-2026-12-schema-diagnostics"]
+RUN_CONTRACT = get_args(RunContract)[0]
 LIBRARIES = ("lxml", "pillow", "pypdf", "pypdfium2")
+
+
+@dataclass(frozen=True, slots=True)
+class RunProvenance:
+    """Values measured once while preparing the invocation."""
+
+    locale: NativeLocale
+    odfa11y: str
+    python: str
+    platform: str
+    libraries: tuple[tuple[str, str], ...]
+    schemas: tuple[tuple[str, str], ...]
+
+    @classmethod
+    def capture(cls) -> RunProvenance:
+        return cls(
+            NativeLocale.capture(),
+            __version__,
+            sys.version.split()[0],
+            platform.platform(),
+            tuple(_library_versions().items()),
+            tuple((name, entry["sha256"]) for name, entry in provenance().items()),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +83,62 @@ class StageResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ReviewQuestion:
+    """One review instruction bound to a specific artifact role."""
+
+    key: str
+    text: str
+    artifact: Literal["source", "candidate", "pdf"] = "source"
+
+    @JsonProperty
+    def id(self) -> str:
+        return f"{self.artifact}.{self.key}"
+
+
+@dataclass(frozen=True, slots=True)
+class TraceDecision:
+    """Identity of a reviewed answer present in the sealed run's decision list."""
+
+    kind_id: str
+    target: str
+    fingerprint: Fingerprint
+
+
+@dataclass(frozen=True, slots=True)
+class Trace:
+    kind: Literal["figure", "link", "table"]
+    location: str
+    state: Literal["matched", "mismatch", "missing", "ambiguous", "unmeasured"]
+    detail: str
+    page: int | None = None
+    source_location: str | None = None
+    source_values: tuple[str, ...] = ()
+    candidate_values: tuple[str, ...] = ()
+    observed_values: tuple[str, ...] = ()
+    pdf_objects: tuple[int, ...] = ()
+    reviewed: tuple[TraceDecision, ...] = ()
+
+    @property
+    def assessment(
+        self,
+    ) -> Literal["reviewed-change-survived", "observed-preserved", "review-needed"]:
+        if self.state != "matched":
+            return "review-needed"
+        if self.reviewed and self.source_values != self.candidate_values:
+            return "reviewed-change-survived"
+        return "observed-preserved"
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationEvidence:
+    """Exact PDF validated and exact retained report bytes."""
+
+    candidate_sha256: Annotated[str, Pattern(SOURCE_SHA256_PATTERN)]
+    report_sha256: Annotated[str, Pattern(SOURCE_SHA256_PATTERN)]
+    returncode: Literal[0, 1]
+
+
+@dataclass(frozen=True, slots=True)
 class RunRecord:
     """The ordered stage results of a run and the facts that identify it."""
 
@@ -67,26 +150,36 @@ class RunRecord:
     stages: tuple[StageResult, ...] = ()
     toolchain: Toolchain = field(default_factory=Toolchain)
     fonts: dict[str, tuple[Font, ...] | None] = field(default_factory=dict)
-    human_review: tuple[ReviewItem, ...] = ()
+    human_review: tuple[ReviewQuestion, ...] = ()
     plan: PlanHeader | None = None
     decisions: tuple[Decision, ...] = ()
+    warning_policy: WarningPolicy = WarningPolicy.REVIEW
+    pdf_target: PdfTarget = PdfTarget.UA1
+    tool_timeout: float = 120.0
+    batch_binding: str | None = None
+    semantic_trace: tuple[Trace, ...] = ()
+    wall_time: float | None = None
+    evidence_bytes: int | None = None
+    validation_evidence: ValidationEvidence | None = None
+    contract: RunContract = field(default=RUN_CONTRACT, init=False)
+    _provenance: RunProvenance = field(default_factory=RunProvenance.capture, repr=False)
+    _progress_failures: tuple[ProgressDeliveryFailure, ...] = ()
+    _sealed_outcome: OutcomeKind = field(kw_only=True)
+    _sealed_failed_stage: Stage | None = field(kw_only=True)
+
+    @property
+    def progress_failures(self) -> tuple[ProgressDeliveryFailure, ...]:
+        return self._progress_failures
 
     @property
     def strict(self) -> bool:
         """Whether warnings fail the gates."""
-        return self.profile.strict
+        return self.warning_policy.strict
 
     @JsonProperty
     def failed_stage(self) -> Stage | None:
         """The first failed stage, if any."""
-        return next(
-            (
-                stage.name
-                for stage in self.stages
-                if stage.outcome.exit_status(self.strict) != ExitStatus.PASSED
-            ),
-            None,
-        )
+        return self._sealed_failed_stage
 
     @property
     def passed(self) -> bool:
@@ -94,9 +187,9 @@ class RunRecord:
         return self.failed_stage is None
 
     @JsonProperty
-    def exit_status(self) -> ExitStatus:
+    def outcome_kind(self) -> OutcomeKind:
         """Combine execution, usage and finding outcomes by explicit precedence."""
-        return combine_statuses(stage.outcome.exit_status(self.strict) for stage in self.stages)
+        return self._sealed_outcome
 
     @JsonProperty
     def plan_sha256(self) -> str:
@@ -107,6 +200,8 @@ class RunRecord:
             else None,
             "fidelity_policy": self.fidelity_policy.as_dict(),
             "profile": self.profile.value,
+            "pdf_target": self.pdf_target.value,
+            "warning_policy": self.warning_policy.value,
         }
         return hashlib.sha256(json.dumps(plan, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -122,49 +217,110 @@ class RunRecord:
         return record_dict(self)
 
     @JsonProperty
-    def schema_version(self) -> Literal[1]:
+    def schema_version(self) -> Literal[2]:
         """The run record's schema version."""
         return RECORD_SCHEMA_VERSION
 
     @JsonProperty
     def odfa11y(self) -> str:
         """The generator version."""
-        return __version__
+        return self._provenance.odfa11y
 
     @JsonProperty
     def python(self) -> str:
         """The interpreter version."""
-        return sys.version.split()[0]
+        return self._provenance.python
 
     @JsonProperty
     def platform(self) -> str:
         """The execution platform identity."""
-        return platform.platform()
+        return self._provenance.platform
 
     @JsonProperty
     def environment(self) -> dict[str, str | None]:
         """The locale variables affecting native execution."""
-        return {name: os.environ.get(name) for name in LOCALE_VARIABLES}
+        return dict(self._provenance.locale.variables)
 
     @JsonProperty
     def libraries(self) -> dict[str, str]:
         """Installed runtime dependency versions."""
-        return _library_versions()
+        return dict(self._provenance.libraries)
 
     @JsonProperty
     def schemas(self) -> dict[str, str]:
         """Digests of bundled normative schema inputs."""
-        return {name: entry["sha256"] for name, entry in provenance().items()}
+        return dict(self._provenance.schemas)
 
     @JsonProperty
     def export_options(self) -> dict[str, dict[str, str]]:
         """The authoritative LibreOffice export options."""
-        return EXPORT_OPTIONS
+        return pdf_export_options(pdf2=self.pdf_target is PdfTarget.UA2)
 
     @JsonProperty
     def status(self) -> Literal["passed", "failed"]:
         """Whether all required assurance gates passed."""
         return "passed" if self.passed else "failed"
+
+
+@dataclass(frozen=True, slots=True)
+class RunOutputFailure:
+    """A sealed primary run and a failed optional side output."""
+
+    evidence_directory: str
+    evidence_outcome: OutcomeKind
+    private_validator_report: Failure
+    private_output: Literal["unavailable", "write-failed"]
+    evidence_status: Literal["sealed"] = field(default="sealed", init=False)
+    outcome_kind: Literal[OutcomeKind.EXECUTION_FAILURE] = field(
+        default=OutcomeKind.EXECUTION_FAILURE, init=False
+    )
+    kind: Literal["run-output-failure"] = field(default="run-output-failure", init=False)
+    schema_version: Literal[1] = field(default=1, init=False)
+
+    def as_dict(self) -> JsonObject:
+        return record_dict(self)
+
+
+class PrivateValidatorReportError(IoFailure):
+    """The primary run committed before the requested private report failed."""
+
+    code = "private-validator-output-failed"
+
+    def __init__(
+        self, record: RunRecord, directory: str, message: str, *, unavailable: bool = False
+    ) -> None:
+        super().__init__(message)
+        self.record = record
+        self.outcome = RunOutputFailure(
+            directory,
+            record.outcome_kind,
+            self.as_record(),
+            "unavailable" if unavailable else "write-failed",
+        )
+
+
+class SealedRunInterruption(KeyboardInterrupt):
+    """The operation was interrupted after committing the primary evidence."""
+
+    def __init__(self, record: RunRecord, directory: str) -> None:
+        super().__init__("The command was interrupted after sealing evidence.")
+        self.record = record
+        self.outcome = RunInterrupted(directory, record.outcome_kind)
+
+
+@dataclass(frozen=True, slots=True)
+class RunInterrupted:
+    evidence_directory: str
+    evidence_outcome: OutcomeKind
+    evidence_status: Literal["sealed"] = field(default="sealed", init=False)
+    outcome_kind: Literal[OutcomeKind.EXECUTION_FAILURE] = field(
+        default=OutcomeKind.EXECUTION_FAILURE, init=False
+    )
+    kind: Literal["run-interrupted"] = field(default="run-interrupted", init=False)
+    schema_version: Literal[1] = field(default=1, init=False)
+
+    def as_dict(self) -> JsonObject:
+        return record_dict(self)
 
 
 def _library_versions() -> dict[str, str]:

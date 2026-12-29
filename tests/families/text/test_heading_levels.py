@@ -89,7 +89,7 @@ def test_direct_api_rejects_invalid_levels(tmp_path: Path, level: object) -> Non
 def test_duplicate_xml_identity_and_unreviewed_ordinals_are_rejected(tmp_path: Path) -> None:
     doc = OdfDocument.open(make_package(tmp_path, "text", Variant(body=BODY)))
     values = {
-        "plan": {"schema_version": 1, "generator": "test", "source": {"sha256": "0" * 64}},
+        "plan": {"schema_version": 2, "generator": "test", "source": {"sha256": "0" * 64}},
         "decisions": {"heading.level": {"content/heading[2]": {"level": 2}}},
     }
     with pytest.raises(PlanError, match="fingerprint"):
@@ -148,6 +148,37 @@ def test_toml_uses_the_exact_report_target(tmp_path: Path) -> None:
     assert not (tmp_path / "unreviewed.odt").exists()
 
 
-def test_audit_rejects_levels_above_the_supported_range(tmp_path: Path) -> None:
+def test_audit_reviews_levels_above_the_edit_range(tmp_path: Path) -> None:
     source = make_package(tmp_path, "text", Variant(body=BODY.replace('level="4"', 'level="11"')))
-    assert rules.HEADING001.id in {f.rule_id for f in audit_odf(source).findings}
+    findings = {f.rule_id: f.severity.value for f in audit_odf(source).findings}
+    assert rules.HEADING001.id not in findings
+    assert findings[rules.HEADING003.id] == "warning"
+
+
+@pytest.mark.parametrize(
+    ("level", "identifiers"),
+    [
+        ("1", set()),
+        ("2", {"HEADING002"}),
+        ("11", {"HEADING002"}),
+        ("bad", {"HEADING001"}),
+        ("", {"HEADING001"}),
+    ],
+)
+def test_outline_syntax_is_independent_of_the_edit_range(
+    tmp_path: Path, level: str, identifiers: set[str]
+) -> None:
+    attribute = f' text:outline-level="{level}"' if level else ""
+    source = make_flat(
+        tmp_path,
+        "text",
+        Variant(body=f"<office:text><text:h{attribute}>Title</text:h></office:text>"),
+    )
+    findings = {
+        finding.rule_id: finding.severity.value
+        for finding in audit_odf(source, schema=True).findings
+    }
+    assert {rule_id for rule_id in findings if rule_id.startswith("HEADING")} == identifiers
+    if "HEADING002" in identifiers:
+        assert findings["HEADING002"] == "warning"
+        assert not any(rule_id.startswith("SCHEMA") for rule_id in findings)

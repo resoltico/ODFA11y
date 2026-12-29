@@ -10,11 +10,12 @@ import pytest
 
 from odfa11y.batch.record import BatchRecord
 from odfa11y.cli import main
+from odfa11y.cli.exit_codes import command_exit
 from odfa11y.errors import PlanError, ToolFailure
 from odfa11y.report import Report
 from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules
-from odfa11y.status import ExitStatus, Profile, combine_statuses
+from odfa11y.status import OutcomeKind, Profile, combine_statuses
 from tests.fixtures.records import batch_item
 
 
@@ -32,19 +33,18 @@ from tests.fixtures.records import batch_item
 def test_exit_precedence_is_independent_of_numeric_order(
     statuses: list[int], expected: int
 ) -> None:
-    assert combine_statuses(statuses) == expected
-    assert (
-        BatchRecord(
-            profile=Profile.PRODUCTION,
-            items=tuple(batch_item(str(i), status) for i, status in enumerate(statuses)),
-        ).exit_status
-        == expected
+    typed = tuple(OutcomeKind)[0:5]
+    assert command_exit(combine_statuses(typed[n] for n in statuses)) == expected
+    batch = BatchRecord(
+        profile=Profile.PRODUCTION,
+        items=tuple(batch_item(str(i), status) for i, status in enumerate(statuses)),
     )
+    assert command_exit(batch.outcome_kind) == expected
 
 
 def test_every_input_order_retains_execution_failure() -> None:
-    for statuses in permutations([0, 1, 2, 4, 3]):
-        assert combine_statuses(statuses) == ExitStatus.EXECUTION_FAILURE
+    for statuses in permutations(tuple(OutcomeKind)):
+        assert combine_statuses(statuses) is OutcomeKind.EXECUTION_FAILURE
 
 
 @pytest.mark.parametrize("execution_failure", [False, True])

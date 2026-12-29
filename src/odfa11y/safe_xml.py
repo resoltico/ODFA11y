@@ -1,52 +1,45 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Parse untrusted XML without entity expansion or network access, within a depth limit."""
+"""Parse bounded XML without loading external entities or opening the network."""
 
 from lxml import etree
 
 MAX_DEPTH = 256
+MAX_ELEMENTS = 250_000
+_FEED_BYTES = 16_384
 
 
-def secure_xml_parser() -> etree.XMLParser:
-    """Disable XML external entities, network access and permissive parsing.
+def parse_secure(data: bytes) -> etree._Element:
+    """Parse bytes with structural limits checked as the parser consumes input.
 
-    Very large text nodes (an embedded base64 image) are allowed; entity expansion stays
-    off, input size is bounded by the callers, and :func:`parse_secure` bounds the depth.
-
-    Returns
-    -------
-    etree.XMLParser
-        A parser that rejects external entities and network access.
-
+    Large text nodes remain usable for embedded media. The caller owns the input
+    byte limit. Structural limits stop further feeds once a bound is crossed.
     """
-    return etree.XMLParser(
+    parser = etree.XMLPullParser(
+        events=("start", "end"),
         resolve_entities=False,
         no_network=True,
         recover=False,
         remove_blank_text=False,
         huge_tree=True,
     )
-
-
-def parse_secure(data: bytes) -> etree._Element:
-    """Parse bytes with the secure parser and refuse a document nested too deeply.
-
-    Returns
-    -------
-    etree._Element
-        The root element.
-
-    Raises
-    ------
-    etree.XMLSyntaxError
-        The data is malformed or nests deeper than ``MAX_DEPTH`` elements.
-
-    """
-    root = etree.fromstring(data.lstrip(b" \t\r\n"), parser=secure_xml_parser())
-    stack = [(root, 1)]
-    while stack:
-        element, depth = stack.pop()
-        if depth > MAX_DEPTH:
-            msg = f"XML is nested deeper than {MAX_DEPTH} elements"
-            raise etree.XMLSyntaxError(msg, 0, 0, 0)
-        stack.extend((child, depth + 1) for child in element if isinstance(child.tag, str))
-    return root
+    source = memoryview(data)
+    offset = 0
+    while offset < len(source) and source[offset] in b" \t\r\n":
+        offset += 1
+    depth = elements = 0
+    while offset < len(source):
+        parser.feed(source[offset : offset + _FEED_BYTES].tobytes())
+        offset += _FEED_BYTES
+        for event, _element in parser.read_events():
+            if event == "start":
+                depth += 1
+                elements += 1
+                if depth > MAX_DEPTH:
+                    message = f"XML is nested deeper than {MAX_DEPTH} elements"
+                    raise etree.XMLSyntaxError(message, 0, 0, 0)
+                if elements > MAX_ELEMENTS:
+                    message = f"XML has more than {MAX_ELEMENTS} elements"
+                    raise etree.XMLSyntaxError(message, 0, 0, 0)
+            else:
+                depth -= 1
+    return parser.close()

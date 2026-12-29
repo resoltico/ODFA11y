@@ -58,7 +58,7 @@ def test_the_pipeline_records_a_writer_run_and_rejects_invalid_link_exports(
         assert failures == {("7.18.1", "2"), ("7.18.5", "2")}, failures
         assert pdf_rules == {rules.PDF020.id}, diagnostics
         assert record.failed_stage == "audit-pdf", diagnostics
-        assert record.exit_status == 2
+        assert record.outcome_kind == "errors"
         assert stages["fidelity"] == "passed", diagnostics
     else:
         assert record.passed, diagnostics

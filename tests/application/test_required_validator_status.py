@@ -33,7 +33,7 @@ def test_required_validator_absence_runs_no_stage_and_leaves_no_bundle(tmp_path:
             native_tools=native,
             observer=events.append,
         )
-    assert failure.value.exit_status == 3
+    assert failure.value.outcome_kind == "execution-failure"
     assert not exports
     assert [(event.step, event.state) for event in events] == [
         ("prepare", "running"),
@@ -87,7 +87,10 @@ def test_cli_and_batch_keep_preparation_failure_status(tmp_path: Path, capsys) -
         == 3
     )
     record = json.loads((tmp_path / "batch" / "batch.json").read_text())
-    assert [item["exit_status"] for item in record["items"]] == [3, 3]
+    assert [item["outcome_kind"] for item in record["items"]] == [
+        "execution-failure",
+        "execution-failure",
+    ]
     assert all(item["error"]["code"] == "tool-unavailable" for item in record["items"])
     assert all(item["evidence"] is None for item in record["items"])
     assert not (tmp_path / "batch" / "first").exists()
@@ -99,6 +102,6 @@ def test_validator_selection_does_not_request_validation(tmp_path: Path, capsys)
     tagged_writer(["H1"]).write(pdf)
     args = ["audit", str(pdf), "--verapdf", str(tmp_path / "missing-validator")]
     assert main(args) == 0
-    assert main([*args, "--validate"]) == 3
+    assert main([*args, "--pdf-target", "ua1"]) == 3
     output = capsys.readouterr()
     assert "VERA000" not in output.out

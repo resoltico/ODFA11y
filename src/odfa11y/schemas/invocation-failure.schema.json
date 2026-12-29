@@ -1,0 +1,107 @@
+{
+  "$id": "urn:odfa11y:schema:invocation-failure",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "error": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "details": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "outcome_kind": {
+          "enum": [
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "problems": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "remedy": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "regenerate-plan",
+                    "rebind-plan",
+                    "choose-output",
+                    "install-tool",
+                    "edit-in-application",
+                    "embed-resource"
+                  ]
+                },
+                "detail": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "target": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "action",
+                "target",
+                "detail"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "outcome_kind",
+        "remedy",
+        "problems",
+        "details"
+      ],
+      "type": "object"
+    },
+    "kind": {
+      "enum": [
+        "invocation-failure"
+      ]
+    },
+    "schema_version": {
+      "enum": [
+        1
+      ]
+    }
+  },
+  "required": [
+    "error",
+    "schema_version",
+    "kind"
+  ],
+  "type": "object"
+}

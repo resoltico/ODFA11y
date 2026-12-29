@@ -57,5 +57,5 @@ def test_public_audit_marks_unreadable_annotations_as_incomplete(tmp_path) -> No
     source = tmp_path / "malformed.pdf"
     writer.write(source)
     result = audit(source)
-    assert result.exit_status == 2
+    assert result.outcome_kind == "errors"
     assert rules.PDF001.id in {finding.rule_id for finding in result.reports[0].findings}

@@ -1,0 +1,28 @@
+{
+  "$id": "urn:odfa11y:schema:plan-diff",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "after_sha256": {
+      "type": "string"
+    },
+    "answer_diff": {
+      "type": "string"
+    },
+    "before_sha256": {
+      "type": "string"
+    },
+    "schema_version": {
+      "enum": [
+        1
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "before_sha256",
+    "after_sha256",
+    "answer_diff"
+  ],
+  "type": "object"
+}

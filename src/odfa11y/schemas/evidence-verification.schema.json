@@ -3,13 +3,131 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
-    "exit_status": {
+    "advisories": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact",
+          "rule"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "artifact_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "completeness": {
       "enum": [
-        0,
-        1,
-        2,
-        3,
-        4
+        "passed",
+        "failed",
+        "unmeasured"
+      ]
+    },
+    "disposition": {
+      "enum": [
+        "eligible",
+        "blocked",
+        "incomplete"
+      ]
+    },
+    "external_validator": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "artifact_sha256": {
+              "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
+              "type": "string"
+            },
+            "manifest_sha256": {
+              "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
+              "type": "string"
+            },
+            "privacy": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            },
+            "report_sha256": {
+              "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
+              "type": "string"
+            },
+            "schema_version": {
+              "enum": [
+                1
+              ]
+            },
+            "scope": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            },
+            "tool": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "schema_version",
+            "manifest_sha256",
+            "artifact_sha256",
+            "report_sha256",
+            "tool",
+            "scope",
+            "privacy"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "integrity": {
+      "enum": [
+        "passed",
+        "failed",
+        "unmeasured"
+      ]
+    },
+    "manifest_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome_kind": {
+      "enum": [
+        "passed",
+        "strict-warnings",
+        "errors",
+        "execution-failure",
+        "usage-error"
       ]
     },
     "problems": {
@@ -18,16 +136,68 @@
       },
       "type": "array"
     },
+    "questions": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "review_binding": {
+      "enum": [
+        "passed",
+        "failed",
+        "unmeasured"
+      ]
+    },
+    "review_policy": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reviewer_identity": {
+      "enum": [
+        "absent",
+        "declared"
+      ]
+    },
+    "run_format": {
+      "enum": [
+        "passed",
+        "failed",
+        "unmeasured"
+      ]
+    },
     "schema_version": {
       "enum": [
-        1
+        2
       ]
     }
   },
   "required": [
     "schema_version",
     "problems",
-    "exit_status"
+    "integrity",
+    "run_format",
+    "completeness",
+    "review_binding",
+    "reviewer_identity",
+    "disposition",
+    "reason",
+    "manifest_sha256",
+    "artifact_sha256",
+    "review_policy",
+    "questions",
+    "advisories",
+    "external_validator",
+    "outcome_kind"
   ],
   "type": "object"
 }

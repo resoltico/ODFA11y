@@ -10,9 +10,9 @@ from pypdf.generic import DictionaryObject, NameObject
 lazy from pypdf import PageObject
 
 from odfa11y.errors import ToolFailure
-from odfa11y.pdf.fidelity.uri import effective_uri, uri_base
 from odfa11y.pdf.reading import BoundedPdf, open_pdf
 from odfa11y.pdf.reading.objects import annotation_objects, resolve
+from odfa11y.pdf.reading.uri import effective_uri, uri_base
 
 SIZE_PRECISION = 1
 

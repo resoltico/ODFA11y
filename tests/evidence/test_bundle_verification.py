@@ -42,7 +42,7 @@ def test_bundle_contains_artifacts_record_review_and_a_verifying_manifest(tmp_pa
     assert {p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()} == {
         "nested/x.bin",
         "run.json",
-        "REVIEW.md",
+        "REVIEW.html",
         "manifest.json",
     }
     assert json.loads((target / "run.json").read_text())["status"] == "passed"
@@ -54,8 +54,12 @@ def test_tampering_removal_and_additions_are_detected(tmp_path: Path) -> None:
     target = bundle(tmp_path, {"x.bin": b"data"})
     (target / "x.bin").write_bytes(b"changed")
     (target / "extra.txt").write_text("surprise")
-    (target / "REVIEW.md").unlink()
-    assert check_bundle(target) == ["Missing: REVIEW.md", "Modified: x.bin", "Unlisted: extra.txt"]
+    (target / "REVIEW.html").unlink()
+    assert check_bundle(target) == [
+        "Missing: REVIEW.html",
+        "Modified: x.bin",
+        "Unlisted: extra.txt",
+    ]
 
 
 def test_an_unreadable_or_malformed_manifest_is_reported(tmp_path: Path) -> None:

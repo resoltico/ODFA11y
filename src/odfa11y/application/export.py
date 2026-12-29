@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Capture an original document and explicitly publish its guarded native export."""
 
-import shutil
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,14 +9,14 @@ from typing import Literal
 from odfa11y.application.io_errors import translate_io
 from odfa11y.application.native import NativeTools
 from odfa11y.application.tools import Tools
-from odfa11y.audit.export import native_export_settings
+from odfa11y.audit.export import acquire_export, native_export_settings
 from odfa11y.capture import capture_source
 from odfa11y.contracts import JsonObject, JsonProperty, record_dict
 from odfa11y.errors import IoFailure
 from odfa11y.odf import OdfDocument
 from odfa11y.progress import ProgressObserver, Step, step
-from odfa11y.publish import publish_file, require_distinct, require_file_destination
-from odfa11y.status import ExitStatus
+from odfa11y.publish import require_distinct, require_file_destination
+from odfa11y.status import OutcomeKind
 
 
 def export_document(
@@ -50,13 +49,8 @@ def export_document(
             )
             staged = Path(scratch) / "export.pdf"
             with step(on_progress, Step.EXPORT_PDF):
-                operations.export(captured.path, staged, settings)
-
-                def write(stream) -> None:
-                    with staged.open("rb") as content:
-                        shutil.copyfileobj(content, stream)
-
-                publish_file(destination, write, replace=replace)
+                artifact = acquire_export(operations.export, captured.path, staged, settings)
+                artifact.publish(destination, replace=replace)
     except OSError as error:
         raise IoFailure.from_oserror(error) from error
     else:
@@ -67,7 +61,7 @@ def export_document(
 class ExportResult:
     """The published PDF path and effective export status."""
 
-    schema_version: Literal[1] = field(default=1, init=False)
+    schema_version: Literal[2] = field(default=2, init=False)
 
     _output: Path
 
@@ -82,9 +76,9 @@ class ExportResult:
         return self._output.name
 
     @JsonProperty
-    def exit_status(self) -> ExitStatus:
+    def outcome_kind(self) -> OutcomeKind:
         """Return the completed export's effective status."""
-        return ExitStatus.PASSED
+        return OutcomeKind.PASSED
 
     def as_dict(self) -> JsonObject:
         """Serialize the use case's result contract."""

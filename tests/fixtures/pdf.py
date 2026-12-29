@@ -5,6 +5,7 @@ from typing import Any, cast
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
+from lxml import etree
 from pypdf import PdfWriter
 from pypdf.generic import (
     ArrayObject,
@@ -14,6 +15,7 @@ from pypdf.generic import (
     FloatObject,
     NameObject,
     NumberObject,
+    StreamObject,
     TextStringObject,
 )
 lazy from pypdf import PageObject
@@ -273,3 +275,65 @@ def register(writer: PdfWriter, value: PdfObject) -> IndirectObject:
 
     """
     return writer._add_object(value)
+
+
+def declare_wtpdf_specimen(source: Path, destination: Path) -> None:
+    """Author a separate validator specimen from a synthetic, tested PDF/UA-2 input."""
+    document = PdfWriter(str(source), incremental=True)
+    metadata = document.root_object["/Metadata"]
+    assert isinstance(metadata, StreamObject)
+    xmp = etree.fromstring(metadata.get_data())
+    rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    namespace = "http://pdfa.org/declarations/"
+    description = xmp.find(f".//{{{rdf}}}Description")
+    assert description is not None
+    declarations = etree.SubElement(description, f"{{{namespace}}}declarations")
+    bag = etree.SubElement(declarations, f"{{{rdf}}}Bag")
+    for level in ("accessibility", "reuse"):
+        node = etree.SubElement(bag, f"{{{rdf}}}li", {f"{{{rdf}}}parseType": "Resource"})
+        etree.SubElement(
+            node, f"{{{namespace}}}conformsTo"
+        ).text = f"http://pdfa.org/declarations/wtpdf#{level}1.0"
+    stream = DecodedStreamObject()
+    stream.set_data(etree.tostring(xmp))
+    stream[NameObject("/Type")] = NameObject("/Metadata")
+    stream[NameObject("/Subtype")] = NameObject("/XML")
+    document.root_object[NameObject("/Metadata")] = document._add_object(stream)
+    document.write(destination)
+
+
+def namespace_writer(*, resolves: bool = True) -> PdfWriter:
+    """Author a PDF 2.0 namespace link to a standard paragraph role."""
+    writer = tagged_writer(("ReviewParagraph",))
+    writer.pdf_header = "%PDF-2.0"
+    tree = cast(DictionaryObject, writer.root_object["/StructTreeRoot"])
+    standard = writer._add_object(
+        DictionaryObject({
+            NameObject("/Type"): NameObject("/Namespace"),
+            NameObject("/NS"): TextStringObject("http://iso.org/pdf2/ssn"),
+        })
+    )
+    custom = writer._add_object(
+        DictionaryObject({
+            NameObject("/Type"): NameObject("/Namespace"),
+            NameObject("/NS"): TextStringObject("https://example.invalid/review"),
+            NameObject("/RoleMapNS"): DictionaryObject({
+                NameObject("/ReviewParagraph"): ArrayObject([
+                    NameObject("/P" if resolves else "/Unknown"),
+                    standard,
+                ]),
+            }),
+        })
+    )
+    tree[NameObject("/Namespaces")] = ArrayObject([standard, custom])
+    child = cast(DictionaryObject, cast(ArrayObject, tree["/K"])[0].get_object())
+    child[NameObject("/NS")] = custom
+    metadata = cast(StreamObject, writer.root_object["/Metadata"])
+    metadata.set_data(
+        b'<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+        b'xmlns:ua="http://www.aiim.org/pdfua/ns/id/" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        b"<rdf:Description><ua:part>2</ua:part><dc:title><rdf:Alt>"
+        b'<rdf:li xml:lang="x-default">Review namespace test</rdf:li>'
+        b"</rdf:Alt></dc:title></rdf:Description></rdf:RDF>"
+    )
+    return writer

@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Hash every file of an evidence bundle and verify the hashes later."""
 
+import hashlib
 import json
 import os
 import re
 import stat
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from odfa11y.capture import source_digest
 from odfa11y.errors import OutputOccupied, PackageError
@@ -17,9 +19,22 @@ from odfa11y.publish import publish_file
 BUNDLE_VERSION = 1
 SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 MAX_SHOWN_NAME = 120
+MAX_MANIFEST_BYTES = 8 * 1024 * 1024
 
 
-def write_manifest(directory: Path, names: Iterable[str]) -> None:
+@dataclass(frozen=True, slots=True)
+class CheckedManifest:
+    sha256: str
+    files: dict[str, str]
+
+
+def write_manifest(
+    directory: Path,
+    names: Iterable[str],
+    *,
+    meter: Callable[[BinaryIO, bytes], None] | None = None,
+    expected_digests: Mapping[str, str] | None = None,
+) -> None:
     """Record the SHA-256 of the explicitly declared bundle files.
 
     Raises
@@ -37,9 +52,17 @@ def write_manifest(directory: Path, names: Iterable[str]) -> None:
             msg = f"Cannot record {relative!r} in a bundle: {reason}"
             raise OutputOccupied(msg)
         files[relative] = source_digest(path)
+    if expected_digests:
+        for name, digest in expected_digests.items():
+            if files.get(name) != digest:
+                message = f"Staged evidence {_shown(name)!r} differs from its producer's digest."
+                raise PackageError(message)
     payload = {"bundle_version": BUNDLE_VERSION, "files": files}
     encoded = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    publish_file(directory / MANIFEST_NAME, lambda stream: stream.write(encoded))
+    publish_file(
+        directory / MANIFEST_NAME,
+        lambda stream: meter(stream, encoded) if meter is not None else stream.write(encoded),
+    )
 
 
 def check_bundle(directory: str | Path) -> list[str]:
@@ -57,30 +80,34 @@ def check_bundle(directory: str | Path) -> list[str]:
         files, and any unlisted file, link or special file. Empty when the bundle is intact.
 
     """
+    _, problems = inspect_bundle(directory)
+    return problems
+
+
+def inspect_bundle(directory: str | Path) -> tuple[CheckedManifest | None, list[str]]:
     root = Path(directory)
     try:
-        recorded = _read_manifest(root)
-    except (OSError, PackageError, ValueError, TypeError) as exc:
-        return [f"Cannot read {MANIFEST_NAME}: {exc}"]
+        manifest = _read_manifest(root)
+    except (OSError, PackageError, ValueError, TypeError, RecursionError) as exc:
+        return None, [f"Cannot read {MANIFEST_NAME}: {exc}"]
     problems: list[str] = []
-    for name, digest in sorted(recorded.items()):
+    for name, digest in sorted(manifest.files.items()):
         problem = _file_problem(root, name, digest)
         if problem:
             problems.append(problem)
-    problems.extend(_unlisted(root, set(recorded)))
-    return problems
+    problems.extend(_unlisted(root, set(manifest.files)))
+    return manifest, problems
 
 
 def _shown(name: str) -> str:
     return name if len(name) <= MAX_SHOWN_NAME else f"{name[:MAX_SHOWN_NAME]}..."
 
 
-def _read_manifest(root: Path) -> dict[str, str]:
-    if problem := _kind_problem(root / MANIFEST_NAME):
-        msg = f"{MANIFEST_NAME} {problem}"
-        raise PackageError(msg)
-    text = (root / MANIFEST_NAME).read_text(encoding="utf-8")
-    manifest = json.loads(text, object_pairs_hook=_no_duplicates)
+def _read_manifest(root: Path) -> CheckedManifest:
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        message = "The bundle root must be a directory without a symbolic-link leaf."
+        raise PackageError(message)
+    manifest, manifest_digest = read_evidence_json(root / MANIFEST_NAME, MAX_MANIFEST_BYTES)
     if not isinstance(manifest, dict) or manifest.keys() != {"bundle_version", "files"}:
         msg = "expected exactly the keys 'bundle_version' and 'files'"
         raise PackageError(msg)
@@ -91,6 +118,9 @@ def _read_manifest(root: Path) -> dict[str, str]:
     if not isinstance(files, dict):
         msg = "'files' must be an object"
         raise PackageError(msg)
+    if len({name.casefold() for name in files}) != len(files):
+        message = "Manifest paths collide on a case-insensitive file system."
+        raise PackageError(message)
     for name, digest in files.items():
         if not isinstance(digest, str) or not SHA256_HEX.fullmatch(digest):
             msg = f"invalid digest for {_shown(name)!r}"
@@ -98,7 +128,27 @@ def _read_manifest(root: Path) -> dict[str, str]:
         if reason := unsafe_reason(name):
             msg = f"unsafe name {_shown(name)!r} {reason}"
             raise PackageError(msg)
-    return dict(files)
+    return CheckedManifest(manifest_digest, dict(files))
+
+
+def read_evidence_json(path: Path, limit: int) -> tuple[object, str]:
+    encoded = read_evidence_bytes(path, limit)
+    return (
+        json.loads(encoded.decode("utf-8"), object_pairs_hook=_no_duplicates),
+        hashlib.sha256(encoded).hexdigest(),
+    )
+
+
+def read_evidence_bytes(path: Path, limit: int) -> bytes:
+    if problem := _kind_problem(path):
+        message = f"The selected record {problem}."
+        raise PackageError(message)
+    with path.open("rb") as stream:
+        encoded = stream.read(limit + 1)
+    if len(encoded) > limit:
+        message = "The selected record exceeds the supported size limit."
+        raise PackageError(message)
+    return encoded
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

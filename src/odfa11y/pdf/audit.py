@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Inspect parsed PDF objects for accessibility diagnostics."""
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Literal
@@ -13,17 +14,23 @@ lazy from pypdf.generic import DictionaryObject
 from odfa11y.contracts import Description
 from odfa11y.errors import ToolFailure
 from odfa11y.odf import names as xml_names
+from odfa11y.pdf.contrast import observe_contrast
+from odfa11y.pdf.observed_semantics import PdfSemantics, observe_semantics
 from odfa11y.pdf.reading import BoundedPdf, open_pdf
-from odfa11y.pdf.reading.objects import dictionary
+from odfa11y.pdf.reading.objects import dictionary, resolve
 from odfa11y.pdf.structure.checks import StructureAnalysis, audit_structure
 from odfa11y.pdf.structure.fonts import Font, read_fonts
 from odfa11y.pdf.structure.links import link_annotations
+from odfa11y.pdf.validation import PdfTarget
 from odfa11y.report import Report
 from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules
 from odfa11y.safe_xml import parse_secure
 
 PDFUA_PART = xml_names.PDFUA_PART
+UA2_PART = 2
+_PDF_VERSION = re.compile(r"(?:1\.[0-7]|2\.0)")
+_WTPDF = "http://pdfa.org/declarations/wtpdf#"
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +47,11 @@ class PdfMeasurements:
     title: Annotated[str | None, Description("PDF document title.")] = None
     language: Annotated[str | None, Description("PDF catalog language.")] = None
     ua_part: Annotated[int | None, Description("Declared PDF/UA part.")] = None
+    effective_format: Annotated[str | None, Description("Effective PDF version.")] = None
+    xmp_title: Annotated[str | None, Description("Default document title in XMP.")] = None
+    wtpdf_claims: Annotated[
+        tuple[str, ...] | None, Description("Exact recognized Well-Tagged PDF declarations.")
+    ] = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,9 +62,12 @@ class PdfInspection:
     link_descriptions: tuple[str, ...] = ()
     image_operations: int = 0
     artifact_image_operations: int = 0
+    semantics: PdfSemantics | None = None
 
 
-def inspect_pdf(pdf_path: str | Path) -> PdfInspection:
+def inspect_pdf(
+    pdf_path: str | Path, *, target: PdfTarget = PdfTarget.UA1, trace: bool = False
+) -> PdfInspection:
     """Inspect PDF accessibility markers without claiming full conformance.
 
     Returns
@@ -64,7 +79,7 @@ def inspect_pdf(pdf_path: str | Path) -> PdfInspection:
     pdf_path = Path(pdf_path)
     report = Report(kind=ReportKind.PDF, subject=str(pdf_path), _sources=(pdf_path,))
     try:
-        return _inspect(pdf_path, report)
+        return _inspect(pdf_path, report, target, trace=trace)
     except (OSError, PyPdfError, ValueError, KeyError, RecursionError, ToolFailure) as exc:
         report.raise_(rules.PDF001, f"Cannot inspect PDF: {exc}")
     return PdfInspection(report, None)
@@ -74,12 +89,16 @@ def audit_pdfua(pdf_path: str | Path) -> Report:
     return inspect_pdf(pdf_path).report
 
 
-def _inspect(pdf_path: Path, report: Report) -> PdfInspection:
+def _inspect(pdf_path: Path, report: Report, target: PdfTarget, *, trace: bool) -> PdfInspection:
     with open_pdf(pdf_path) as pdf:
-        _audit_metadata(pdf, report)
+        _audit_metadata(pdf, report, target)
         annotations = link_annotations(pdf)
-        analysis = audit_structure(pdf.structure, report, annotations, pdf.contents)
+        analysis = audit_structure(pdf.structure, report, annotations, pdf.contents, target=target)
         _audit_content(pdf, report, analysis.described_graphics)
+        contrast = observe_contrast(pdf)
+        report.measure(contrast)
+        if contrast.below:
+            report.raise_(rules.CONTRAST001, details={"count": contrast.below})
         descriptions = [item.description for item in annotations if item.description is not None]
         descriptions += [
             value
@@ -94,22 +113,26 @@ def _inspect(pdf_path: Path, report: Report) -> PdfInspection:
             tuple(descriptions),
             sum(scan.image_operations for scan in scans),
             sum(scan.artifact_image_operations for scan in scans),
+            observe_semantics(pdf) if trace else None,
         )
 
 
-def _audit_metadata(reader: BoundedPdf, report: Report) -> DictionaryObject:
+def _audit_metadata(reader: BoundedPdf, report: Report, target: PdfTarget) -> DictionaryObject:
     report.measure(PdfMeasurements(page_count=len(reader.pages)))
-    report.measure(PdfMeasurements(format=reader.header.removeprefix("%")))
+    identity = _identity(reader)
+    report.measure(identity)
     title = (reader.metadata.title or "").strip() if reader.metadata else ""
+    if target in {PdfTarget.UA2, PdfTarget.WTPDF_ACCESSIBILITY}:
+        title = identity.xmp_title or ""
     if title:
         report.measure(PdfMeasurements(title=title))
-    else:
+    elif target is not PdfTarget.WTPDF_REUSE:
         report.raise_(rules.PDF002, "PDF document title metadata is missing.")
     catalog = reader.catalog
     language = catalog.get("/Lang")
     if isinstance(language, str) and language.strip():
         report.measure(PdfMeasurements(language=language))
-    else:
+    elif target is not PdfTarget.WTPDF_REUSE:
         report.raise_(rules.PDF003, "PDF catalog /Lang is missing.")
     marked = dictionary(catalog.get("/MarkInfo")).get("/Marked")
     if not isinstance(marked, BooleanObject) or not marked.value:
@@ -118,34 +141,81 @@ def _audit_metadata(reader: BoundedPdf, report: Report) -> DictionaryObject:
     if not structure:
         report.raise_(rules.PDF005, "PDF has no /StructTreeRoot.")
     display_title = dictionary(catalog.get("/ViewerPreferences")).get("/DisplayDocTitle")
-    if not isinstance(display_title, BooleanObject) or not display_title.value:
+    if target is not PdfTarget.WTPDF_REUSE and (
+        not isinstance(display_title, BooleanObject) or not display_title.value
+    ):
         report.raise_(rules.PDF006, "PDF viewer preferences do not display the title.")
-    _audit_xmp(reader, report)
+    _check_declaration(report, identity, target)
     return structure
 
 
-def _audit_xmp(reader: BoundedPdf, report: Report) -> None:
-    metadata = reader.catalog.get("/Metadata")
-    if metadata is not None:
-        metadata = metadata.get_object()
-    part = None
-    if isinstance(metadata, StreamObject):
-        try:
-            root = parse_secure(reader.data(metadata))
-            part = next(
-                (
-                    node.text or node.get(PDFUA_PART)
-                    for node in root.iter()
-                    if node.tag == PDFUA_PART or PDFUA_PART in node.attrib
-                ),
-                None,
-            )
-        except etree.XMLSyntaxError:
-            part = None
-    if part and part.strip() == "1":
-        report.measure(PdfMeasurements(ua_part=1))
-    else:
+def _check_declaration(report: Report, identity: PdfMeasurements, target: PdfTarget) -> None:
+    if target is PdfTarget.UA1 and identity.ua_part != 1:
         report.raise_(rules.PDF007, "PDF XMP metadata does not declare PDF/UA-1.")
+    if target is PdfTarget.UA2 and (
+        identity.ua_part != UA2_PART or identity.effective_format != "PDF-2.0"
+    ):
+        report.raise_(rules.PDF028, "PDF/UA-2 requires PDF 2.0 and a part 2 XMP declaration.")
+    if target in {PdfTarget.WTPDF_ACCESSIBILITY, PdfTarget.WTPDF_REUSE}:
+        claim = "accessibility1.0" if target is PdfTarget.WTPDF_ACCESSIBILITY else "reuse1.0"
+        if identity.effective_format != "PDF-2.0" or claim not in (identity.wtpdf_claims or ()):
+            report.raise_(rules.PDF028, f"The requested WTPDF level requires PDF 2.0 and {claim}.")
+
+
+def observe_pdf_identity(pdf_path: Path, report: Report) -> None:
+    """Record the PDF and XMP declarations separately from validator conclusions."""
+    try:
+        with open_pdf(pdf_path) as reader:
+            report.measure(_identity(reader))
+    except OSError, PyPdfError, ValueError, KeyError, RecursionError, ToolFailure:
+        report.measure(PdfMeasurements())
+
+
+def _identity(reader: BoundedPdf) -> PdfMeasurements:
+    header = reader.header.removeprefix("%")
+    header_version = header.removeprefix("PDF-")
+    declared = str(reader.catalog.get("/Version", "")).removeprefix("/")
+    effective = (
+        "PDF-" + max(header_version, declared)
+        if _PDF_VERSION.fullmatch(header_version)
+        and (not declared or _PDF_VERSION.fullmatch(declared))
+        else None
+    )
+    metadata = resolve(reader.catalog.get("/Metadata"))
+    if not isinstance(metadata, StreamObject):
+        return PdfMeasurements(format=header, effective_format=effective)
+    try:
+        root = parse_secure(reader.data(metadata))
+    except etree.XMLSyntaxError:
+        return PdfMeasurements(format=header, effective_format=effective)
+    parts = _xmp_values(root, PDFUA_PART)
+    claims = _xmp_values(root, xml_names.PDF_DECLARATION)
+    title = next(
+        (
+            node.text.strip()
+            for title in root.iter(xml_names.DC_TITLE)
+            for node in title.iter(xml_names.RDF_ITEM)
+            if node.get(xml_names.XML_LANG) == "x-default" and node.text and node.text.strip()
+        ),
+        None,
+    )
+    return PdfMeasurements(
+        format=header,
+        effective_format=effective,
+        ua_part=1 if parts == {"1"} else 2 if parts == {"2"} else None,
+        xmp_title=title,
+        wtpdf_claims=tuple(
+            name for name in ("accessibility1.0", "reuse1.0") if _WTPDF + name in claims
+        ),
+    )
+
+
+def _xmp_values(root: etree._Element, name: str) -> set[str]:
+    return {
+        value.strip()
+        for node in root.iter()
+        if (value := node.text if node.tag == name else node.get(name)) is not None
+    }
 
 
 def _audit_content(reader: BoundedPdf, report: Report, graphics: int) -> None:

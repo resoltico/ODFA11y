@@ -1,25 +1,45 @@
 # ODFA11y
 
 Audit OpenDocument sources, record human decisions, apply guarded changes and check
-native PDF/UA-1 exports. ODFA11y supports text, spreadsheet, presentation, drawing,
+native PDF/UA-1 and qualified Writer PDF/UA-2 exports. ODFA11y supports text, spreadsheet, presentation, drawing,
 formula, chart, image and database source audits. Export support and measured limits
 are described in [Accessibility](docs/ACCESSIBILITY.md).
 
+Each invocation processes explicit inputs and outputs. Plans, sealed evidence and
+detached reviews are durable files the operator keeps. Batch recovery reads the
+journal in the chosen output directory when explicitly requested. See the [run
+state and native inputs](docs/ARCHITECTURE.md#runs-and-native-transport).
+
 ## Start here
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and restore the
-source checkout's locked environment:
+Install the published v0.9.0 wheel on Python 3.15 or newer. These commands use the
+immutable GitHub release and verify the downloaded wheel before installation.
+
+```sh
+gh release download v0.9.0 --repo resoltico/ODFA11y --pattern '*.whl'
+gh release verify-asset v0.9.0 odfa11y-0.9.0-py3-none-any.whl --repo resoltico/ODFA11y
+python3.15 -m venv .venv
+.venv/bin/python -m pip install ./odfa11y-0.9.0-py3-none-any.whl
+.venv/bin/odfa11y audit original.odt --schema
+```
+
+The stable v0.9.0 wheel does not contain the bundled sample or the current plan grammar.
+The commands below are for this development checkout. Install
+[uv](https://docs.astral.sh/uv/getting-started/installation/) first.
 
 ```sh
 uv sync --locked
 uv run --no-sync odfa11y audit original.odt --schema
-uv run --no-sync odfa11y plan original.odt > reviewed.toml
-# Uncomment only reviewed answer fields; unanswered tables are inert.
+uv run --no-sync odfa11y plan create original.odt --output reviewed.toml
+# Replace unanswered markers only where you have a reviewed answer.
+uv run --no-sync odfa11y plan check original.odt reviewed.toml
 uv run --no-sync odfa11y remediate original.odt reviewed.odt --plan reviewed.toml --dry-run
 uv run --no-sync odfa11y run original.odt --plan reviewed.toml \
   --output-dir evidence --profile pdf
 uv run --no-sync odfa11y verify-evidence evidence
 ```
+
+For a first run with the locally built development wheel, use the [bundled sample](docs/WALKTHROUGH.md#installed-wheel-source-only-walkthrough).
 
 Python 3.15 or newer is required; [.python-version](.python-version) selects the development
 interpreter. Source audits need no office application. Native work needs
@@ -28,8 +48,8 @@ Run `uv run --no-sync odfa11y doctor` to identify tools and measure exporter cap
 
 Plans bind to the exact reviewed source. Remediation preserves protected content and
 publishes candidates passing preservation/schema guards to a separate destination. A successful dry run writes
-no destination. Production runs reject warnings and require veraPDF; review the retained
-`REVIEW.md` and actual publication before distribution. Machine checks do not certify accessibility.
+no destination. Production runs require veraPDF. Select strict warning enforcement with `--warning-policy strict`; review the retained
+`REVIEW.html` and actual publication before distribution. Machine checks do not certify accessibility.
 
 ## Compare responsibilities
 

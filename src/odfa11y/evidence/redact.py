@@ -2,9 +2,12 @@
 """Keep local paths out of evidence: known locations become placeholders, the rest `<path>/name`."""
 
 import re
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, cast
 lazy from pathlib import Path
+
+lazy from lxml import etree
 
 # A path-looking run: a segment may contain single spaces ("My Documents"), so a directory
 # named after a person cannot survive. Anchors: an absolute POSIX path of two or more
@@ -109,6 +112,18 @@ class Redactor:
         for pattern, placeholder in self.replacements:
             value = pattern.sub(placeholder, value)
         return ABSOLUTE_PATH.sub(_collapse, value)
+
+    def xml(self, root: etree._Element) -> etree._Element:
+        """Return a redacted copy of the parsed XML."""
+        root = deepcopy(root)
+        for node in root.iter():
+            if node.text:
+                node.text = self.text(node.text)
+            if node.tail:
+                node.tail = self.text(node.tail)
+            for name, value in node.attrib.items():
+                node.set(name, self.text(value))
+        return root
 
     def record(self, data: dict[str, Any]) -> dict[str, Any]:
         """Redact every string of a JSON-shaped record, keys included, then any other path.

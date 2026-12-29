@@ -8,11 +8,11 @@ lazy from pathlib import Path
 from odfa11y.contracts.types import format_validators
 from odfa11y.errors import PlanError
 from odfa11y.families import REGISTRY
-from odfa11y.plans.codec import parse_plan
+from odfa11y.plans import parse_plan
 from odfa11y.remediate.document_ops import COMMON_KINDS
 lazy from odfa11y.decisions import DecisionKind
 lazy from odfa11y.odf import OdfDocument
-lazy from odfa11y.plans.model import Plan
+lazy from odfa11y.plans import Plan
 
 
 def registered_kinds() -> dict[str, DecisionKind]:

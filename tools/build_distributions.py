@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from tools.source_inventory import distribution_sources
+from tools.source_inventory import SourceInventoryError, distribution_sources
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,7 +39,11 @@ def main() -> int:
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
-    build(args.source.resolve(), args.output.resolve())
+    try:
+        build(args.source.resolve(), args.output.resolve())
+    except SourceInventoryError as error:
+        sys.stderr.write(f"Cannot build distribution. {error}\n")
+        return 1
     return 0
 
 

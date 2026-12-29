@@ -13,7 +13,7 @@ from odfa11y.odf import NS, OdfDocument, PackageStorage, Part, Use, qn
 from odfa11y.odf.allowance import TextFields
 from odfa11y.odf.encryption import PackageProtection
 from tests.fixtures.answers import fault_input, metadata_input
-from tests.fixtures.corpus import ALL_DOCUMENTS, CORPUS
+from tests.fixtures.corpus import ALL_DOCUMENTS
 from tests.fixtures.operations import apply_answers, assert_refused
 from tests.fixtures.writer import make_minimal_odt
 lazy from odfa11y.decisions import Decision
@@ -138,9 +138,7 @@ def test_namespace_binding_changes_ignored_by_c14n_are_detected(tmp_path: Path) 
     assert document.changed_since(checkpoint) == frozenset({"content.xml"})
 
 
-@pytest.mark.parametrize(
-    "source", CORPUS_DOCUMENTS, ids=lambda path: path.relative_to(CORPUS).as_posix()
-)
+@pytest.mark.parametrize("source", CORPUS_DOCUMENTS, ids=[item.file for item in ALL_DOCUMENTS])
 def test_every_corpus_audit_leaves_live_trees_and_source_bytes_unchanged(
     source: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

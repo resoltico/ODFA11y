@@ -38,9 +38,16 @@ def test_export_without_libreoffice_is_a_not_found_error(tmp_path: Path) -> None
         )
 
 
-@pytest.mark.parametrize("version", ["24.2.7.2", "26.7.9", "unknown"])
-def test_unsupported_runtime_versions_are_refused(version: str) -> None:
-    with pytest.raises(ToolUnavailable, match=r"install LibreOffice 26\.8 or newer"):
+@pytest.mark.parametrize(
+    ("version", "diagnostic"),
+    [
+        ("24.2.7.2", r"install LibreOffice 26\.8 or newer"),
+        ("26.7.9", r"install LibreOffice 26\.8 or newer"),
+        ("unknown", "could not be established by the version probe"),
+    ],
+)
+def test_unsupported_runtime_versions_are_refused(version: str, diagnostic: str) -> None:
+    with pytest.raises(ToolUnavailable, match=diagnostic):
         require_supported_version(ToolIdentity("LibreOffice", version))
 
 

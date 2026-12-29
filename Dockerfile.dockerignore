@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!dist/
+!dist/*.whl
+!tools/
+!tools/install_libreoffice.py
+!tools/install_verapdf.py
+!tools/native_download.py
+!tools/native_versions.toml

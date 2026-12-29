@@ -1,24 +1,33 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Configure Hypothesis for deterministic, bounded runs."""
+"""Configure required and exploratory Hypothesis runs."""
 
 import os
 import shutil
 lazy from collections.abc import Callable
 
 import pytest
-from hypothesis import HealthCheck, settings
+from hypothesis import settings
 
 from odfa11y.application.native import NativeTools
 from tests.fixtures.native import native_fakes
 
 settings.register_profile(
     "required",
+    parent=settings.get_profile("default"),
     max_examples=200,
     deadline=None,
     derandomize=True,
-    suppress_health_check=[HealthCheck.too_slow],
+    database=None,
+    print_blob=True,
 )
 settings.register_profile("smoke", parent=settings.get_profile("required"), max_examples=5)
+settings.register_profile(
+    "weekly",
+    parent=settings.get_profile("default"),
+    max_examples=1_000,
+    deadline=None,
+    print_blob=True,
+)
 settings.load_profile("required")
 
 

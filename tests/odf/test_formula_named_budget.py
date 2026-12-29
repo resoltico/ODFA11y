@@ -86,7 +86,7 @@ def test_name_depth_budget_is_an_explicit_refusal_through_all_public_boundaries(
         native_tools=native_tools,
     )
     assert record.failed_stage == "export-source"
-    assert record.exit_status == 2
+    assert record.outcome_kind == "errors"
     assert calls == []
     assert not (tmp_path / "output.pdf").exists()
     assert source.read_bytes() == original

@@ -40,7 +40,7 @@ Writer and saves packages (`.odt`), with five documents also saved as flat XML (
 The stored documents are unmodified Writer output and declare ODF 1.3. The producer
 identity in the manifest describes these fixtures, not a supported execution runtime.
 
-Every stored document has violations against the bundled ODF schema, including
+Every stored Writer regression import has violations against the bundled ODF schema, including
 LibreOffice-specific style properties. Package and flat forms can have different
 diagnostic counts because libxml2 stops at the first error of a failing content model.
 Tests require paired forms to agree on audit findings, visible words and schema validity;
@@ -78,3 +78,7 @@ reproduces document semantics, not exact bytes: generated metadata and producer 
 can change the output. Review the documents, audit findings and schema results before
 updating the manifest's identities and expectations. Keep source changes, retained native
 outputs and the filename inventory above consistent.
+
+The [installed sample](../../src/odfa11y/examples/first-run.fodt) is hand-authored,
+schema-valid flat ODF 1.4. Build it by selecting `--purpose installed-sample`. The
+source has one missing title, a protected description and an embedded PNG.

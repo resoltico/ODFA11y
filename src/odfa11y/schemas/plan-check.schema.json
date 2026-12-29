@@ -1,0 +1,38 @@
+{
+  "$id": "urn:odfa11y:schema:plan-check",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "answered": {
+      "type": "integer"
+    },
+    "declined": {
+      "type": "integer"
+    },
+    "outcome_kind": {
+      "enum": [
+        "passed",
+        "strict-warnings",
+        "errors",
+        "execution-failure",
+        "usage-error"
+      ]
+    },
+    "schema_version": {
+      "enum": [
+        1
+      ]
+    },
+    "unanswered": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "answered",
+    "unanswered",
+    "declined",
+    "outcome_kind"
+  ],
+  "type": "object"
+}

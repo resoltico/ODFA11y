@@ -1,0 +1,11 @@
+minimum_pre_commit_version: '4.4.0'
+repos:
+  - repo: local
+    hooks:
+      - id: odfa11y-boundaries
+        name: ODFA11y package boundaries
+        entry: uv run --locked python -m tools.check boundaries
+        language: unsupported
+        always_run: true
+        pass_filenames: false
+        stages: [pre-commit]

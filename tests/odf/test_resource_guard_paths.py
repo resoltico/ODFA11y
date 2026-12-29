@@ -53,7 +53,7 @@ def test_cli_guards_both_compare_operands_and_pipeline_keeps_completed_artifacts
         native_tools=native_tools,
     )
     assert record.failed_stage == "export-source"
-    assert record.exit_status == 2
+    assert record.outcome_kind == "errors"
     assert (output / "remediated.odg").read_bytes() == source.read_bytes()
     assert not (output / "source.pdf").exists()
     assert check_bundle(output) == []
@@ -66,7 +66,7 @@ def test_cli_guards_both_compare_operands_and_pipeline_keeps_completed_artifacts
         native_tools=native_tools,
     )
     assert result.passed
-    assert result.exit_status == 0
+    assert result.outcome_kind == "passed"
     assert (inspected / "remediated.odg").read_bytes() == source.read_bytes()
     assert check_bundle(inspected) == []
     (output / "remediated.odg").write_bytes(b"tampered payload")

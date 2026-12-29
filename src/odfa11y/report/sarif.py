@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import quote, unquote
 lazy from collections.abc import Iterable
 
-from odfa11y.contracts import JsonObject
+from odfa11y.capture import SourceIdentity
 from odfa11y.errors import Failure, InvalidOption, IoFailure, OdfA11yError
 from odfa11y.evidence.redact import Redactor
 from odfa11y.rules.registry import RULES, Severity
@@ -22,15 +22,38 @@ _UNSAFE_LABEL = re.compile(
 )
 
 
-def preflight_sarif(sources: Iterable[str | Path], source_root: str | Path | None) -> None:
-    """Establish physical identities before a SARIF-producing application operation.
+@dataclass(frozen=True, slots=True)
+class SarifSource:
+    requested: Path
+    resolved: Path
+    device: int
+    inode: int
+    uri: str
 
-    Raises
-    ------
-    InvalidOption
-        The root is missing or an input is outside it.
+    def check_capture(self, identity: SourceIdentity) -> None:
+        if (identity.path, identity.device, identity.inode) != (
+            self.resolved,
+            self.device,
+            self.inode,
+        ):
+            message = "SARIF source identity changed after preflight."
+            raise InvalidOption(message)
 
-    """
+
+@dataclass(frozen=True, slots=True)
+class SarifSources:
+    entries: tuple[SarifSource, ...]
+
+    def source(self, path: Path) -> SarifSource:
+        selected = next((entry for entry in self.entries if entry.requested == path), None)
+        if selected is None:
+            message = "SARIF requires a preflight identity for every report source."
+            raise InvalidOption(message)
+        return selected
+
+
+def preflight_sarif(sources: Iterable[str | Path], source_root: str | Path | None) -> SarifSources:
+    """Approve confined physical identities and their portable names before work."""
     if source_root is None:
         message = "SARIF requires an explicit source root."
         raise InvalidOption(message)
@@ -38,57 +61,43 @@ def preflight_sarif(sources: Iterable[str | Path], source_root: str | Path | Non
     if not root.is_dir():
         message = "SARIF source root must be an existing directory."
         raise InvalidOption(message)
-    for source in sources:
-        selected = _resolved(Path(source))
+    entries = []
+    for source in dict.fromkeys(map(Path, sources)):
+        selected = _resolved(source)
         if not selected.is_file() or not selected.is_relative_to(root):
             message = "SARIF source must be a file within the source root."
             raise InvalidOption(message)
+        info = selected.stat()
+        entries.append(
+            SarifSource(
+                source,
+                selected,
+                info.st_dev,
+                info.st_ino,
+                quote(selected.relative_to(root).as_posix(), safe="/"),
+            )
+        )
+    return SarifSources(tuple(entries))
 
 
-def sarif_log(reports: Iterable[Report], *, source_root: Path) -> dict[str, Any]:
-    """Build a SARIF log with root-relative artifacts and registered finding rules.
-
-    Free-form messages, display subjects and metadata are intentionally excluded: they
-    may contain source content, credentials or local paths. Logical locations are kept;
-    filesystem locations never invent line numbers for document elements.
-    Delegated path resolution raises IoFailure for unavailable source/root paths.
-
-    Returns
-    -------
-    dict[str, Any]
-        A SARIF 2.1.0 log suitable for JSON serialization.
-
-    Raises
-    ------
-    InvalidOption
-        A source is outside the root, or a finding has unsafe identity data.
-
-    """
-    root = _resolved(source_root)
-    if not root.is_dir():
-        msg = "SARIF source root must be an existing directory."
-        raise InvalidOption(msg)
+def sarif_log(reports: Iterable[Report], *, sources: SarifSources) -> dict[str, Any]:
+    """Build SARIF using only the source identities approved before acquisition."""
     items = list(reports)
-    preflight_sarif((source for report in items for source in report.sources), source_root)
     artifacts: dict[Path, int] = {}
     source_indices: dict[Path, int] = {}
     artifact_records: list[dict[str, Any]] = []
     for report in items:
         if not report.sources:
-            msg = "SARIF requires explicit source identities for every report."
-            raise InvalidOption(msg)
+            message = "SARIF requires explicit source identities for every report."
+            raise InvalidOption(message)
         for source in report.sources:
             if source in source_indices:
                 continue
-            resolved = _resolved(source)
-            if not resolved.is_file() or not resolved.is_relative_to(root):
-                msg = "SARIF source must be a file within the source root."
-                raise InvalidOption(msg)
-            if resolved not in artifacts:
-                artifacts[resolved] = len(artifacts)
-                uri = quote(resolved.relative_to(root).as_posix(), safe="/")
-                artifact_records.append({"location": {"uri": uri}})
-            source_indices[source] = artifacts[resolved]
+            approved = sources.source(source)
+            if approved.resolved not in artifacts:
+                artifacts[approved.resolved] = len(artifacts)
+                artifact_records.append({"location": {"uri": approved.uri}})
+            source_indices[source] = artifacts[approved.resolved]
     ids = sorted({finding.rule_id for report in items for finding in report.findings})
     if any(
         RULES.get(finding.rule_id) is not finding.rule
@@ -186,25 +195,33 @@ class SarifOptions:
             raise InvalidOption(message)
         object.__setattr__(self, "source_root", Path(source_root))
 
-    def preflight(self, sources: Iterable[str | Path]) -> None:
-        """Validate the selected identities before the use case performs work."""
-        preflight_sarif(sources, self.source_root)
-
-    def log(self, reports: Iterable[Report]) -> JsonObject:
-        """Render registered findings with only confined physical identities."""
-        return sarif_log(reports, source_root=self.source_root)
+    def preflight(self, sources: Iterable[str | Path]) -> SarifSources:
+        """Validate source identities before the use case performs work."""
+        return preflight_sarif(sources, self.source_root)
 
 
 def render_sarif(reports: Iterable[Report], *, source_root: Path) -> str:
-    """Render a SARIF log without exposing source contents or local directories."""
-    return json.dumps(sarif_log(reports, source_root=source_root), indent=2, ensure_ascii=False)
+    """Approve supplied reports' source paths and render their portable identities."""
+    selected = tuple(reports)
+    sources = preflight_sarif(
+        (source for report in selected for source in report.sources), source_root
+    )
+    return json.dumps(sarif_log(selected, sources=sources), indent=2, ensure_ascii=False)
 
 
 def sarif_failure(error: OdfA11yError) -> Failure:
     """Keep the specific core reason without local directories, credentials or raw diagnostics."""
-    message = re.sub(
-        r"([a-z][a-z0-9+.-]*://)[^/\s]*@", r"\1<credentials>@", error.message, flags=re.IGNORECASE
-    )
     return replace(
-        error.as_record(), message=Redactor(()).text(message), problems=(), details="", remedy=None
+        error.as_record(),
+        message=redacted_failure_message(error.message),
+        problems=(),
+        details="",
+        remedy=None,
     )
+
+
+def redacted_failure_message(value: str) -> str:
+    message = re.sub(
+        r"([a-z][a-z0-9+.-]*://)[^/\s]*@", r"\1<credentials>@", value, flags=re.IGNORECASE
+    )
+    return Redactor(()).text(message)

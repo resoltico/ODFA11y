@@ -140,6 +140,12 @@ NATIVE003 = _rule(
     "Relative hyperlink destinations are unestablished for private export.",
     detail_fields={"count": int},
 )
+CONTRAST001 = _rule(
+    "CONTRAST001",
+    WARNING,
+    "Measured text contrast is below the applicable WCAG threshold.",
+    detail_fields={"count": int},
+)
 META001 = _rule("META001", ERROR, "Document title metadata is missing.")
 META002 = _rule("META002", ERROR, "Document language is not declared.")
 META003 = _rule(
@@ -162,13 +168,13 @@ HEADING001 = _rule(
 )
 HEADING002 = _rule(
     "HEADING002",
-    ERROR,
+    WARNING,
     "The first heading starts below level one.",
     detail_fields={"text": DetailText | None},
 )
 HEADING003 = _rule(
     "HEADING003",
-    ERROR,
+    WARNING,
     "Heading hierarchy skips an outline level.",
     detail_fields={"text": DetailText | None},
 )
@@ -386,6 +392,12 @@ PAGE005 = _rule(
     },
 )
 LINK003 = _rule("LINK003", ERROR, "Hyperlink has no readable purpose.")
+LINK004 = _rule(
+    "LINK004",
+    INFO,
+    "The link label uses generic wording. Review its purpose in context.",
+    detail_fields={"wording": DetailList, "paragraph": DetailText},
+)
 
 
 MATH001 = _rule(
@@ -464,6 +476,13 @@ PDF003 = _rule("PDF003", ERROR, "Catalog language is missing.")
 PDF004 = _rule("PDF004", ERROR, "PDF is not marked as tagged.")
 PDF005 = _rule("PDF005", ERROR, "Structure tree root is absent or empty.")
 PDF006 = _rule("PDF006", WARNING, "Viewer preferences do not display the title.")
+PDF028 = _rule(
+    "PDF028", ERROR, "PDF version and declaration do not establish the requested target."
+)
+PDF030 = _rule("PDF030", ERROR, "Use numbered headings for this PDF conformance target.")
+PDF029 = _rule(
+    "PDF029", ERROR, "A matched PDF object changed its candidate accessibility semantics."
+)
 PDF007 = _rule("PDF007", ERROR, "XMP metadata does not declare PDF/UA part 1.")
 PDF008 = _rule(
     "PDF008",
@@ -552,7 +571,7 @@ PDF025 = _rule(
 PDFUA001 = _rule(
     "PDFUA001",
     ERROR,
-    "veraPDF reports a failed PDF/UA-1 rule.",
+    "veraPDF reports a failed validation rule.",
     detail_fields={
         "specification": DetailText | None,
         "clause": DetailText | None,
@@ -611,6 +630,12 @@ FIDELITY008 = _rule(
 GRAPHIC003 = _rule("GRAPHIC003", WARNING, "Graphic decorative role is unresolved or unsafe.")
 GRAPHIC004 = _rule(
     "GRAPHIC004", WARNING, "Decorative graphic retains authored alternative metadata."
+)
+GRAPHIC006 = _rule(
+    "GRAPHIC006",
+    INFO,
+    "The graphic alternative uses generic wording. Review what it conveys in context.",
+    detail_fields={"wording": DetailList, "paragraph": DetailText},
 )
 
 

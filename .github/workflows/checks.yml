@@ -133,10 +133,11 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          if ! echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' > /dev/null; then
-            echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"'
+          jq -e 'type == "object" and length > 0 and all(.[]; .result == "success")' <<<"$NEEDS" > /dev/null || {
+            echo "Required job results were absent, malformed, or unsuccessful." >&2
+            printf '%s\n' "$NEEDS" >&2
             exit 1
-          fi
+          }
   draft:
     name: Create draft release from tested distributions
     if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
@@ -164,38 +165,58 @@ jobs:
         with:
           name: release-distributions
           path: dist
-      - name: Derive the release tag and require it to be unused
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
+      - name: Qualify and publish the local draft bundle
+        id: qualification
+        run: >-
+          uv run --no-sync python -m tools.check release
+          --draft-bundle "$RUNNER_TEMP/release-draft" >> "$GITHUB_OUTPUT"
+      - name: Select the release tag from the tested checkout
         run: |
           tag="v$(uv run --no-sync python -c 'import odfa11y; print(odfa11y.__version__)')"
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
-          uv run --no-sync python -m tools.github_release absent "$REPOSITORY" "$tag"
-      - name: Verify release inputs and extract exact changelog notes
+      - name: Validate the local draft bundle
+        id: bundle
+        env:
+          BUNDLE_IDENTITY: ${{ steps.qualification.outputs.identity }}
         run: >-
-          uv run --no-sync python -m tools.check release
-          --notes-output "$RUNNER_TEMP/release-notes.md"
+          uv run --no-sync python -m tools.github_release preflight
+          --tag "$RELEASE_TAG" --bundle "$RUNNER_TEMP/release-draft"
+          --expect-identity "$BUNDLE_IDENTITY" >> "$GITHUB_OUTPUT"
+      - name: Require the tested release tag to be unused
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BUNDLE_IDENTITY: ${{ steps.bundle.outputs.identity }}
+        run: >-
+          uv run --no-sync python -m tools.github_release absent "$REPOSITORY" "$RELEASE_TAG"
+          --bundle "$RUNNER_TEMP/release-draft" --expect-identity "$BUNDLE_IDENTITY"
       - name: Attest build provenance of the distributions
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            dist/*.whl
-            dist/*.tar.gz
-      - name: Record checksums
-        run: (cd dist && sha256sum -- *.whl *.tar.gz) > "$RUNNER_TEMP/SHA256SUMS"
-      - name: Create draft GitHub release
+            ${{ runner.temp }}/release-draft/${{ steps.bundle.outputs.wheel }}
+            ${{ runner.temp }}/release-draft/${{ steps.bundle.outputs.archive }}
+      - name: Recheck the draft bundle and create draft GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh release create "$RELEASE_TAG" dist/*.whl dist/*.tar.gz "$RUNNER_TEMP/SHA256SUMS"
-          --draft --target "$GITHUB_SHA" --title "$RELEASE_TAG"
-          --notes-file "$RUNNER_TEMP/release-notes.md"
+          BUNDLE_IDENTITY: ${{ steps.bundle.outputs.identity }}
+          WHEEL: ${{ steps.bundle.outputs.wheel }}
+          ARCHIVE: ${{ steps.bundle.outputs.archive }}
+          CHECKSUMS: ${{ steps.bundle.outputs.checksums }}
+          NOTES: ${{ steps.bundle.outputs.notes }}
+        run: |
+          uv run --no-sync python -m tools.github_release preflight --tag "$RELEASE_TAG" \
+            --bundle "$RUNNER_TEMP/release-draft" --expect-identity "$BUNDLE_IDENTITY"
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/release-draft/$WHEEL" \
+            "$RUNNER_TEMP/release-draft/$ARCHIVE" "$RUNNER_TEMP/release-draft/$CHECKSUMS" \
+            --draft --target "$GITHUB_SHA" --title "$RELEASE_TAG" \
+            --notes-file "$RUNNER_TEMP/release-draft/$NOTES"
       - name: Verify created draft target and exact tested assets
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
+          BUNDLE_IDENTITY: ${{ steps.bundle.outputs.identity }}
         run: >-
           uv run --no-sync python -m tools.github_release draft "$REPOSITORY" "$RELEASE_TAG"
-          --target "$GITHUB_SHA" --directory dist --checksums "$RUNNER_TEMP/SHA256SUMS"
-          --notes "$RUNNER_TEMP/release-notes.md"
+          --target "$GITHUB_SHA" --bundle "$RUNNER_TEMP/release-draft"
+          --expect-identity "$BUNDLE_IDENTITY"

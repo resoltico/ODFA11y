@@ -22,7 +22,7 @@ from tests.fixtures.schema import assert_record_schema
 from tests.fixtures.writer import make_minimal_odt
 
 
-@pytest.mark.parametrize("boundary", ["capture_source", "audit_document", "execute_decisions"])
+@pytest.mark.parametrize("boundary", ["capture_source", "inspect_document", "execute_decisions"])
 def test_source_replacement_uses_captured_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary: str
 ) -> None:
@@ -111,7 +111,7 @@ def test_detection_identifies_the_captured_source_before_remediation(tmp_path) -
         tmp_path / "bundle",
         RunSettings(profile=Profile.SOURCE),
     )
-    assert result.exit_status == 0
+    assert result.outcome_kind == "passed"
     assert result.document == original
     assert result.document.odf_version == "1.3"
     assert OdfDocument.open(tmp_path / "bundle/remediated.odt").detection.odf_version == "1.4"

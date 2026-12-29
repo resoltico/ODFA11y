@@ -2,7 +2,6 @@
 """Family analyses compose observed review guidance and omit absent optional content."""
 
 import pytest
-from markdown_it import MarkdownIt
 
 from odfa11y import run
 from odfa11y.audit import audit_odf
@@ -23,13 +22,14 @@ def test_database_run_keeps_object_privacy_and_source_boundary_guidance(tmp_path
     source = make_package(tmp_path, "database", Variant(body=body))
     assert validate(OdfDocument.open(source)).count == 0
     result = run(source, Plan.for_source(source), tmp_path / "bundle", profile=Profile.SOURCE)
-    assert result.exit_status == 0
+    assert result.outcome_kind == "passed"
     assert {item.key for item in result.human_review} == {
+        "title-context",
         Topic.DATABASE_MEANING,
         Topic.PRIVACY_AND_EXECUTION,
         Topic.SOURCE_BOUNDARY,
     }
-    review = MarkdownIt("commonmark").render((tmp_path / "bundle/REVIEW.md").read_text())
+    review = (tmp_path / "bundle/REVIEW.html").read_text()
     assert "Whether object descriptions explain queries" in review
     assert "Review credentials, bindings, SQL and macros offline" in review
 

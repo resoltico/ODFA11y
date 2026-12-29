@@ -10,7 +10,7 @@ from lxml import etree
 from odfa11y.concepts import CHANNEL_ATTRIBUTES
 from odfa11y.contracts import ItemCount, LanguageTag
 from odfa11y.errors import DocumentRefusal
-from odfa11y.families.text.language.effective import BLOCKS, CHANNELS, language_targets
+from odfa11y.families.text.language.effective import BLOCKS, CHANNELS, language_target_paths
 from odfa11y.language_tags import language_parts, normalize_language
 from odfa11y.odf import NS
 from odfa11y.odf import names as xml_names
@@ -143,7 +143,7 @@ def _decode(name: str, target: TargetPath) -> Binding:
 
 
 def language_normalization(document: OdfDocument) -> StyleNormalization:
-    targets = {node: target for target, node in language_targets(document).items()}
+    targets = language_target_paths(document)
 
     def restore(
         source: etree._Element, current: Mapping[str, str]

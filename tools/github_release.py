@@ -2,24 +2,19 @@
 """Fail-closed inspection of exact GitHub release state and preserved asset bytes."""
 
 import argparse
-import json
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-
-def _api(repository: str, endpoint: str, *, paginate: bool = False) -> object:
-    args = ["gh", "api", f"repos/{repository}/{endpoint}"]
-    if paginate:
-        args.extend(["--paginate", "--slurp"])
-    response = subprocess.run(args, check=True, capture_output=True, timeout=120)  # noqa: S603  Arguments select a local tool without a shell.
-    return json.loads(response.stdout)
+from odfa11y.errors import PackageError
+from tools.github_api import query_json
+from tools.release_artifacts import DraftBundle, read_draft_bundle
 
 
 def _records(repository: str, endpoint: str) -> list[dict[str, object]]:
-    pages = _api(repository, endpoint, paginate=True)
+    pages = query_json(repository, endpoint, paginate=True)
     if (
         not isinstance(pages, list)
         or not pages
@@ -97,11 +92,10 @@ class ReleaseExpectation:
     """Preserved release inputs that state queries and downloads must match."""
 
     target: str
-    assets: dict[str, bytes]
-    notes: str
+    bundle: DraftBundle
 
 
-def verify_release(repository: str, tag: str, expected: ReleaseExpectation, *, draft: bool) -> None:
+def verify_release(repository: str, expected: ReleaseExpectation, *, draft: bool) -> None:
     """Inspect exact release state, notes, asset inventory and downloaded bytes.
 
     Raises
@@ -110,11 +104,15 @@ def verify_release(repository: str, tag: str, expected: ReleaseExpectation, *, d
         State, target, notes, asset bytes or publication tag differs from tested inputs.
 
     """
+    tag = expected.bundle.tag
     release = release_for_tag(repository, tag)
     if release is None or release["draft"] != draft:
         msg = "Release is absent or has the wrong publication state"
         raise ValueError(msg)
-    if release.get("target_commitish") != expected.target or release.get("body") != expected.notes:
+    if (
+        release.get("target_commitish") != expected.target
+        or release.get("body") != expected.bundle.notes
+    ):
         msg = "Release target or exact changelog notes differs from tested inputs"
         raise ValueError(msg)
     assets = release.get("assets")
@@ -124,13 +122,14 @@ def verify_release(repository: str, tag: str, expected: ReleaseExpectation, *, d
     if any(not isinstance(a.get("name"), str) for a in assets):
         msg = "Release asset name is malformed"
         raise ValueError(msg)
+    expected_assets = expected.bundle.assets
     names = [a.get("name") for a in assets]
-    if len(names) != len(set(names)) or set(names) != expected.assets.keys():
+    if len(names) != len(set(names)) or set(names) != expected_assets.keys():
         msg = "Release asset names differ from preserved tested artifacts"
         raise ValueError(msg)
     for asset in assets:
         identity = asset.get("id")
-        if type(identity) is not int or asset.get("size") != len(expected.assets[asset["name"]]):
+        if type(identity) is not int or asset.get("size") != len(expected_assets[asset["name"]]):
             msg = "Release asset identity or size is malformed"
             raise ValueError(msg)
         response = subprocess.run(  # noqa: S603  Arguments select a local tool without a shell.
@@ -145,7 +144,7 @@ def verify_release(repository: str, tag: str, expected: ReleaseExpectation, *, d
             capture_output=True,
             timeout=120,
         )
-        if response.stdout != expected.assets[asset["name"]]:
+        if response.stdout != expected_assets[asset["name"]]:
             msg = "Downloaded release asset differs from preserved tested bytes"
             raise ValueError(msg)
     _verify_tag(repository, tag, expected.target, draft=draft)
@@ -167,7 +166,7 @@ def _verify_tag(repository: str, tag: str, target: str, *, draft: bool) -> None:
             return
         if obj.get("type") != "tag" or not isinstance(obj.get("sha"), str):
             break
-        record = _api(repository, "git/tags/" + cast("str", obj["sha"]))
+        record = query_json(repository, "git/tags/" + cast("str", obj["sha"]))
         if not isinstance(record, dict) or not isinstance(record.get("object"), dict):
             break
         obj = cast("dict[str, object]", record["object"])
@@ -175,45 +174,45 @@ def _verify_tag(repository: str, tag: str, target: str, *, draft: bool) -> None:
     raise ValueError(msg)
 
 
-def _inspect_arguments(args: argparse.Namespace) -> None:
-    if args.mode == "absent":
-        require_absent(args.repository, args.tag)
-    else:
-        wheels = list(args.directory.glob("*.whl"))
-        archives = list(args.directory.glob("*.tar.gz"))
-        if len(wheels) != 1 or len(archives) != 1:
-            msg = "Release inspection requires exactly one wheel and one source archive"
-            raise ValueError(msg)
-        assets = {p.name: p.read_bytes() for p in (*wheels, *archives)}
-        assets[args.checksums.name] = args.checksums.read_bytes()
-        expectation = ReleaseExpectation(args.target, assets, args.notes.read_text())
-        verify_release(args.repository, args.tag, expectation, draft=args.mode == "draft")
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    preflight = modes.add_parser(
+        "preflight", help="Check a local bundle and list its member names."
+    )
+    preflight.add_argument("--bundle", type=Path, required=True)
+    preflight.add_argument("--tag", required=True)
+    preflight.add_argument("--expect-identity", required=True)
+    for mode in ("absent", "draft", "published"):
+        command = modes.add_parser(mode)
+        command.add_argument("repository")
+        command.add_argument("tag")
+        if mode != "absent":
+            command.add_argument("--target", required=True)
+        command.add_argument("--bundle", type=Path, required=True)
+        command.add_argument("--expect-identity", required=True)
+    return parser
 
 
 def main() -> int:
-    """Run read-only pre-creation, pre-publication or post-publication verification.
-
-    Returns
-    -------
-    int
-        Zero only when all requested state and byte inspections succeeded.
-
-    """
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("absent", "draft", "published"))
-    parser.add_argument("repository")
-    parser.add_argument("tag")
-    parser.add_argument("--target")
-    parser.add_argument("--directory", type=Path)
-    parser.add_argument("--checksums", type=Path)
-    parser.add_argument("--notes", type=Path)
-    args = parser.parse_args()
-    if args.mode != "absent" and any(
-        v is None for v in (args.target, args.directory, args.checksums, args.notes)
-    ):
-        parser.error("draft/published inspection requires target, directory, checksums and notes")
+    """Check a local bundle or inspect GitHub release state without writes."""
+    args = _parser().parse_args()
     try:
-        _inspect_arguments(args)
+        bundle = read_draft_bundle(
+            args.bundle, tag=args.tag, expected_identity=args.expect_identity
+        )
+    except (OSError, PackageError, ValueError) as error:
+        sys.stderr.write(f"Release bundle validation failed: {error}\n")
+        return 1
+    if args.mode == "preflight":
+        sys.stdout.write("".join(f"{key}={name}\n" for key, name in bundle.members.items()))
+        return 0
+    try:
+        if args.mode == "absent":
+            require_absent(args.repository, bundle.tag)
+        else:
+            expectation = ReleaseExpectation(args.target, bundle)
+            verify_release(args.repository, expectation, draft=args.mode == "draft")
     except OSError, ValueError, subprocess.SubprocessError:
         sys.stderr.write(
             "Release state inspection failed; absence or artifact identity was not established.\n"

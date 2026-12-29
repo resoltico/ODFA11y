@@ -3,7 +3,7 @@
 
 import os
 import shlex
-lazy from pathlib import Path
+from pathlib import Path
 
 import pytest
 from lxml import etree
@@ -11,13 +11,19 @@ from lxml import etree
 from odfa11y.errors import ToolFailure, ToolUnavailable
 from odfa11y.native.verapdf import find_verapdf
 from odfa11y.pdf import add_verapdf_findings
-from odfa11y.pdf.validation import ValidationMeasurements, parse_validation
+from odfa11y.pdf.validation import (
+    PdfTarget,
+    ValidationJob,
+    ValidationMeasurements,
+    parse_validation,
+)
 from odfa11y.report import Report
 from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rule_catalogue
+from odfa11y.tool_identity import ToolIdentity
 from tests.fixtures.measurements import measured, measurement
 from tests.fixtures.native import validate_pdfua
-from tests.fixtures.verapdf import FAILED_RULE, REPORT
+from tests.fixtures.verapdf import FAILED_RULE, report_for, report_xml
 
 
 def stub(directory: Path, output: str, *, status: int = 0) -> Path:
@@ -33,35 +39,42 @@ def stub(directory: Path, output: str, *, status: int = 0) -> Path:
         body = directory / "body.xml"
         body.write_text(output, encoding="utf-8")
         executable = directory / "validator-stub.cmd"
-        executable.write_text(f'@echo off\ntype "{body}"\nexit /b {status}\n', encoding="utf-8")
+        executable.write_text(
+            '@echo off\nif "%~1"=="--version" (echo veraPDF 9.9.9 & exit /b 0)\n'
+            f'type "{body}"\nexit /b {status}\n',
+            encoding="utf-8",
+        )
     else:
         executable = directory / "validator-stub"
         executable.write_text(
-            f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(output)}\nexit {status}\n", encoding="utf-8"
+            '#!/bin/sh\nif [ "$1" = --version ]; then echo veraPDF 9.9.9; exit 0; fi\n'
+            f"printf '%s\\n' {shlex.quote(output)}\nexit {status}\n",
+            encoding="utf-8",
         )
         executable.chmod(0o700)
     return executable
 
 
-def report_xml(*, compliant: bool, status: str = "normal") -> str:
-    """Build a veraPDF-style report.
-
-    Returns
-    -------
-    str
-        The XML text.
-
-    """
-    rules = "" if compliant else FAILED_RULE
-    return REPORT.format(
-        status=status, compliant=str(compliant).lower(), failed=0 if compliant else 1, rules=rules
+def parse(xml: bytes, *, compliant: bool = False, target: PdfTarget = PdfTarget.UA1):
+    return parse_validation(
+        xml,
+        job=ValidationJob(Path("fixture.pdf"), 0),
+        target=target,
+        identity=ToolIdentity("veraPDF", "9.9.9"),
+        returncode=int(not compliant),
     )
+
+
+def pdf_subject(directory: Path, name: str = "in.pdf") -> Path:
+    pdf = directory / name
+    pdf.touch()
+    return pdf
 
 
 def test_compliant_report_is_parsed_with_identity(tmp_path: Path) -> None:
-    result = validate_pdfua(
-        tmp_path / "in.pdf", executable=stub(tmp_path, report_xml(compliant=True))
-    )
+    pdf = pdf_subject(tmp_path)
+    executable = stub(tmp_path, report_for(report_xml(compliant=True), pdf))
+    result = validate_pdfua(pdf, executable=executable)
     assert result.compliant
     assert result.failures == ()
     assert (result.identity.name, result.identity.version) == ("veraPDF", "9.9.9")
@@ -69,8 +82,9 @@ def test_compliant_report_is_parsed_with_identity(tmp_path: Path) -> None:
 
 
 def test_failed_rules_keep_their_standard_identity_and_sample_contexts(tmp_path: Path) -> None:
-    executable = stub(tmp_path, report_xml(compliant=False), status=1)
-    result = validate_pdfua(tmp_path / "in.pdf", executable=executable)
+    pdf = pdf_subject(tmp_path)
+    executable = stub(tmp_path, report_for(report_xml(compliant=False), pdf), status=1)
+    result = validate_pdfua(pdf, executable=executable)
     assert not result.compliant
     (failure,) = result.failures
     assert (failure.specification, failure.clause, failure.test_number) == (
@@ -90,17 +104,19 @@ def test_failed_rules_keep_their_standard_identity_and_sample_contexts(tmp_path:
     assert measured(measurement(report, ValidationMeasurements).identity).compliant is False
 
 
-def test_a_report_is_the_outcome_whatever_the_exit_status(tmp_path: Path) -> None:
-    assert validate_pdfua(
-        tmp_path / "in.pdf", executable=stub(tmp_path, report_xml(compliant=True), status=7)
-    ).compliant
+@pytest.mark.parametrize("status", [1, 7])
+def test_compliant_report_cannot_override_failed_exit_status(tmp_path: Path, status: int) -> None:
+    pdf = pdf_subject(tmp_path)
+    executable = stub(tmp_path, report_for(report_xml(compliant=True), pdf), status=status)
+    with pytest.raises(ToolFailure, match="exit status"):
+        validate_pdfua(pdf, executable=executable)
 
 
 @pytest.mark.parametrize(
     ("output", "status", "message"),
     [
         ("not XML", 0, "parse"),
-        ("<report/>", 0, "no validationReport"),
+        ("<report/>", 0, "exactly one validationReport"),
         (report_xml(compliant=True, status="failed to parse"), 0, "could not process"),
         ("", 1, "veraPDF failed"),
     ],
@@ -108,8 +124,9 @@ def test_a_report_is_the_outcome_whatever_the_exit_status(tmp_path: Path) -> Non
 def test_execution_and_report_failures_are_distinct_from_non_compliance(
     tmp_path: Path, output: str, status: int, message: str
 ) -> None:
+    pdf = pdf_subject(tmp_path)
     with pytest.raises(ToolFailure, match=message):
-        validate_pdfua(tmp_path / "in.pdf", executable=stub(tmp_path, output, status=status))
+        validate_pdfua(pdf, executable=stub(tmp_path, report_for(output, pdf), status=status))
 
 
 def test_missing_validator_is_a_not_found_error(tmp_path: Path) -> None:
@@ -129,7 +146,7 @@ def test_namespaced_report_elements_keep_failure_details(namespace: str) -> None
             node.tag = f"{{{uri}}}{node.tag}"
         xml = etree.tostring(root)
         assert b"<ns0:" in xml
-    result = parse_validation(xml)
+    result = parse(xml)
     assert not result.compliant
     assert result.identity.version == "9.9.9"
     assert result.failures[0].description == "The catalog shall include DisplayDocTitle."
@@ -141,17 +158,85 @@ def test_namespaced_report_elements_keep_failure_details(namespace: str) -> None
 def test_malformed_failed_check_count_is_a_tool_failure(value: str) -> None:
     xml = report_xml(compliant=False).replace('failedChecks="4"', f'failedChecks="{value}"')
     with pytest.raises(ToolFailure, match="malformed failedChecks"):
-        parse_validation(xml.encode())
+        parse(xml.encode())
+
+
+@pytest.mark.parametrize(
+    ("total", "emitted", "error"),
+    [
+        (None, 1, "missing failedChecks"),
+        (0, 0, "inconsistent failedChecks"),
+        (0, 1, "inconsistent failedChecks"),
+        (3, 4, "inconsistent failedChecks"),
+        (8, 9, "inconsistent failedChecks"),
+        (4, 0, None),
+        (4, 1, None),
+        (4, 4, None),
+        (12, 10, None),
+    ],
+)
+def test_failed_rule_total_accounts_for_all_emitted_samples(
+    total: int | None,
+    emitted: int,
+    error: str | None,
+) -> None:
+    root = etree.fromstring(report_xml(compliant=False).encode())
+    (failed,) = root.xpath(".//rule[@status='failed']")
+    for existing in failed.findall("./check"):
+        failed.remove(existing)
+    if total is None:
+        del failed.attrib["failedChecks"]
+    else:
+        failed.set("failedChecks", str(total))
+    for index in range(emitted):
+        check = etree.SubElement(failed, "check", status="failed")
+        etree.SubElement(check, "context").text = f"object {index + 1}"
+        etree.SubElement(check, "errorMessage").text = "Invented failed check."
+    # A verbose report may also include passed checks.
+    etree.SubElement(failed, "check", status="passed")
+    xml = etree.tostring(root)
+    if error is not None:
+        with pytest.raises(ToolFailure, match=error):
+            parse(xml)
+    else:
+        (failure,) = parse(xml).failures
+        assert failure.failed_checks == total
+        assert len(failure.contexts) == len(failure.messages) == min(emitted, 8)
+
+
+@pytest.mark.parametrize(
+    ("attribute", "value", "error"),
+    [
+        ("specification", None, "missing specification"),
+        ("clause", " ", "missing clause"),
+        ("testNumber", None, "missing testNumber"),
+        ("testNumber", "one", "malformed testNumber"),
+        ("testNumber", "0", "invalid testNumber"),
+    ],
+)
+def test_failed_rule_requires_an_authoritative_identifier(
+    attribute: str,
+    value: str | None,
+    error: str,
+) -> None:
+    root = etree.fromstring(report_xml(compliant=False).encode())
+    (failed,) = root.xpath(".//rule[@status='failed']")
+    if value is None:
+        del failed.attrib[attribute]
+    else:
+        failed.set(attribute, value)
+    with pytest.raises(ToolFailure, match=error):
+        parse(etree.tostring(root))
 
 
 def test_malformed_compliance_boolean_is_a_tool_failure() -> None:
     xml = report_xml(compliant=True).replace('isCompliant="true"', 'isCompliant="perhaps"')
     with pytest.raises(ToolFailure, match="malformed isCompliant"):
-        parse_validation(xml.encode())
+        parse(xml.encode())
 
 
 def test_native_report_bytes_are_not_repaired_before_xml_validation(tmp_path: Path) -> None:
-    body = REPORT.format(status="normal", compliant="true", failed=0, rules="").encode()
+    body = report_xml(compliant=True).encode()
     body = body.replace(b"</report>", b"<unused>\xff</unused></report>")
     payload = tmp_path / "raw-report.xml"
     payload.write_bytes(body)
@@ -162,7 +247,7 @@ def test_native_report_bytes_are_not_repaired_before_xml_validation(tmp_path: Pa
         else "#!/bin/sh\ncat " + shlex.quote(str(payload)) + "\n"
     )
     with pytest.raises(ToolFailure, match="parse the veraPDF report as XML"):
-        validate_pdfua(tmp_path / "input.pdf", executable=executable)
+        validate_pdfua(pdf_subject(tmp_path, "input.pdf"), executable=executable)
 
 
 @pytest.mark.parametrize(
@@ -170,13 +255,53 @@ def test_native_report_bytes_are_not_repaired_before_xml_validation(tmp_path: Pa
     [("false", 1, ""), ("false", 0, ""), ("true", 1, FAILED_RULE), ("false", 2, FAILED_RULE)],
 )
 def test_verdict_counts_and_failed_rule_details_must_agree(compliant, failed, rules) -> None:
-    xml = REPORT.format(status="normal", compliant=compliant, failed=failed, rules=rules)
+    xml = report_xml(compliant=compliant == "true", failed=failed, rules=rules)
     with pytest.raises(ToolFailure, match="inconsistent"):
-        parse_validation(xml.encode())
+        parse(xml.encode())
 
 
 @pytest.mark.parametrize("value", ["no", "", "-1", "1.5", "\u0661"])
 def test_failed_rule_count_is_validated(value: str) -> None:
-    xml = REPORT.format(status="normal", compliant="false", failed=value, rules=FAILED_RULE)
+    xml = report_xml(compliant=False).replace('failedRules="1"', f'failedRules="{value}"')
     with pytest.raises(ToolFailure, match="malformed failedRules"):
-        parse_validation(xml.encode())
+        parse(xml.encode())
+
+
+@pytest.mark.parametrize(
+    ("original", "replacement", "message"),
+    [
+        ("PDF/UA-1 validation profile", "PDF/UA-2 + Tagged PDF validation profile", "profile"),
+        (' profileName="PDF/UA-1 validation profile"', "", "profile"),
+        ("<name>fixture.pdf</name>", "<name>other.pdf</name>", "requested PDF job"),
+        ('item size="0"', 'item size="1"', "requested PDF job"),
+        ("</job>", "</job><job/>", "exactly one job"),
+        ("</validationReport>", "</validationReport><validationReport/>", "one validationReport"),
+        ('validation-model" version="9.9.9"', 'validation-model" version="9.9.8"', "model"),
+        ('totalJobs="1"', 'totalJobs="2"', "summary"),
+    ],
+)
+def test_compliant_verdict_requires_exact_profile_and_job(
+    original: str, replacement: str, message: str
+) -> None:
+    source = report_xml(compliant=True)
+    assert parse(source.encode(), compliant=True).compliant
+    assert original in source
+    with pytest.raises(ToolFailure, match=message):
+        parse(source.replace(original, replacement).encode(), compliant=True)
+
+
+@pytest.mark.parametrize(
+    ("target", "report_label"),
+    [
+        (PdfTarget.UA2, "PDF/UA-2 + Tagged PDF validation profile"),
+        (PdfTarget.WTPDF_ACCESSIBILITY, "WTPDF 1.0 Accessibility validation profile"),
+        (PdfTarget.WTPDF_REUSE, "WTPDF 1.0 Reuse validation profile"),
+    ],
+)
+def test_selected_target_uses_only_its_observed_validator_profile(
+    target: PdfTarget, report_label: str
+) -> None:
+    xml = report_xml(compliant=True).replace("PDF/UA-1 validation profile", report_label)
+    assert parse(xml.encode(), compliant=True, target=target).profile == report_label
+    with pytest.raises(ToolFailure, match="requested ua1 profile"):
+        parse(xml.encode(), compliant=True)

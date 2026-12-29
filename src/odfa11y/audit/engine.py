@@ -9,17 +9,18 @@ from typing import Annotated, Literal
 from odfa11y.audit.metadata import audit_metadata
 from odfa11y.audit.package import (
     audit_kind,
-    audit_schema,
     audit_structure,
     audit_versions,
     storage_location,
 )
+from odfa11y.audit.schema import audit_schema
 from odfa11y.concepts.metadata import read_metadata
 from odfa11y.contracts import Description
 from odfa11y.errors import PackageError
 from odfa11y.families import spec_for
 from odfa11y.odf import OdfDocument, Part, Use, declared_version
 from odfa11y.odf.export_context import native_export_limitations
+from odfa11y.odf.schema import SchemaMeasurement, measure_schema
 from odfa11y.remediate.document_ops import document_question
 from odfa11y.report import Report
 from odfa11y.report.model import ReportKind
@@ -50,6 +51,12 @@ class ExportContextMeasurements:
     ] = None
 
 
+@dataclass(frozen=True, slots=True)
+class DocumentAudit:
+    report: Report
+    schema: SchemaMeasurement | None = None
+
+
 def audit_odf(source: str | Path, *, schema: bool = False) -> Report:
     """Audit storage, document kind and semantics without modifying the source.
 
@@ -75,11 +82,14 @@ def audit_document(
     document: OdfDocument, *, subject: str, source: Path | None = None, schema: bool = False
 ) -> Report:
     """Audit an existing document model, including an unpublished edited candidate."""
-    report = Report(
-        kind=ReportKind.ODF,
-        subject=subject,
-        _sources=(source,) if source else (),
-    )
+    return inspect_document(document, subject=subject, source=source, schema=schema).report
+
+
+def inspect_document(
+    document: OdfDocument, *, subject: str, source: Path | None = None, schema: bool = False
+) -> DocumentAudit:
+    """Retain the live schema measurement when an operation needs the audited checkpoint."""
+    report = Report(kind=ReportKind.ODF, subject=subject, _sources=(source,) if source else ())
     protection = document.protection
     if protection.signatures:
         report.raise_(
@@ -97,19 +107,17 @@ def audit_document(
             report.raise_(rules.PKG012)
         else:
             audit_structure(document, report)
-        return report
+        return DocumentAudit(report)
     if not audit_structure(document, report) or not audit_kind(document, report):
-        return report
+        return DocumentAudit(report)
     if not _parseable(document, report):
-        return report
+        return DocumentAudit(report)
     adapter = spec_for(document.kind)
     if adapter is None:
         report.raise_(
             rules.ODF010, "No supported source family; only package and structure checks ran."
         )
-        if schema:
-            audit_schema(document, report)
-        return report
+        return _finish(document, report, schema)
 
     analysis = read_metadata(document, adapter.language.read if adapter.language else None)
     report._question_for = partial(
@@ -119,9 +127,14 @@ def audit_document(
     metadata = audit_metadata(analysis, report)
     adapter.audit(document, report, metadata)
     _audit_export_context(document, report)
-    if schema:
-        audit_schema(document, report)
-    return report
+    return _finish(document, report, schema)
+
+
+def _finish(document: OdfDocument, report: Report, schema: bool) -> DocumentAudit:
+    measurement = measure_schema(document) if schema else None
+    if measurement is not None:
+        audit_schema(document, report, measurement)
+    return DocumentAudit(report, measurement)
 
 
 def _parseable(document: OdfDocument, report: Report) -> bool:

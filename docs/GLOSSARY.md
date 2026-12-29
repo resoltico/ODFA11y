@@ -23,15 +23,15 @@
 | source | The original document whose bytes bind the reviewed plan. |
 | target | A canonical logical path paired with the fingerprint of reviewed content. |
 
-## ExitStatus
+## OutcomeKind
 
 | Value | Meaning |
 | --- | --- |
-| `0` | The requested checks completed without findings rejected by the selected policy. |
-| `1` | Warnings prevent acceptance under the strict policy. |
-| `2` | Errors or a document refusal prevent acceptance. |
-| `3` | A tool or operating-system failure prevented completion. |
-| `4` | The options, plan or output destination prevent the requested invocation. |
+| `passed` | The requested checks completed without findings rejected by the selected policy. |
+| `strict-warnings` | Warnings prevent acceptance under the strict policy. |
+| `errors` | Errors or a document refusal prevent acceptance. |
+| `execution-failure` | A tool or operating-system failure prevented completion. |
+| `usage-error` | The options, plan or output destination prevent the requested invocation. |
 
 ## Profile
 
@@ -39,7 +39,7 @@
 | --- | --- |
 | `source` | Inspect and remediate the OpenDocument source without native export. |
 | `pdf` | Inspect source, native PDF export and fidelity without requiring veraPDF. |
-| `production` | Require PDF/UA validation and reject warnings as well as errors. |
+| `production` | Include independent PDF validation for publication evidence. |
 
 ## Stage
 

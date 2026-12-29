@@ -192,8 +192,42 @@ does not make document/PDF/image payloads safe for public sharing.
 
 ## Human acceptance
 
-Follow the family's generated `REVIEW.md` before distribution. For text, check **headings**,
+Follow the family's generated `REVIEW.html` before distribution. For text, check **headings**,
 **alt-text**, **lists**, **language**, **table-headers**, **link-purpose**, **reading-order**,
 **hidden-content**, **colour** and **layout** against actual meaning, navigation and appearance.
 Other families add data, forms, page/layer/note, mathematical or database-specific questions.
 Nonempty descriptions/tags and validator compliance alone do not establish usability.
+
+
+## Standards coverage
+
+The [versioned coverage map](coverage.json) separates observations, human judgments,
+advisory findings and unassessed scope. The Matterhorn entries apply to PDF/UA-1.
+WCAG2ICT guides interpretation for non-Web documents. The edition-specific EN 301 549
+entries are technical references.
+[ETSI V3.2.1](https://www.etsi.org/deliver/etsi_en/301500_301599/301549/03.02.01_60/en_301549v030201p.pdf)
+[ETSI V4.1.1](https://www.etsi.org/deliver/etsi_en/301500_301599/301549/04.01.01_60/en_301549v040101p.pdf)
+
+Writer audits flag a small set of generic terms such as “Image” and “click here”.
+The review sheet quotes the authored wording and nearby prose from the same
+paragraph, when available. A reviewer can accept a generic link label when the
+sentence supplies its purpose. These informational prompts preserve the existing
+findings for missing alternatives and link purpose.
+
+The pinned IANA language membership index records its registry date and source digest.
+Effective language facts keep RFC 5646 syntax separate from registered, deprecated,
+unknown, extension and private-use status. Human review still establishes whether a
+language describes the prose. Refresh the index with the release's IANA download and
+`python -m tools.update_language_registry DOWNLOAD src/odfa11y/iana-languages.json`.
+[IANA registry](https://www.iana.org/assignments/language-subtag-registry/language-subtag-registry)
+
+Contrast is estimated only for the measured solid sRGB subset. In Writer, the subset uses
+plain Western text with explicit effective foreground, text background, point size and
+weight. In PDF, it uses an explicit solid RGB page and one simple text run with known
+typography and no overriding colour/compositing resources. Other backgrounds and render
+contexts produce unmeasured reasons. Ratios are compared before rounding.
+[WCAG minimum contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)
+
+See [runtime and reader qualification](QUALIFICATION.md) for observed profile limits and
+the manual review procedure. The [manual page](odfa11y.1) and
+[Bash completions](odfa11y.bash) are generated from CLI declarations.

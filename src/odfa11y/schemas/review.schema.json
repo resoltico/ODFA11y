@@ -1,0 +1,80 @@
+{
+  "$id": "urn:odfa11y:schema:review",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "answers": {
+      "additionalProperties": {
+        "enum": [
+          "accept",
+          "reject"
+        ]
+      },
+      "type": "object"
+    },
+    "artifact_sha256": {
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string"
+    },
+    "contract": {
+      "enum": [
+        "artifact-review-2026-12-schema-diagnostics"
+      ]
+    },
+    "decision": {
+      "enum": [
+        "approve",
+        "reject"
+      ]
+    },
+    "exceptions": {
+      "additionalProperties": {
+        "maxLength": 4096,
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "manifest_sha256": {
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string"
+    },
+    "policy": {
+      "enum": [
+        "production-1"
+      ]
+    },
+    "rationale": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "type": "string"
+    },
+    "reviewed_at": {
+      "type": "string"
+    },
+    "reviewer": {
+      "maxLength": 300,
+      "minLength": 1,
+      "type": "string"
+    },
+    "schema_version": {
+      "enum": [
+        1
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "manifest_sha256",
+    "artifact_sha256",
+    "policy",
+    "reviewer",
+    "reviewed_at",
+    "decision",
+    "rationale",
+    "answers",
+    "exceptions",
+    "contract"
+  ],
+  "type": "object"
+}

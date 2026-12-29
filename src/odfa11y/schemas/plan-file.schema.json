@@ -41,9 +41,35 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "unanswered": {
+                    "enum": [
+                      true
+                    ]
                   }
                 },
-                "required": [],
+                "required": [
+                  "unanswered"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "declined": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "fingerprint": {
+                    "pattern": "^[0-9a-f]{16}(?![\\s\\S])",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "declined",
+                  "fingerprint"
+                ],
                 "type": "object"
               }
             ]
@@ -141,8 +167,30 @@
             },
             {
               "additionalProperties": false,
-              "properties": {},
-              "required": [],
+              "properties": {
+                "unanswered": {
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "unanswered"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "declined": {
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "declined"
+              ],
               "type": "object"
             }
           ]
@@ -168,8 +216,30 @@
             },
             {
               "additionalProperties": false,
-              "properties": {},
-              "required": [],
+              "properties": {
+                "unanswered": {
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "unanswered"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "declined": {
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "declined"
+              ],
               "type": "object"
             }
           ]
@@ -209,9 +279,35 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "unanswered": {
+                    "enum": [
+                      true
+                    ]
                   }
                 },
-                "required": [],
+                "required": [
+                  "unanswered"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "declined": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "fingerprint": {
+                    "pattern": "^[0-9a-f]{16}(?![\\s\\S])",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "declined",
+                  "fingerprint"
+                ],
                 "type": "object"
               }
             ]
@@ -345,9 +441,35 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "unanswered": {
+                    "enum": [
+                      true
+                    ]
                   }
                 },
-                "required": [],
+                "required": [
+                  "unanswered"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "declined": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "fingerprint": {
+                    "pattern": "^[0-9a-f]{16}(?![\\s\\S])",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "declined",
+                  "fingerprint"
+                ],
                 "type": "object"
               }
             ]
@@ -393,9 +515,35 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "unanswered": {
+                    "enum": [
+                      true
+                    ]
                   }
                 },
-                "required": [],
+                "required": [
+                  "unanswered"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "declined": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "fingerprint": {
+                    "pattern": "^[0-9a-f]{16}(?![\\s\\S])",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "declined",
+                  "fingerprint"
+                ],
                 "type": "object"
               }
             ]
@@ -508,9 +656,35 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "unanswered": {
+                    "enum": [
+                      true
+                    ]
                   }
                 },
-                "required": [],
+                "required": [
+                  "unanswered"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "declined": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "fingerprint": {
+                    "pattern": "^[0-9a-f]{16}(?![\\s\\S])",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "declined",
+                  "fingerprint"
+                ],
                 "type": "object"
               }
             ]
@@ -556,9 +730,35 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "unanswered": {
+                    "enum": [
+                      true
+                    ]
                   }
                 },
-                "required": [],
+                "required": [
+                  "unanswered"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "declined": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "fingerprint": {
+                    "pattern": "^[0-9a-f]{16}(?![\\s\\S])",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "declined",
+                  "fingerprint"
+                ],
                 "type": "object"
               }
             ]
@@ -649,9 +849,35 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "unanswered": {
+                    "enum": [
+                      true
+                    ]
                   }
                 },
-                "required": [],
+                "required": [
+                  "unanswered"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "declined": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "fingerprint": {
+                    "pattern": "^[0-9a-f]{16}(?![\\s\\S])",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "declined",
+                  "fingerprint"
+                ],
                 "type": "object"
               }
             ]
@@ -700,9 +926,35 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "unanswered": {
+                    "enum": [
+                      true
+                    ]
                   }
                 },
-                "required": [],
+                "required": [
+                  "unanswered"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "declined": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "fingerprint": {
+                    "pattern": "^[0-9a-f]{16}(?![\\s\\S])",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "declined",
+                  "fingerprint"
+                ],
                 "type": "object"
               }
             ]
@@ -747,9 +999,35 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "unanswered": {
+                    "enum": [
+                      true
+                    ]
                   }
                 },
-                "required": [],
+                "required": [
+                  "unanswered"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "declined": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "fingerprint": {
+                    "pattern": "^[0-9a-f]{16}(?![\\s\\S])",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "declined",
+                  "fingerprint"
+                ],
                 "type": "object"
               }
             ]
@@ -838,9 +1116,35 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "unanswered": {
+                    "enum": [
+                      true
+                    ]
                   }
                 },
-                "required": [],
+                "required": [
+                  "unanswered"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "declined": {
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "fingerprint": {
+                    "pattern": "^[0-9a-f]{16}(?![\\s\\S])",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "declined",
+                  "fingerprint"
+                ],
                 "type": "object"
               }
             ]
@@ -868,8 +1172,30 @@
             },
             {
               "additionalProperties": false,
-              "properties": {},
-              "required": [],
+              "properties": {
+                "unanswered": {
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "unanswered"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "declined": {
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "declined"
+              ],
               "type": "object"
             }
           ]
@@ -891,8 +1217,30 @@
             },
             {
               "additionalProperties": false,
-              "properties": {},
-              "required": [],
+              "properties": {
+                "unanswered": {
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "unanswered"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "declined": {
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "declined"
+              ],
               "type": "object"
             }
           ]
@@ -933,8 +1281,30 @@
             },
             {
               "additionalProperties": false,
-              "properties": {},
-              "required": [],
+              "properties": {
+                "unanswered": {
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "unanswered"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "declined": {
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "declined"
+              ],
               "type": "object"
             }
           ]
@@ -992,7 +1362,7 @@
         },
         "schema_version": {
           "enum": [
-            1
+            2
           ]
         },
         "source": {

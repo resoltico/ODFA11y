@@ -19,6 +19,7 @@ The [registry](../src/odfa11y/rules/registry.py) is authoritative.
 | `CHART009` | Warning | A multidimensional series range needs ordering/label review. |  |
 | `CHART010` | Warning | Cached categories and series values have different logical lengths. |  |
 | `CHART011` | Warning | Series includes nonblank cells without a numeric or temporal value type. |  |
+| `CONTRAST001` | Warning | Measured text contrast is below the applicable WCAG threshold. |  |
 | `DATABASE001` | Error | Document does not contain exactly one database body. |  |
 | `DATABASE002` | Error | Database declares no connection resource. |  |
 | `DATABASE003` | Error | Embedded database connection has no embedded storage. |  |
@@ -43,9 +44,10 @@ The [registry](../src/odfa11y/rules/registry.py) is authoritative.
 | `GRAPHIC002` | Warning | Nontext shape needs a meaning/decorative-content decision. | `graphic.alternative` |
 | `GRAPHIC003` | Warning | Graphic decorative role is unresolved or unsafe. |  |
 | `GRAPHIC004` | Warning | Decorative graphic retains authored alternative metadata. |  |
+| `GRAPHIC006` | Info | The graphic alternative uses generic wording. Review what it conveys in context. |  |
 | `HEADING001` | Error | Heading has no valid outline level. | `heading.level` |
-| `HEADING002` | Error | The first heading starts below level one. | `heading.level` |
-| `HEADING003` | Error | Heading hierarchy skips an outline level. | `heading.level` |
+| `HEADING002` | Warning | The first heading starts below level one. | `heading.level` |
+| `HEADING003` | Warning | Heading hierarchy skips an outline level. | `heading.level` |
 | `HEADING004` | Warning | Heading text resembles manually typed numbering. |  |
 | `HEADING005` | Info | No structural headings were found. |  |
 | `IMAGE001` | Warning | SVG declares active or external content requiring native review. |  |
@@ -58,6 +60,7 @@ The [registry](../src/odfa11y/rules/registry.py) is authoritative.
 | `LINK001` | Warning | Visible URL or email address is not a hyperlink. | `text.linkify_addresses` |
 | `LINK002` | Warning | Hyperlink text is a raw address. |  |
 | `LINK003` | Error | Hyperlink has no readable purpose. | `link.description` |
+| `LINK004` | Info | The link label uses generic wording. Review its purpose in context. |  |
 | `LIST001` | Error | List XML identity is duplicated. |  |
 | `LIST002` | Error | List membership or nesting is structurally invalid. |  |
 | `LIST003` | Error | A nested list must belong to a list item or header. |  |
@@ -127,7 +130,10 @@ The [registry](../src/odfa11y/rules/registry.py) is authoritative.
 | `PDF023` | Warning | Marked content is referenced by more than one element. |  |
 | `PDF024` | Error | Text is shown outside tagged content and artifacts. |  |
 | `PDF025` | Error | Numbered PDF heading hierarchy skips a level. |  |
-| `PDFUA001` | Error | veraPDF reports a failed PDF/UA-1 rule. |  |
+| `PDF028` | Error | PDF version and declaration do not establish the requested target. |  |
+| `PDF029` | Error | A matched PDF object changed its candidate accessibility semantics. |  |
+| `PDF030` | Error | Use numbered headings for this PDF conformance target. |  |
+| `PDFUA001` | Error | veraPDF reports a failed validation rule. |  |
 | `PKG001` | Error | Source is not a readable ODF package or flat XML document. |  |
 | `PKG002` | Warning | The document has no office:mimetype attribute. |  |
 | `PKG003` | Warning | Package has no mimetype member; tools cannot recognise its type without it. |  |

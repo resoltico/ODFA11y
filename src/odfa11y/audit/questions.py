@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Available source questions and authored context for planning and rebinding."""
-
-from dataclasses import replace
+"""Available source questions and authored context for planning."""
 
 from lxml import etree
 
@@ -13,24 +11,27 @@ from odfa11y.families import require_spec
 from odfa11y.odf import Family, OdfDocument
 from odfa11y.odf import names as xml_names
 from odfa11y.remediate.document_ops import COMMON_KINDS
+from odfa11y.targets import TargetPath
 
 
-def available_questions(document: OdfDocument) -> tuple[OpenDecision, ...]:
+def available_questions(
+    document: OdfDocument, only: dict[str, set[TargetPath]] | None = None
+) -> tuple[OpenDecision, ...]:
     questions = []
     indices = {}
     for kind in (*COMMON_KINDS, *require_spec(document.kind).kinds):
+        if only is not None and kind.id not in only:
+            continue
         if kind.domain is None:
             questions.append(OpenDecision(kind, None, {}, context=QuestionContext("document")))
             continue
         if kind.domain not in indices:
             indices[kind.domain] = kind.domain.inspect(document)
         index = indices[kind.domain]
-        seen = set()
         for path, nodes in index.nodes.items():
-            node = nodes[0]
-            if path in seen:
+            if only is not None and path not in only[kind.id]:
                 continue
-            seen.add(path)
+            node = nodes[0]
             try:
                 target = index.binding(path)
             except DocumentRefusal, PlanError:
@@ -44,20 +45,6 @@ def available_questions(document: OdfDocument) -> tuple[OpenDecision, ...]:
                 )
             )
     return tuple(questions)
-
-
-def with_context(question: OpenDecision, available: tuple[OpenDecision, ...]) -> OpenDecision:
-    if question.target is None:
-        return question
-    match = next(
-        (
-            item
-            for item in available
-            if item.kind is question.kind and item.target == question.target
-        ),
-        None,
-    )
-    return replace(question, context=match.context) if match else question
 
 
 def _context(document: OdfDocument, node: etree._Element) -> QuestionContext:

@@ -12,6 +12,7 @@ from odfa11y.application.tools import Tools
 from odfa11y.audit.package import PackageMeasurements
 from odfa11y.errors import ToolFailure, ToolUnavailable
 from odfa11y.native.tools import ResolvedTools
+from odfa11y.pdf.validation import PdfTarget
 from odfa11y.tool_timeout import Timeout
 from tests.fixtures.measurements import measured, measurement
 from tests.fixtures.native import native_fakes, validation_result, validator_tool
@@ -82,6 +83,7 @@ def test_core_retains_completed_pdf_report_when_validator_execution_fails(
         reports.extend(
             audit_document(
                 source,
+                pdf_target=PdfTarget.UA1,
                 tools=ResolvedTools(Timeout(Timeout.DEFAULT), verapdf=validator_tool()),
                 native_tools=native_tools,
             )
@@ -97,10 +99,13 @@ def test_core_progress_contains_no_source_path_or_document_values(
     source = tmp_path / "private-document.pdf"
     tagged_writer().write(source)
     events: list[tuple[str, str]] = []
-    native_tools = replace(native_tools, validate=lambda *_args, **_kwargs: validation_result())
+    native_tools = replace(
+        native_tools, validate=lambda pdf, **_kwargs: validation_result(Path(pdf))
+    )
     list(
         audit_document(
             source,
+            pdf_target=PdfTarget.UA1,
             tools=ResolvedTools(Timeout(Timeout.DEFAULT), verapdf=validator_tool()),
             on_progress=lambda event: events.append((event.step, event.state)),
             native_tools=native_tools,

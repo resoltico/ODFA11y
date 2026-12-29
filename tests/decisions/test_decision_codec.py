@@ -54,7 +54,7 @@ KINDS = {kind.id: kind for kind in [HEADING, METADATA]}
 
 
 def header() -> dict[str, object]:
-    return {"schema_version": 1, "generator": "0.8.0", "source": {"sha256": "a" * 64}}
+    return {"schema_version": 2, "generator": "0.8.0", "source": {"sha256": "a" * 64}}
 
 
 @pytest.mark.parametrize("value", [True, 0, 11, "2", 2.0, None])
@@ -111,12 +111,7 @@ def test_template_parse_answer_roundtrip_and_schema_agree() -> None:
     )
     template = render_plan(plan.header, (), optional=[open_decision])
     assert not parse_tables(tomllib.loads(template), KINDS).decisions
-    answered = (
-        template
-        .replace("# [", "[")
-        .replace("# fingerprint", "fingerprint")
-        .replace("# level = 1", "level = 2")
-    )
+    answered = template.replace("unanswered = true", "level = 2")
     values = tomllib.loads(answered)
     result = parse_tables(values, KINDS)
     assert result.decisions[0].answer.level == 2

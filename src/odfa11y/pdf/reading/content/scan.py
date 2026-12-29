@@ -27,6 +27,7 @@ _NUMBER_START = b"+-.0123456789"
 _NUMBER = re.compile(rb"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 _PATH_ARGUMENTS = {b"m": 2, b"re": 4, b"l": 2, b"c": 6, b"v": 4, b"y": 4}
 MAX_OPERANDS = 6
+AMBIGUOUS_IMAGE_COUNT = 2
 ARTIFACT_FLAG = 1
 GRAPHICS_FLAG = 2
 PROPERTY_LIST = 2  # BDC takes a tag and its properties
@@ -44,6 +45,7 @@ class ContentScan:
     graphical_content: bool = False
     image_operations: int = 0
     artifact_image_operations: int = 0
+    image_mcids: dict[int, list[str]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -135,6 +137,14 @@ class _Scanner:
         if self.image is not None and self.image(name):
             self.scan.image_operations += 1
             self.scan.artifact_image_operations += bool(self.artifacts)
+            if not self.artifacts:
+                owner = next(
+                    (value for value in reversed(self.sequences) if value is not None), None
+                )
+                if owner is not None:
+                    names = self.scan.image_mcids.setdefault(owner, [])
+                    if len(names) < AMBIGUOUS_IMAGE_COUNT:
+                        names.append(name)
             self.paint()
         elif self.invoke is not None and self.invoke(
             name, (bool(self.covered), bool(self.artifacts))

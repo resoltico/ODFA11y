@@ -2,13 +2,15 @@
 """Required native tools are identified once before execution and unused selections stay inert."""
 
 import json
+import sys
 from dataclasses import replace
 
 import pytest
 
-from odfa11y import batch
+from odfa11y import Plan, batch, run
 from odfa11y.application.tools import Tools
 from odfa11y.errors import RemedyAction, ToolUnavailable
+from odfa11y.native.process import identify
 from odfa11y.status import Profile
 from odfa11y.tool_identity import ToolIdentity
 from odfa11y.tool_timeout import Timeout
@@ -25,7 +27,7 @@ def test_required_tools_are_selected_once_and_share_the_validated_duration() -> 
         calls.append(("office", requested))
         return "selected-office"
 
-    def office_identity(executable, *, timeout):
+    def office_identity(executable, *, timeout, env=None):
         calls.append(("office-identity", executable, timeout))
         return ToolIdentity("LibreOffice", "26.8.0.3")
 
@@ -33,7 +35,7 @@ def test_required_tools_are_selected_once_and_share_the_validated_duration() -> 
         calls.append(("validator", requested))
         return "selected-validator"
 
-    def validator_identity(name, executable, arguments, *, timeout):
+    def validator_identity(name, executable, arguments, *, timeout, env=None):
         calls.append(("validator-identity", name, executable, arguments, timeout))
         return ToolIdentity("veraPDF", "1.30.0")
 
@@ -78,10 +80,45 @@ def test_unidentifiable_required_tool_has_an_installation_remedy(tool: str) -> N
         identify_validator=lambda *_args, **_kwargs: ToolIdentity("veraPDF", "unknown"),
     )
     with pytest.raises(ToolUnavailable) as failure:
-        Tools().resolve(native_tools=native, **{tool: True})
-    assert failure.value.exit_status == 3
+        Tools().resolve(
+            native_tools=native, libreoffice=tool == "libreoffice", verapdf=tool == "verapdf"
+        )
+    assert failure.value.outcome_kind == "execution-failure"
     assert failure.value.remedy is not None
     assert failure.value.remedy.action is RemedyAction.INSTALL_TOOL
+
+
+@pytest.mark.parametrize(
+    ("name", "banner"),
+    [
+        ("LibreOffice", "LibreOffice 26.8.4.1 genuine-build"),
+        ("veraPDF", "veraPDF 1.30.4"),
+    ],
+)
+def test_failed_native_probe_cannot_start_production(tmp_path, name, banner) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    destination = tmp_path / "evidence"
+    calls = []
+
+    def fail(*_args, **options):
+        return identify(
+            name, sys.executable, ("-c", f"print({banner!r}); raise SystemExit(19)"), **options
+        )
+
+    native = replace(native_fakes(), export=refusing(calls), validate=refusing(calls))
+    production = replace(
+        native, **{("identify" if name == "LibreOffice" else "identify_validator"): fail}
+    )
+    with pytest.raises(ToolUnavailable):
+        run(
+            source,
+            Plan.for_source(source),
+            destination,
+            profile=Profile.PRODUCTION,
+            native_tools=production,
+        )
+    assert calls == []
+    assert not destination.exists()
 
 
 def test_validated_seconds_are_not_converted_back_to_unvalidated_inputs() -> None:
@@ -141,7 +178,7 @@ def test_batch_resolves_required_tools_once_for_all_items(tmp_path, profile, exp
         profile=Profile(profile),
         native_tools=_record_tool_resolution(calls),
     )
-    assert record.exit_status == 0
+    assert record.outcome_kind == "passed"
     assert record.profile == Profile(profile)
     assert calls == expected
     for item in ("one", "two"):
@@ -150,7 +187,7 @@ def test_batch_resolves_required_tools_once_for_all_items(tmp_path, profile, exp
         if profile != "source":
             assert published["toolchain"]["libreoffice"]["version"] == "26.8.0.3"
         if profile == "production":
-            assert published["toolchain"]["verapdf"]["version"] == "test"
+            assert published["toolchain"]["verapdf"]["version"] == "9.9.9"
 
 
 def test_batch_retains_item_preparation_failures_without_retrying_absent_tools(tmp_path) -> None:
@@ -179,8 +216,12 @@ def test_batch_retains_item_preparation_failures_without_retrying_absent_tools(t
         profile=Profile.PRODUCTION,
         native_tools=replace(_record_tool_resolution(calls), validator=absent),
     )
-    assert [item.exit_status for item in record.items] == [4, 3, 3]
+    assert [item.outcome_kind for item in record.items] == [
+        "usage-error",
+        "execution-failure",
+        "execution-failure",
+    ]
     assert calls == ["locate", "identify", "validator"]
-    assert record.exit_status == 3
+    assert record.outcome_kind == "execution-failure"
     assert all(item.error is not None and item.evidence is None for item in record.items)
-    assert {path.name for path in (tmp_path / "out").iterdir()} == {"batch.json"}
+    assert {path.name for path in (tmp_path / "out").iterdir()} == {"batch.json", ".journal"}

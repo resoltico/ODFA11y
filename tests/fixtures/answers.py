@@ -302,6 +302,6 @@ def _binding(document: OdfDocument | None, kind: DecisionKind, item: RawDecision
 def apply_in_memory(document: OdfDocument, inputs: Authored) -> tuple[Outcome, ...]:
     """Exercise canonical binding, typed answers and the actual guarded decision runner."""
     decisions = materialize(document, (inputs,))
-    plan = Plan(PlanHeader(1, SourceBinding("0" * 64), "test"), decisions, Pagination.SAME())
+    plan = Plan(PlanHeader(2, SourceBinding("0" * 64), "test"), decisions, Pagination.SAME())
     ordered = compile_decisions(document, plan)
     return execute_decisions(document, Path("fixture.odf"), ordered, plan=plan).result.outcomes

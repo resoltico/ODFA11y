@@ -1,0 +1,53 @@
+.TH ODFA11Y 1
+.SH NAME
+odfa11y \- audit and remediate accessibility
+.SH SYNOPSIS
+.B odfa11y
+.I command [options]
+.SH COMMANDS
+.TP
+.B audit
+Inspect ODF or PDF inputs without changing them.
+\-h, \-\-help, \-\-schema, \-\-pdf\-target, \-\-verapdf, \-\-timeout, \-\-format, \-\-strict, \-\-source\-root, \-\-output, \-\-replace, \-\-quiet, \-\-width, \-\-severity, \-\-rule, \-\-limit, \-\-group
+.TP
+.B plan
+Create or check a source-bound plan.
+\-h, \-\-help
+.TP
+.B remediate
+Apply reviewed answers under preservation and schema guards.
+\-h, \-\-help, \-\-plan, \-\-dry\-run, \-\-replace, \-\-format
+.TP
+.B export
+Publish a guarded native PDF export.
+\-h, \-\-help, \-\-soffice, \-\-timeout, \-\-replace, \-\-format
+.TP
+.B compare
+Compare source and candidate fidelity under an explicit policy.
+\-h, \-\-help, \-\-plan, \-\-diff\-dir, \-\-soffice, \-\-timeout, \-\-format, \-\-strict, \-\-source\-root, \-\-output, \-\-replace, \-\-quiet, \-\-width, \-\-severity, \-\-rule, \-\-limit, \-\-group
+.TP
+.B run
+Prepare, remediate and retain selected assurance evidence.
+\-h, \-\-help, \-\-plan, \-\-output\-dir, \-\-config, \-\-profile, \-\-warning\-policy, \-\-pdf\-target, \-\-quiet, \-\-wall\-time, \-\-evidence\-bytes, \-\-soffice, \-\-verapdf, \-\-timeout, \-\-format, \-\-private\-validator\-report
+.TP
+.B batch
+Execute independent batch-file items and retain progress.
+\-h, \-\-help, \-\-output\-dir, \-\-config, \-\-profile, \-\-warning\-policy, \-\-pdf\-target, \-\-quiet, \-\-wall\-time, \-\-evidence\-bytes, \-\-soffice, \-\-verapdf, \-\-timeout, \-\-format, \-\-dry\-run, \-\-resume, \-\-generate\-plans
+.TP
+.B verify-evidence
+Check recorded-file integrity without asserting accessibility.
+\-h, \-\-help, \-\-review, \-\-external\-validator, \-\-format
+.TP
+.B doctor
+Measure native tool identities and scoped capability experiments.
+\-h, \-\-help, \-\-soffice, \-\-timeout, \-\-verapdf, \-\-format
+.TP
+.B config
+Show effective workflow settings.
+\-h, \-\-help, \-\-config, \-\-profile, \-\-warning\-policy, \-\-pdf\-target, \-\-quiet, \-\-wall\-time, \-\-evidence\-bytes, \-\-soffice, \-\-verapdf, \-\-timeout, \-\-format
+.TP
+.B explain
+Explain a registered audit rule.
+\-h, \-\-help, \-\-format
+.SH EXIT STATUS
+Use odfa11y --help for the exit status vocabulary.

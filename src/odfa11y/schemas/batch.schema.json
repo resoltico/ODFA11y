@@ -3,15 +3,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
-    "exit_status": {
-      "enum": [
-        0,
-        1,
-        2,
-        3,
-        4
-      ]
-    },
     "items": {
       "items": {
         "additionalProperties": false,
@@ -27,15 +18,15 @@
                   "details": {
                     "type": "string"
                   },
-                  "exit_status": {
-                    "enum": [
-                      2,
-                      3,
-                      4
-                    ]
-                  },
                   "message": {
                     "type": "string"
+                  },
+                  "outcome_kind": {
+                    "enum": [
+                      "errors",
+                      "execution-failure",
+                      "usage-error"
+                    ]
                   },
                   "problems": {
                     "items": {
@@ -95,7 +86,7 @@
                 "required": [
                   "code",
                   "message",
-                  "exit_status",
+                  "outcome_kind",
                   "remedy",
                   "problems",
                   "details"
@@ -111,22 +102,6 @@
             "anyOf": [
               {
                 "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "exit_status": {
-            "anyOf": [
-              {
-                "enum": [
-                  0,
-                  1,
-                  2,
-                  3,
-                  4
-                ]
               },
               {
                 "type": "null"
@@ -156,6 +131,22 @@
           "id": {
             "type": "string"
           },
+          "outcome_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "passed",
+                  "strict-warnings",
+                  "errors",
+                  "execution-failure",
+                  "usage-error"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "enum": [
               "pending",
@@ -171,12 +162,21 @@
           "error",
           "evidence",
           "failed_stage",
-          "exit_status",
+          "outcome_kind",
           "status"
         ],
         "type": "object"
       },
       "type": "array"
+    },
+    "outcome_kind": {
+      "enum": [
+        "passed",
+        "strict-warnings",
+        "errors",
+        "execution-failure",
+        "usage-error"
+      ]
     },
     "pending_ids": {
       "items": {
@@ -193,7 +193,7 @@
     },
     "schema_version": {
       "enum": [
-        1
+        2
       ]
     },
     "status": {
@@ -203,12 +203,19 @@
         "failed",
         "interrupted"
       ]
+    },
+    "warning_policy": {
+      "enum": [
+        "review",
+        "strict"
+      ]
     }
   },
   "required": [
     "profile",
     "items",
-    "exit_status",
+    "warning_policy",
+    "outcome_kind",
     "status",
     "schema_version",
     "pending_ids"

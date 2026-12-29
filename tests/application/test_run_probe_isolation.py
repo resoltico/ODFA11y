@@ -26,7 +26,7 @@ def test_document_run_has_no_experiments_or_capability_record(
     exports = []
     native = replace(native_tools, export=recording(exports))
     result = run(source, reviewed_plan(source), tmp_path / "evidence", native_tools=native)
-    assert result.exit_status == 0
+    assert result.outcome_kind == "passed"
     assert len(exports) == 2
     chain = result.as_dict()["toolchain"]
     assert isinstance(chain, dict)
@@ -48,5 +48,5 @@ def test_batch_items_do_not_share_or_conduct_experiments(
     exports = []
     native = replace(native_tools, export=recording(exports))
     result = batch(batch_file, tmp_path / "evidence", native_tools=native)
-    assert result.exit_status == 0
+    assert result.outcome_kind == "passed"
     assert len(exports) == 4

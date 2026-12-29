@@ -17,7 +17,7 @@ from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules
 from odfa11y.run.record import RunRecord, StageResult
 from odfa11y.run.review import render_review
-from odfa11y.status import Crashed, Passed, Profile, Refused
+from odfa11y.status import Crashed, OutcomeKind, Passed, Profile, Refused
 from tests.batch.test_batch import write_batch_file
 from tests.fixtures.native import native_fakes
 from tests.fixtures.plans import plan_header
@@ -68,6 +68,8 @@ def test_production_warning_failure_preserves_findings_and_schema(
                 str(evidence),
                 "--profile",
                 "production",
+                "--warning-policy",
+                "strict",
                 "--format",
                 output_format,
             ],
@@ -77,16 +79,16 @@ def test_production_warning_failure_preserves_findings_and_schema(
     )
     output = capsys.readouterr()
     stored = json.loads((evidence / "run.json").read_text(encoding="utf-8"))
-    assert stored["failed_stage"] == "audit-remediated"
-    assert stored["schema_version"] == 1
+    assert "failed_stage" not in stored
+    assert stored["schema_version"] == 2
     if output_format == "json":
         assert json.loads(output.out)["failed_stage"] == "audit-remediated"
     else:
         assert "Profile: production" in output.out
         assert "Result: failed (exit 1" in output.out
         assert "audit-remediated: gate-failed" in output.out
-        assert rules.LINK001.id in (evidence / "REVIEW.md").read_text()
-        assert "REVIEW.md" in output.out
+        assert rules.LINK001.id in (evidence / "REVIEW.html").read_text()
+        assert "REVIEW.html" in output.out
     assert not output.err
 
 
@@ -112,7 +114,7 @@ def test_inspect_success_still_surfaces_warning_and_review_scope(
     output = capsys.readouterr().out
     assert "Result: passed (exit 0" in output
     assert "1 warnings" in output
-    assert "REVIEW.md" in output
+    assert "REVIEW.html" in output
 
 
 @pytest.mark.parametrize("failure", ["validation failed", "executable unavailable"])
@@ -124,8 +126,8 @@ def test_review_does_not_claim_a_failed_validator_was_not_run(failure: str) -> N
         stages=(data.stages[0], replace(data.stages[1], outcome=Refused(DocumentRefusal(failure)))),
     )
     text = render_review(data)
-    assert "Automated gates: **FAILED**" in text
-    assert "Assurance profile: `production`" in text
+    assert "Automated gates: <strong>FAILED</strong>" in text
+    assert "Assurance profile production" in text
     assert "veraPDF did not pass" in text
     assert "veraPDF did not run" not in text
     assert "Human review still required" in text
@@ -142,9 +144,8 @@ def test_pipeline_failure_shows_source_findings_and_safe_tool_details(
         source_sha256="0" * 64,
         fidelity_policy=Pagination.SAME(),
         profile=Profile.SOURCE,
-    )
-    data = replace(
-        data,
+        _sealed_outcome=OutcomeKind.EXECUTION_FAILURE,
+        _sealed_failed_stage=Stage.REMEDIATE,
         stages=(
             StageResult(Stage.AUDIT_SOURCE, Passed(source)),
             StageResult(
@@ -225,11 +226,11 @@ def test_batch_preparation_error_renders_every_problem_and_plan_remedy(tmp_path,
 
 
 @pytest.mark.parametrize(
-    ("error_type", "exit_status", "stage_status"),
+    ("error_type", "outcome_kind", "stage_status"),
     [(DocumentRefusal, 2, "refused"), (ToolFailure, 3, "crashed")],
 )
 def test_completed_batch_runs_render_stage_reasons_and_remedies(
-    tmp_path, capsys, error_type, exit_status, stage_status
+    tmp_path, capsys, error_type, outcome_kind, stage_status
 ) -> None:
     source = make_minimal_odt(tmp_path / "source.odt")
     (tmp_path / "plan.toml").write_text(plan_header(source))
@@ -251,7 +252,7 @@ def test_completed_batch_runs_render_stage_reasons_and_remedies(
             ["batch", str(batch_file), "--output-dir", str(target)],
             native_tools=replace(native_fakes(), export=fail),
         )
-        == exit_status
+        == outcome_kind
     )
     output = capsys.readouterr().out
     assert output.count("Result:") == 1
@@ -266,6 +267,6 @@ def test_completed_batch_runs_render_stage_reasons_and_remedies(
         assert item_text.count("Next: embed chart.png for Chart in the source application.") == 2
     summary = json.loads((target / "batch.json").read_text())
     for item in summary["items"]:
-        assert set(item) == {"id", "error", "evidence", "failed_stage", "exit_status", "status"}
+        assert set(item) == {"id", "error", "evidence", "failed_stage", "outcome_kind", "status"}
         assert item["error"] is None
         assert (target / item["id"] / "run.json").is_file()

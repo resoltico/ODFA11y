@@ -1,16 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """One strict plan codec derives parsing, templates and schema from registered answers."""
 
-import dataclasses
 import json
 import tomllib
+from collections import defaultdict
 from pathlib import Path
 from typing import cast, get_type_hints
 lazy from collections.abc import Iterable, Mapping
 
+import tomli_w
+
+from odfa11y.capture import capture_source
 from odfa11y.contracts import decode, fields_of, record_dict, schema_for
 from odfa11y.decisions import DecisionScope
-from odfa11y.errors import DocumentRefusal, IoFailure, PlanError
+from odfa11y.errors import DocumentRefusal, IoFailure, PackageError, PlanError
 from odfa11y.evidence.redact import Redactor
 from odfa11y.plans.contracts import decision_contract, file_contract, from_file
 from odfa11y.plans.model import PLAN_SCHEMA_VERSION, Plan, PlanHeader
@@ -20,11 +23,12 @@ from odfa11y.targets import (
     require_target,
 )
 lazy from odfa11y.contracts import JsonObject
-lazy from odfa11y.decisions import Decision, DecisionKind, OpenDecision
+lazy from odfa11y.decisions import DecisionKind, OpenDecision
 lazy from odfa11y.decisions.decision import QuestionContext
 lazy from odfa11y.odf import OdfDocument
-lazy from odfa11y.plans.fidelity import FidelityPolicy
 lazy from odfa11y.report import Finding
+
+MAX_PLAN_BYTES = 8 * 1024 * 1024
 
 
 def parse_plan(
@@ -48,11 +52,13 @@ def parse_plan(
 
     """
     try:
-        with Path(path).open("rb") as stream:
-            values = tomllib.load(stream)
+        with capture_source(Path(path), limit=MAX_PLAN_BYTES) as captured:
+            values = tomllib.loads(captured.path.read_text(encoding="utf-8"))
+    except PackageError as error:
+        raise PlanError(error.message) from error
     except OSError as error:
         raise IoFailure.from_oserror(error) from error
-    except (UnicodeError, tomllib.TOMLDecodeError) as exc:
+    except (UnicodeError, tomllib.TOMLDecodeError, RecursionError) as exc:
         msg = f"Cannot read plan: {exc}"
         raise PlanError(msg) from exc
     return parse_tables(values, kinds, document=document, source_sha256=source_sha256)
@@ -79,8 +85,11 @@ def parse_tables(
 
     """
     header = values.get("plan")
-    if isinstance(header, Mapping) and "format" in header:
-        message = "This plan uses a retired header; generate a fresh plan with schema_version = 1."
+    if isinstance(header, Mapping) and (
+        "format" in header
+        or ("schema_version" in header and header["schema_version"] != PLAN_SCHEMA_VERSION)
+    ):
+        message = f"Unsupported plan version. Generate a fresh version {PLAN_SCHEMA_VERSION} plan."
         raise PlanError(message)
     contract = file_contract(kinds)
     try:
@@ -99,7 +108,7 @@ def parse_tables(
             and binding["sha256"] != source_sha256
         ):
             problems.append(
-                "Plan/source digest mismatch; create a newly bound plan with plan --from."
+                "Plan/source digest mismatch. Generate a fresh plan and review its answers."
             )
         message = "Plan contains invalid answers or source bindings"
         raise PlanError(message, problems=tuple(dict.fromkeys(problems))) from error
@@ -118,7 +127,9 @@ def _raw_binding_problems(
         if kind is None or kind.domain is None or not isinstance(entries, Mapping):
             continue
         for path, fields in entries.items():
-            if not isinstance(fields, Mapping) or not (fields.keys() - {"fingerprint"}):
+            if not isinstance(fields, Mapping) or not (
+                fields.keys() - {"fingerprint", "unanswered", "declined"}
+            ):
                 continue
             try:
                 target_path = TargetPath(path)
@@ -140,9 +151,6 @@ def render_plan(
     *,
     findings: Iterable[Finding] = (),
     optional: Iterable[OpenDecision] = (),
-    answers: Iterable[Decision] = (),
-    not_carried: Iterable[tuple[Decision, str]] = (),
-    fidelity: FidelityPolicy | None = None,
 ) -> str:
     """Print the binding header and disabled, reviewable answers with shared field help.
 
@@ -153,23 +161,24 @@ def render_plan(
 
     """
     lines = [
-        "# Review each answer before enabling it; this file does not change a source by itself.",
+        "# To answer a question, replace its unanswered line with reviewed field values.",
         "[plan]",
         f"schema_version = {PLAN_SCHEMA_VERSION}",
         f"generator = {json.dumps(header.generator)}",
         f"source.sha256 = {json.dumps(header.source.sha256)}",
         "",
     ]
-    findings = tuple(findings)
+    by_rule = defaultdict(list)
+    by_target = defaultdict(list)
+    for finding in findings:
+        by_rule[finding.rule].append(finding)
+        if finding.location is not None:
+            by_target[finding.rule, finding.location.path].append(finding)
     redactor = Redactor(())
     decisions = tuple(decisions)
     if any(not question.rules for question in decisions):
         message = "Questions without raised findings belong in the optional overrides section"
         raise PlanError(message)
-    answered = {
-        (answer.kind.id, answer.target.path if answer.target else None): answer
-        for answer in answers
-    }
     for index, decision in enumerate((*decisions, *optional)):
         if index == len(decisions):
             lines += ["# Optional overrides (no finding raised)", ""]
@@ -177,7 +186,7 @@ def render_plan(
         key = "decisions." + json.dumps(kind.id)
         if decision.target is not None:
             key += "." + json.dumps(decision.target.path)
-        lines.extend(_finding_comments(decision, findings, redactor))
+        lines.extend(_finding_comments(decision, by_rule, by_target, redactor))
         if decision.context is not None:
             lines.append(_context_comment(decision.context, redactor))
         lines += [f"[{key}]"]
@@ -190,70 +199,50 @@ def render_plan(
             )
         if decision.target is not None:
             lines.append(f"fingerprint = {json.dumps(require_target(decision.target).fingerprint)}")
-        answer = answered.get((kind.id, decision.target.path if decision.target else None))
-        lines.extend(_answer_lines(kind, answer))
+        lines.append("unanswered = true")
+        lines.extend(_answer_help(kind))
         lines.append("")
-    lines.extend(_not_carried_lines(not_carried, redactor))
-    if fidelity is not None:
-        lines += [
-            "[fidelity]",
-            *[key + " = " + json.dumps(value) for key, value in record_dict(fidelity).items()],
-            "",
-        ]
-    return "\n".join(lines)
+    return _check_rendered_size("\n".join(lines))
 
 
-def _not_carried_lines(
-    not_carried: Iterable[tuple[Decision, str]], redactor: Redactor
-) -> list[str]:
-    lines: list[str] = []
-    for answer, reason in not_carried:
-        key = "decisions." + json.dumps(answer.kind.id)
-        if answer.target is not None:
-            key += "." + json.dumps(answer.target.path)
-        lines += [
-            "# Not carried: " + json.dumps(redactor.text(reason), ensure_ascii=True),
-            "# [" + key + "]",
-        ]
-        if answer.target is not None:
-            lines.append("# fingerprint = " + json.dumps(answer.target.fingerprint))
-        lines.extend("# " + line for line in _answer_lines(answer.kind, answer))
-        lines.append("")
-    return lines
+def render_reviewed_plan(plan: Plan) -> str:
+    """Render current-format reviewed answers in canonical TOML."""
+    return _check_rendered_size(tomli_w.dumps(_compact(plan.as_dict())))
 
 
-def _answer_lines(kind: DecisionKind, answer: Decision | None) -> list[str]:
-    if answer is not None:
-        return [
-            key + " = " + json.dumps(value, ensure_ascii=True)
-            for key, value in record_dict(answer.answer).items()
-            if value is not None
-        ]
+def _compact(values: JsonObject) -> JsonObject:
+    return {
+        key: _compact(value) if isinstance(value, dict) else value
+        for key, value in sorted(values.items())
+        if value is not None
+    }
+
+
+def _check_rendered_size(text: str) -> str:
+    if len(text.encode("utf-8")) > MAX_PLAN_BYTES:
+        message = f"Generated plan exceeds the {MAX_PLAN_BYTES}-byte limit."
+        raise PlanError(message)
+    return text
+
+
+def _answer_help(kind: DecisionKind) -> list[str]:
     lines = []
     hints = get_type_hints(kind.answer_type, include_extras=True)
     for field in fields_of(kind.answer_type):
-        help_text = schema_for(hints[field.name], input=True).get("description", field.name)
-        placeholder = _placeholder(field, hints[field.name])
-        lines.append(
-            f"# {field.name} = {json.dumps(placeholder, ensure_ascii=True)}  # {help_text}"
-        )
+        schema = schema_for(hints[field.name], input=True)
+        help_text = schema.get("description", field.name)
+        lines.append(f"# Field {field.name} ({_constraint_prose(schema)}). {help_text}")
     return lines
 
 
-def _finding_comments(
-    decision: OpenDecision, findings: tuple[Finding, ...], redactor: Redactor
-) -> list[str]:
+def _finding_comments(decision: OpenDecision, by_rule, by_target, redactor: Redactor) -> list[str]:
     lines: list[str] = []
     for rule in decision.rules:
-        related = [
-            finding
-            for finding in findings
-            if finding.rule is rule
-            and (
-                decision.target is None
-                or (finding.location is not None and finding.location.path == decision.target.path)
-            )
-        ]
+        related = (
+            by_rule.get(rule, ())
+            if decision.target is None
+            else by_target.get((rule, decision.target.path), ())
+        )
         if related:
             for finding in related:
                 lines.append(
@@ -283,18 +272,6 @@ def _context_comment(context: QuestionContext, redactor: Redactor) -> str:
         if value:
             parts.append(label + " " + json.dumps(redactor.text(value)[:60], ensure_ascii=True))
     return "# " + ", ".join(parts)
-
-
-def _placeholder(field: dataclasses.Field[object], value_type: object) -> object:
-    schema = schema_for(value_type, input=True)
-    if "minimum" in schema:
-        return schema["minimum"]
-    if value_type is bool:
-        return True
-    if field.default is not dataclasses.MISSING and field.default is not None:
-        return field.default
-    # Optional strings and booleans get explicit placeholders, never inferred meaning.
-    return True if "bool" in str(value_type) else [] if "tuple" in str(value_type) else ""
 
 
 def answer_schema(answer_type: type[object]) -> JsonObject:

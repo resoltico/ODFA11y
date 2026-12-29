@@ -47,7 +47,7 @@ def test_family_question_roundtrip_preservation_and_rebinding(tmp_path: Path, fi
     result = remediate(source, destination, plan)
     assert result.published, result.as_dict()
     assert result.changed
-    assert result.exit_status == 0
+    assert result.outcome_kind == "passed"
     assert rules.META001.id not in {f.rule_id for f in audit_odf(destination).findings}
     after = OdfDocument.open(destination)
     assert _xml_outside_document_title(after) == before
@@ -56,7 +56,7 @@ def test_family_question_roundtrip_preservation_and_rebinding(tmp_path: Path, fi
     with pytest.raises(PlanError, match="digest mismatch"):
         remediate(destination, second, plan)
     assert not second.exists()
-    reapplied = remediate(destination, second, rebound_plan(destination, plan))
+    reapplied = remediate(destination, second, fresh_plan(destination))
     assert reapplied.published
     assert not reapplied.changed
     assert not reapplied.violations
@@ -120,7 +120,7 @@ def test_preview_and_publication_return_all_outcomes(
         return
     result = remediate(source, destination, plan, dry_run=dry_run)
     assert result.published is not dry_run
-    assert result.exit_status == 0
+    assert result.outcome_kind == "passed"
     assert destination.exists() is result.published
     assert source.read_bytes() == before
     assert len(result.outcomes) == 1
@@ -157,7 +157,7 @@ def test_sheet_and_graphic_questions_compose_and_rebind(tmp_path: Path) -> None:
     assert not {rules.SHEET002.id, rules.GRAPHIC001.id} & {
         f.rule_id for f in audit_odf(first).findings
     }
-    result = remediate(first, second, rebound_plan(first, plan))
+    result = remediate(first, second, fresh_plan(first))
     assert result.published, result.as_dict()
     assert not result.changed
 
@@ -183,7 +183,7 @@ def reviewed_title_plan(source: Path) -> Plan:
     reviewed = (
         preceding
         + '[decisions."document.metadata"]'
-        + following.replace('# title = ""', 'title = "Reviewed fruit document"', 1)
+        + following.replace("unanswered = true", 'title = "Reviewed fruit document"', 1)
     )
     values = tomllib.loads(reviewed)
     plan = parse_tables(values, registered_kinds())
@@ -256,9 +256,9 @@ def test_every_family_audit_preserves_live_trees_and_serializes_against_its_sche
     report.as_dict()
 
 
-def rebound_plan(source: Path, previous: Plan) -> Plan:
-    """Exercise the new-plan workflow before applying preserved answers again."""
-    _, template = prepare_plan(source, previous=previous)
+def fresh_plan(source: Path) -> Plan:
+    """Prepare fresh explicit questions against the resulting source."""
+    _, template = prepare_plan(source)
     assert template is not None
     return parse_tables(tomllib.loads(template), registered_kinds())
 

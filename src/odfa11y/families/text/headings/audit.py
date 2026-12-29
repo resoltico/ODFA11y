@@ -15,17 +15,17 @@ from odfa11y.concepts.kinds import GRAPHIC_ALTERNATIVE
 from odfa11y.concepts.review import ReviewTopic as Topic
 from odfa11y.contracts import Description
 from odfa11y.decisions import OpenDecision
-from odfa11y.families.text.answers import MAX_HEADING_LEVEL
 from odfa11y.families.text.domains import HEADINGS
 from odfa11y.families.text.headings.edit import (
     heading_fingerprint,
 )
 from odfa11y.families.text.kinds import HEADING_LEVEL
+from odfa11y.families.text.wording import WordingReview
 from odfa11y.odf import NS, Part, select_elements
 from odfa11y.odf import names as xml_names
 from odfa11y.report import Location
 from odfa11y.rules import registry as rules
-from odfa11y.targets import Fingerprint, Target, require_target
+from odfa11y.targets import Fingerprint, Target
 lazy from odfa11y.odf import OdfDocument
 lazy from odfa11y.report import Report
 
@@ -33,6 +33,7 @@ MANUAL_NUMBER_RE = re.compile(r"^\s*(?P<num>\d+(?:\.\d+)*)(?P<punct>[.)])?\s+")
 
 
 MAX_SIMPLE_HEADING_NUMBER = 99
+POSITIVE_OUTLINE = re.compile(r"\+?0*[1-9][0-9]*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,10 +60,8 @@ def audit_headings(document: OdfDocument, report: Report) -> None:
     for path, heading in entries:
         raw = heading.get(xml_names.TEXT_OUTLINE_LEVEL)
         text = visible_words(heading)
-        try:
-            level = int(raw) if raw is not None else 0
-        except ValueError:
-            level = 0
+        normalized = raw.strip(" \t\r\n") if raw is not None else ""
+        valid_outline = POSITIVE_OUTLINE.fullmatch(normalized) is not None
         location = Location(path)
         excerpt = {"text": text}
         decision = OpenDecision(
@@ -70,26 +69,26 @@ def audit_headings(document: OdfDocument, report: Report) -> None:
             Target((location).path, Fingerprint(heading_fingerprint(heading, document))),
             {"level": raw},
         )
-        if not 1 <= level <= MAX_HEADING_LEVEL:
+        if not valid_outline:
             report.raise_(
                 rules.HEADING001,
                 "Heading has no valid text:outline-level.",
                 location=location,
                 details=excerpt,
-                decision=OpenDecision(
-                    HEADING_LEVEL,
-                    Target(
-                        (location).path,
-                        Fingerprint(require_target(decision.target).fingerprint),
-                    ),
-                    decision.current,
-                ),
+                decision=decision,
             )
+            continue
+        try:
+            level = int(normalized.removeprefix("+").lstrip("0"))
+        except ValueError:
+            # Positive integer syntax is valid even when the interpreter's
+            # integer conversion limit prevents an outline comparison.
+            previous_level = None
             continue
         if previous_level is None and level > 1:
             report.raise_(
                 rules.HEADING002,
-                f"Heading hierarchy starts at level {level}; expected level 1.",
+                f"Heading hierarchy starts at level {level}. Review the intended outline.",
                 location=location,
                 details=excerpt,
                 decision=decision,
@@ -130,6 +129,7 @@ def audit_images(document: OdfDocument, report: Report) -> None:
         audit_graphic_role(document, group, report)
     identity = GraphicIdentity(document, frames)
     report.measure(TextContentMeasurements(graphic_count=len(frames)))
+    wording = WordingReview(report)
     for frame in frames:
         if audit_graphic_role(document, frame, report):
             continue
@@ -142,17 +142,20 @@ def audit_images(document: OdfDocument, report: Report) -> None:
         declared_name = frame.get(xml_names.DRAW_NAME)
         image = frame.find("draw:image", NS)
         href = image.get(xml_names.XLINK_HREF) if image is not None else None
+        location = Location(identity.target(frame))
         if not ((title and title.strip()) or (desc and desc.strip())):
             report.raise_(
                 rules.GRAPHIC001,
                 "Graphic object has neither accessible title nor description.",
-                location=Location(identity.target(frame)),
+                location=location,
                 details={
                     "frame": declared_name,
                     "href": href,
                 },
                 decision=identity.open_decision(frame, GRAPHIC_ALTERNATIVE),
             )
+        else:
+            wording.graphic(frame, location, title, desc)
 
 
 def _looks_manually_numbered_heading(text: str) -> bool:

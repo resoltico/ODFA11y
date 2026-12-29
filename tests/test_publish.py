@@ -143,3 +143,17 @@ def test_directory_publication_only_replaces_an_empty_directory(
         publish_directory(staged, target)
         assert (target / "data").read_bytes() == b"complete"
         assert not staged.exists()
+
+
+def test_staging_name_collision_preserves_the_existing_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reserved = tmp_path / "reserved"
+    reserved.write_bytes(b"belongs to another writer")
+    monkeypatch.setattr("odfa11y.publish.staging_sibling", lambda _path: reserved)
+    target = tmp_path / "output"
+    with pytest.raises(IoFailure):
+        publish_file(target, lambda stream: stream.write(b"new"))
+    assert not target.exists()
+    assert reserved.read_bytes() == b"belongs to another writer"

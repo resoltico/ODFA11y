@@ -114,9 +114,8 @@ def test_writer_nested_headers_graphic_and_named_link(
     assert not {rules.TABLE003.id, rules.TABLE002.id} & {
         f.rule_id for f in audit_odf(output).findings
     }
-    pdf = export_pdfua(
-        output, tmp_path / "writer.pdf", export_settings("writer_pdf_Export", soffice)
-    )
+    pdf = tmp_path / "writer.pdf"
+    export_pdfua(output, pdf, export_settings("writer_pdf_Export", soffice))
     report = audit_pdfua(pdf)
     assert measured(measurement(report, PdfStructureMeasurements).structure_tags).get("TH", 0) == 0
     assert rules.PDF016.id in {f.rule_id for f in report.findings}
@@ -179,7 +178,8 @@ def test_calc_formula_graphic_and_printed_header(
         for cell in select_elements(after.tree(Part.CONTENT), "//table:table-cell[@table:formula]")
     ] == formulas
     assert not apply_answers(output, tmp_path / "again.ods", plan).changed
-    pdf = export_pdfua(output, tmp_path / "calc.pdf", export_settings("calc_pdf_Export", soffice))
+    pdf = tmp_path / "calc.pdf"
+    export_pdfua(output, pdf, export_settings("calc_pdf_Export", soffice))
     report = audit_pdfua(pdf)
     assert {f.rule_id for f in report.findings} == {
         rules.PDF009.id,
@@ -210,7 +210,6 @@ def _resources_preserved(source: Path, output: Path) -> None:
 
 
 def _assert_fidelity(source: Path, pdf: Path, pdf_filter: str, soffice: str) -> None:
-    baseline = export_pdfua(
-        source, pdf.with_name("source-" + pdf.name), export_settings(pdf_filter, soffice)
-    )
+    baseline = pdf.with_name("source-" + pdf.name)
+    export_pdfua(source, baseline, export_settings(pdf_filter, soffice))
     assert compare_pdfs(baseline, pdf, Pagination.SAME()).report.error_count == 0

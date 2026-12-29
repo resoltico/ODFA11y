@@ -29,7 +29,7 @@ def identities(native_tools: NativeTools) -> NativeTools:
         native_tools, identify=lambda _executable, **_options: ToolIdentity("LibreOffice", "26.8")
     )
     native_tools = replace(
-        native_tools, identify_validator=lambda *_args, **_options: ToolIdentity("veraPDF", "1.28")
+        native_tools, identify_validator=lambda *_args, **_options: ToolIdentity("veraPDF", "9.9.9")
     )
     return native_tools
 
@@ -63,7 +63,9 @@ def test_core_inspection_uses_real_registered_probe_and_returns_no_ui(
         )
 
     native_tools = replace(native_tools, export=exporter)
-    native_tools = replace(native_tools, validate=lambda *_args, **_kwargs: validation_result(True))
+    native_tools = replace(
+        native_tools, validate=lambda pdf, **_kwargs: validation_result(Path(pdf), True)
+    )
     facts = diagnostics.doctor(
         tools=Tools(soffice="selected-soffice", timeout=7), native_tools=native_tools
     )
@@ -75,7 +77,7 @@ def test_core_inspection_uses_real_registered_probe_and_returns_no_ui(
         for result in facts.capabilities
     )
     assert facts.toolchain.libreoffice == ToolIdentity("LibreOffice", "26.8")
-    assert facts.toolchain.verapdf == ToolIdentity("veraPDF", "1.28")
+    assert facts.toolchain.verapdf == ToolIdentity("veraPDF", "9.9.9")
     assert facts.schema_versions == ("1.3", "1.4")
     assert len(visited) == len(ProbeId)
     assert all(not path.exists() for path in visited)
@@ -167,4 +169,4 @@ def test_doctor_without_verapdf_leaves_calc_explicitly_unmeasured(
     assert calc.reason == "veraPDF unavailable"
     assert calc.related_rules
     assert calc.meaning == ProbeId.CALC_PDFUA.meaning
-    assert facts.exit_status == 0
+    assert facts.outcome_kind == "passed"

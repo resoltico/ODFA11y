@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 from lxml import etree
-from markdown_it import MarkdownIt
 
 from odfa11y.errors import DocumentRefusal
 from odfa11y.evidence import Redactor, check_bundle
@@ -138,7 +137,7 @@ def test_a_location_matches_whatever_separators_the_text_uses(tmp_path: Path) ->
         r"\\server\zz-private-person-zz\Documents\no-such-soffice",
     ],
 )
-def test_review_redacts_paths_before_markdown_escaping(tmp_path: Path, private_path: str) -> None:
+def test_review_redacts_paths_before_html_escaping(tmp_path: Path, private_path: str) -> None:
     failed = record(status="failed", failed_stage="export-source")
     failed = replace(
         failed,
@@ -152,8 +151,8 @@ def test_review_redacts_paths_before_markdown_escaping(tmp_path: Path, private_p
     )
     target = tmp_path / "evidence"
     write_run_bundle(target, failed, {}, Redactor(()))
-    review = (target / "REVIEW.md").read_text()
+    review = (target / "REVIEW.html").read_text()
     assert "zz-private-person-zz" not in review
-    assert "&lt;path&gt;/no-such-soffice" in MarkdownIt("commonmark").render(review)
-    assert r"\| failed" in review
+    assert "&lt;path&gt;/no-such-soffice" in review
+    assert "| failed" in review
     assert check_bundle(target) == []

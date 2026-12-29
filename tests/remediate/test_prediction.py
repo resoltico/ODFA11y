@@ -28,7 +28,7 @@ def test_heading_answer_predicts_remaining_warning_without_writing(tmp_path: Pat
     before = source.read_bytes()
     destination = tmp_path / "candidate.odt"
     result = remediate(source, destination, plan, dry_run=True)
-    assert result.exit_status == 0
+    assert result.outcome_kind == "passed"
     assert not result.published
     assert not destination.exists()
     assert source.read_bytes() == before

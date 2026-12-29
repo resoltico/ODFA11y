@@ -41,8 +41,15 @@ def mapping_contract(name: str, fields: Mapping[str, object], *, total: bool = T
 class _Schema:
     input: bool
     overrides: Mapping[object, object]
+    references: Mapping[object, str]
+    definitions: JsonObject
 
     def value(self, annotation: object) -> JsonObject:
+        if annotation in self.references:
+            name = self.references[annotation]
+            if name not in self.definitions:
+                self.definitions[name] = self.value(self.overrides[annotation])
+            return {"$ref": f"#/$defs/{name}"}
         if annotation in self.overrides:
             return self.value(self.overrides[annotation])
         if annotation in (object, Any, JsonValue):
@@ -179,7 +186,15 @@ def _constrain_nullable(base: JsonObject, constraint: Constraint) -> JsonObject:
 
 
 def schema_for(
-    annotation: object, *, input: bool = False, overrides: Mapping[object, object] | None = None
+    annotation: object,
+    *,
+    input: bool = False,
+    overrides: Mapping[object, object] | None = None,
+    references: Mapping[object, str] | None = None,
 ) -> JsonObject:
     """Describe a contract using the same typed constraints as decoding and encoding."""
-    return _Schema(input, overrides or {}).value(annotation)
+    definitions: JsonObject = {}
+    schema = _Schema(input, overrides or {}, references or {}, definitions).value(annotation)
+    if definitions:
+        schema["$defs"] = definitions
+    return schema

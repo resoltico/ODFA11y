@@ -189,16 +189,9 @@ class BoundedPdf:
     """One open PDF and its bounded stream, structure, resource and invocation observations."""
 
     def __init__(self, path: Path, stream: BinaryIO, limits: Limits) -> None:
-        if os.fstat(stream.fileno()).st_size > limits.stored_bytes:
-            message = f"PDF {path.name} exceeds the {limits.stored_bytes}-byte limit"
-            raise ToolFailure(message)
         self.limits = limits
         self._consumption = _Consumption(limits)
-        self._reader = PdfReader(stream, strict=True)
-        count = len(self._reader.pages)
-        if count > limits.pages:
-            message = f"PDF {path.name} has {count} pages; the limit is {limits.pages}"
-            raise ToolFailure(message)
+        self._reader = _read_structure(path, stream, limits)
         self.pages = tuple(self._reader.pages)
         self.catalog = dictionary(self._reader.root_object)
         self.structure = build_tree(
@@ -252,6 +245,40 @@ def open_pdf(path: str | Path, limits: Limits | None = None) -> Generator[Bounde
         yield BoundedPdf(path, stream, selected)
 
 
+def require_readable_pdf(path: Path) -> None:
+    """Require a readable PDF with at least one page before publication."""
+    limits = default_limits()
+    try:
+        with path.open("rb") as stream, _decoding_configuration(limits.decoded_bytes):
+            reader = _read_structure(path, stream, limits)
+    except (
+        OSError,
+        PyPdfError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RecursionError,
+        NotImplementedError,
+    ) as error:
+        message = "The staged file is an unreadable PDF."
+        raise ToolFailure(message, details=str(error)) from error
+    if not reader.pages:
+        message = "The staged PDF contains no pages."
+        raise ToolFailure(message)
+
+
+def _read_structure(path: Path, stream: BinaryIO, limits: Limits) -> PdfReader:
+    if os.fstat(stream.fileno()).st_size > limits.stored_bytes:
+        message = f"PDF {path.name} exceeds the {limits.stored_bytes}-byte limit"
+        raise ToolFailure(message)
+    reader = PdfReader(stream, strict=True)
+    count = len(reader.pages)
+    if count > limits.pages:
+        message = f"PDF {path.name} has {count} pages; the limit is {limits.pages}"
+        raise ToolFailure(message)
+    return reader
+
+
 def _decoding_configuration(remaining: int):
     maximum = max(remaining + 1, 1)
     return apply_configuration(
@@ -269,6 +296,9 @@ def _accumulate(target: ContentScan, source: ContentScan) -> None:
     target.graphical_content |= source.graphical_content
     target.image_operations += source.image_operations
     target.artifact_image_operations += source.artifact_image_operations
+    for mcid, names in source.image_mcids.items():
+        stored = target.image_mcids.setdefault(mcid, [])
+        stored.extend(names[: 2 - len(stored)])
 
 
 def _image_presence(objects: DictionaryObject) -> Callable[[str], bool]:

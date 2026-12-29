@@ -43,7 +43,7 @@ def test_audit_has_one_result_contract_for_single_and_multiple_inputs(
     second = make_minimal_odt(tmp_path / "b.odt")
     assert main(["audit", str(first), "--format", "json"]) == 0
     one = json.loads(capsys.readouterr().out)
-    assert one["schema_version"] == 1
+    assert one["schema_version"] == 2
     assert len(one["inputs"]) == 1
     report = one["inputs"][0]["reports"][0]
     assert report["kind"] == "odf"
@@ -107,7 +107,8 @@ def test_missing_verapdf_is_a_tool_failure_without_a_fake_finding(
     tagged_writer().write(pdf)
     arguments = [
         "audit",
-        "--validate",
+        "--pdf-target",
+        "ua1",
         str(pdf),
         "--verapdf",
         str(tmp_path / "absent"),
@@ -115,7 +116,10 @@ def test_missing_verapdf_is_a_tool_failure_without_a_fake_finding(
         "json",
     ]
     assert main(arguments) == 3
-    assert not capsys.readouterr().out
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["kind"] == "invocation-failure"
+    assert payload["error"]["code"] == "tool-unavailable"
+    assert "inputs" not in payload
     assert main([*arguments, "--strict"]) == 3
 
 
@@ -123,7 +127,7 @@ def test_template_prints_a_loadable_commented_configuration(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = make_minimal_odt(tmp_path / "a.odt", features={"with_image_without_alt": True})
-    assert main(["plan", str(source)]) == 0
+    assert main(["plan", "create", str(source)]) == 0
     output = capsys.readouterr().out
     assert '[decisions."graphic.alternative"."content/frame[name=Logo]"]' in output
 
@@ -275,5 +279,7 @@ def test_verapdf_flag_does_not_swallow_the_next_argument(
     monkeypatch.setenv("PATH", "")
     pdf = tmp_path / "t.pdf"
     tagged_writer().write(pdf)
-    assert main(["audit", "--validate", str(pdf), "--format", "json"]) == 3
-    assert not capsys.readouterr().out
+    assert main(["audit", "--pdf-target", "ua1", str(pdf), "--format", "json"]) == 3
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["kind"] == "invocation-failure"
+    assert payload["error"]["code"] == "tool-unavailable"

@@ -6,11 +6,16 @@ from odfa11y.application import (
     AuditResult,
     ComparisonResult,
     ExportResult,
+    PlanCheck,
+    PlanDiff,
     PlanResult,
     VerificationResult,
+    check_plan,
     compare,
+    diff_plans,
     doctor,
     export,
+    format_plan,
     plan,
     verify_evidence,
 )
@@ -23,9 +28,12 @@ from odfa11y.application import (
 from odfa11y.application import (
     run as _run,
 )
+from odfa11y.application.batch import BatchPreview, BulkPlan, bulk_plan, preview_batch
 from odfa11y.application.batch import batch as _batch
 from odfa11y.application.doctor import DoctorResult
+from odfa11y.application.io_errors import check_report_destination, write_report
 from odfa11y.application.native import NativeTools
+from odfa11y.application.settings import WorkflowSettings, workflow_settings
 from odfa11y.application.tools import Tools
 from odfa11y.batch import BatchRecord
 from odfa11y.decisions import Decision, DecisionKind, DecisionScope, OpenDecision, decode_answer
@@ -41,23 +49,34 @@ from odfa11y.errors import (
     ToolFailure,
     ToolUnavailable,
 )
+from odfa11y.pdf.validation import PdfTarget
 from odfa11y.plans import Plan, PlanHeader, SourceBinding
 from odfa11y.progress import ProgressEvent, ProgressObserver, Stage, Step, StepState
 from odfa11y.remediate import RemediationResult
 from odfa11y.remediate.catalogue import load_plan, registered_kinds
 from odfa11y.remediate.result import PublicationState
 from odfa11y.report import Location, Report, SarifOptions, render_json, render_sarif
+from odfa11y.report.command import InvocationFailure, invocation_failure
 from odfa11y.report.sarif import sarif_failure
-from odfa11y.run.record import RunRecord, StageResult
+from odfa11y.rules.coverage import coverage_map, explain_rule
+from odfa11y.run.record import (
+    PrivateValidatorReportError,
+    RunInterrupted,
+    RunOutputFailure,
+    RunRecord,
+    SealedRunInterruption,
+    StageResult,
+)
 from odfa11y.status import (
     Crashed,
-    ExitStatus,
     GateFailed,
     NotApplicable,
+    OutcomeKind,
     Passed,
     Profile,
     Refused,
     Skipped,
+    WarningPolicy,
 )
 from odfa11y.targets import Fingerprint, Target, TargetPath
 from odfa11y.version import __version__
@@ -65,7 +84,9 @@ from odfa11y.version import __version__
 __all__ = [
     "AuditInput",
     "AuditResult",
+    "BatchPreview",
     "BatchRecord",
+    "BulkPlan",
     "ComparisonResult",
     "Crashed",
     "Decision",
@@ -73,23 +94,28 @@ __all__ = [
     "DecisionScope",
     "DoctorResult",
     "DocumentRefusal",
-    "ExitStatus",
     "ExportResult",
     "Fingerprint",
     "GateFailed",
     "InvalidOption",
+    "InvocationFailure",
     "IoFailure",
     "Location",
     "NativeTools",
     "NotApplicable",
     "OdfA11yError",
     "OpenDecision",
+    "OutcomeKind",
     "OutputOccupied",
     "Passed",
+    "PdfTarget",
     "Plan",
+    "PlanCheck",
+    "PlanDiff",
     "PlanError",
     "PlanHeader",
     "PlanResult",
+    "PrivateValidatorReportError",
     "Profile",
     "ProgressEvent",
     "ProgressObserver",
@@ -99,8 +125,11 @@ __all__ = [
     "Remedy",
     "RemedyAction",
     "Report",
+    "RunInterrupted",
+    "RunOutputFailure",
     "RunRecord",
     "SarifOptions",
+    "SealedRunInterruption",
     "Skipped",
     "SourceBinding",
     "Stage",
@@ -113,15 +142,26 @@ __all__ = [
     "ToolUnavailable",
     "Tools",
     "VerificationResult",
+    "WarningPolicy",
+    "WorkflowSettings",
     "__version__",
     "audit",
     "batch",
+    "bulk_plan",
+    "check_plan",
+    "check_report_destination",
     "compare",
+    "coverage_map",
     "decode_answer",
+    "diff_plans",
     "doctor",
+    "explain_rule",
     "export",
+    "format_plan",
+    "invocation_failure",
     "load_plan",
     "plan",
+    "preview_batch",
     "registered_kinds",
     "remediate",
     "render_json",
@@ -129,6 +169,8 @@ __all__ = [
     "run",
     "sarif_failure",
     "verify_evidence",
+    "workflow_settings",
+    "write_report",
 ]
 
 audit = _audit

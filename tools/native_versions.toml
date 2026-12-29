@@ -1,9 +1,9 @@
 # Pinned native CI inputs; supported runtime minima remain in native/libreoffice.py.
 [libreoffice]
-version = "26.8.3"
-linux_sha256 = "e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf"
-windows_sha256 = "0e6918c273eabbdbbd800ee0dacbbf130a14c13c2e4cec861b06dd59e015bf94"
-macos_sha256 = "66524a2350123ab7dfd48c76be86f3e8e371fb2e2acb606cd0e734e9aa455454"
+version = "26.8.4"
+linux_sha256 = "85f94dd96f82406b84270e3818666ef3a906a5963105fcf4c8e7724d3e6bff75"
+windows_sha256 = "ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db"
+macos_sha256 = "1629464ee5531ffc20f22a9136ec0161931de99d79ca0013e5cab547117dcf5d"
 
 [verapdf]
 version = "1.30.4"

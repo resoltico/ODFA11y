@@ -1,0 +1,60 @@
+name: Audit an OpenDocument source
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Qualified ODFA11y image at its sha256 digest
+        required: true
+        type: string
+      source:
+        description: Repository-relative ODF path
+        required: true
+        type: string
+      format:
+        description: SARIF for CI findings or JSON for full audit details
+        type: string
+        default: sarif
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Run the qualified source audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Audit the selected source without network access
+        shell: bash
+        env:
+          AUDIT_IMAGE: ${{ inputs.image }}
+          AUDIT_SOURCE: ${{ inputs.source }}
+          AUDIT_FORMAT: ${{ inputs.format }}
+        run: |
+          [[ "$AUDIT_IMAGE" =~ ^ghcr\.io/resoltico/odfa11y@sha256:[a-f0-9]{64}$ ]]
+          [[ "$AUDIT_SOURCE" != /* ]]
+          case "$AUDIT_FORMAT" in
+            sarif) format_args=(--format sarif --source-root /source) ;;
+            json) format_args=(--format json) ;;
+            *) echo "Choose sarif or json for the audit format." >&2; exit 1 ;;
+          esac
+          source="$(realpath -e -- "$GITHUB_WORKSPACE/$AUDIT_SOURCE")"
+          [[ "$source" == "$GITHUB_WORKSPACE/"* && -f "$source" ]]
+          docker pull --platform linux/amd64 "$AUDIT_IMAGE"
+          docker run --rm --platform linux/amd64 --network none --read-only \
+            --tmpfs /tmp:rw --tmpfs /work:rw,mode=1777 \
+            --volume "$GITHUB_WORKSPACE:/source:ro" "$AUDIT_IMAGE" \
+            audit --schema "${format_args[@]}" -- "/source/${source#"$GITHUB_WORKSPACE/"}" \
+            > "$RUNNER_TEMP/odfa11y-audit.$AUDIT_FORMAT"
+      - name: Retain audit findings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: odfa11y-audit
+          path: |
+            ${{ runner.temp }}/odfa11y-audit.sarif
+            ${{ runner.temp }}/odfa11y-audit.json
+          if-no-files-found: ignore

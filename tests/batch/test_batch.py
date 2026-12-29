@@ -4,17 +4,25 @@
 import importlib
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from threading import Barrier
 
 import pytest
+from filelock import FileLock
 
+import odfa11y as api
 from odfa11y.batch import load_batch_file
 from odfa11y.batch.batch_file import preflight
 from odfa11y.batch.record import BatchRecord
+from odfa11y.budget import Budget, BudgetExceeded
+from odfa11y.cli import main
 from odfa11y.errors import IoFailure, OutputOccupied, PlanError
 from odfa11y.evidence import check_bundle
+from odfa11y.progress import ProgressEvent, Step, StepState
 from odfa11y.status import Profile
+from tests.fixtures.native import native_fakes
 from tests.fixtures.plans import plan_header
 from tests.fixtures.records import batch_item
 from tests.fixtures.runs import RunSettings, run_batch
@@ -33,7 +41,8 @@ def write_batch_file(tmp_path: Path, entries: list[tuple[str, str, str]]) -> Pat
     """
     path = tmp_path / "batch.toml"
     path.write_text(
-        "\n".join(
+        'schema_version = 2\ncontract = "serial-journal-1"\n'
+        + "\n".join(
             f'[[documents]]\nid = "{identity}"\nsource = "{source}"\nplan = "{plan}"\n'
             for identity, source, plan in entries
         )
@@ -61,8 +70,13 @@ def test_batch_continues_after_bad_plan_missing_source_and_gate_failure(tmp_path
     record = run_batch(manifest, tmp_path / "out", RunSettings(profile=Profile.parse("source")))
     assert_record_schema(record)
     assert record.status == "failed"
-    assert record.exit_status == 3
-    assert [item.exit_status for item in record.items] == [4, 3, 2, 0]
+    assert record.outcome_kind == "execution-failure"
+    assert [item.outcome_kind for item in record.items] == [
+        "usage-error",
+        "execution-failure",
+        "errors",
+        "passed",
+    ]
     assert record.items[-1].status == "completed"
     summary = (tmp_path / "out" / "batch.json").read_text()
     assert str(tmp_path) not in summary
@@ -153,7 +167,7 @@ def test_repeated_sources_and_hardlinked_plans_are_read_only(tmp_path: Path) -> 
         tmp_path, [("one", "doc.odt", "plan.toml"), ("two", "doc.odt", "alias.toml")]
     )
     record = run_batch(manifest, tmp_path / "out", RunSettings(profile=Profile.parse("source")))
-    assert record.exit_status == 0
+    assert record.outcome_kind == "passed"
     assert source.read_bytes() == before
     assert plan.read_bytes() == (tmp_path / "alias.toml").read_bytes()
 
@@ -173,14 +187,14 @@ def test_execution_and_publication_failures_do_not_stop_later_items(
     )
 
     def failing_pipeline(state, output_dir):
-        if str(output_dir).endswith("broken"):
+        if output_dir.parent.name == "broken.work":
             message = "PRIVATE /private/host/path"
             raise OSError(message)
         return original(state, output_dir)
 
     monkeypatch.setattr(runner, "execute", failing_pipeline)
     record = run_batch(manifest, tmp_path / "out", RunSettings(profile=Profile.parse("source")))
-    assert [item.exit_status for item in record.items] == [3, 0]
+    assert [item.outcome_kind for item in record.items] == ["execution-failure", "passed"]
     assert record.items[0].failed_stage is None
     assert record.items[0].error is not None
     assert not (tmp_path / "out" / "broken").exists()
@@ -202,9 +216,9 @@ def test_aggregate_precedence_and_atomic_summary_failure(
         return original(path, destination)
 
     record = replace(record, items=(*record.items, batch_item("two", 2)))
-    assert record.exit_status == 2
+    assert record.outcome_kind == "errors"
     record = replace(record, items=(*record.items, batch_item("three", 3)))
-    assert record.exit_status == 3
+    assert record.outcome_kind == "execution-failure"
     monkeypatch.setattr(Path, "replace", failed_replace)
     with pytest.raises(IoFailure, match="publication"):
         record.publish(tmp_path)
@@ -225,14 +239,315 @@ def test_preparation_failure_never_calls_bundle_writer(
     calls = []
 
     def publish(target, *args, **kwargs):
-        calls.append(target.name)
+        calls.append(target.parent.name)
         return original(target, *args, **kwargs)
 
     monkeypatch.setattr(publisher, "write_bundle", publish)
     result = run_batch(manifest, tmp_path / "out", RunSettings(profile=Profile.SOURCE))
-    assert calls == ["valid"]
-    assert result.items[0].exit_status == 3
+    assert calls == ["valid.work"]
+    assert result.items[0].outcome_kind == "execution-failure"
     assert result.items[0].error is not None
     assert result.items[0].evidence is None
     assert not (tmp_path / "out" / "failed").exists()
     assert check_bundle(tmp_path / "out" / "valid") == []
+
+
+def test_resume_reconciles_a_bundle_published_before_its_terminal_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = make_minimal_odt(tmp_path / "doc.odt")
+    (tmp_path / "plan.toml").write_text(plan_header(source))
+    manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
+    output = tmp_path / "out"
+    runner = importlib.import_module("odfa11y.batch.execute")
+    original = runner.terminal
+
+    def stop_after_bundle(path, *args):
+        if path.name == "one.terminal.json":
+            raise KeyboardInterrupt
+        original(path, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "terminal", stop_after_bundle)
+        with pytest.raises(KeyboardInterrupt):
+            api.batch(manifest, output, profile=Profile.SOURCE)
+    previous = (output / "one" / "manifest.json").read_bytes()
+    assert not (output / ".journal" / "one.terminal.json").exists()
+    monkeypatch.setattr(runner, "terminal", original)
+    result = api.batch(manifest, output, profile=Profile.SOURCE, resume=True)
+    assert result.status == "completed"
+    assert (output / "one" / "manifest.json").read_bytes() == previous
+    source.write_bytes(source.read_bytes() + b"changed")
+    with pytest.raises(OutputOccupied, match="changed"):
+        api.batch(manifest, output, profile=Profile.SOURCE, resume=True)
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_batch_requires_an_exact_integer_schema_version(tmp_path: Path, resume: bool) -> None:
+    manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
+    manifest.write_text(manifest.read_text().replace("schema_version = 2", "schema_version = 2.0"))
+    output = tmp_path / "out"
+    with pytest.raises(PlanError, match="Unsupported batch manifest"):
+        api.batch(manifest, output, profile=Profile.SOURCE, resume=resume)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("limit", ["bytes", "deadline"])
+def test_resume_budget_stop_projects_completed_terminal_facts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    source = make_minimal_odt(tmp_path / "doc.odt")
+    (tmp_path / "plan.toml").write_text(plan_header(source))
+    manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
+    output = tmp_path / "out"
+    final = api.batch(manifest, output, profile=Profile.SOURCE)
+    original_manifest = (output / "one" / "manifest.json").read_bytes()
+    terminal = output / ".journal" / "one.terminal.json"
+    initial_terminal = terminal.read_bytes()
+    now = 0.0
+    application = importlib.import_module("odfa11y.application.batch")
+    monkeypatch.setattr(
+        application, "Budget", lambda wall, size: Budget(wall, size, _clock=lambda: now)
+    )
+
+    def observe(event: ProgressEvent) -> None:
+        nonlocal now
+        if event.step == Step.BATCH_ITEM and event.state == StepState.RUNNING:
+            now = 2.0
+
+    with pytest.raises(BudgetExceeded):
+        api.batch(
+            manifest,
+            output,
+            profile=Profile.SOURCE,
+            resume=True,
+            observer=observe,
+            evidence_bytes=1 if limit == "bytes" else None,
+            wall_time=1 if limit == "deadline" else None,
+        )
+    stopped = json.loads((output / "batch.json").read_text())
+    assert stopped["status"] == "interrupted"
+    assert stopped["items"] == final.as_dict()["items"]
+    assert terminal.read_bytes() == initial_terminal
+    assert (output / "one" / "manifest.json").read_bytes() == original_manifest
+
+
+def test_native_resume_refuses_changed_provenance_and_restores_matching_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = make_minimal_odt(tmp_path / "doc.odt")
+    (tmp_path / "plan.toml").write_text(plan_header(source))
+    manifest = write_batch_file(
+        tmp_path, [(item, "doc.odt", "plan.toml") for item in ("one", "two")]
+    )
+    output = tmp_path / "out"
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    native = native_fakes()
+    seen = []
+
+    def export(source, destination, settings):
+        seen.append(settings.office.locale.child_environment()["LANG"])
+        return native.export(source, destination, settings)
+
+    operations = replace(native, export=export)
+
+    def stop_after_first(event: ProgressEvent) -> None:
+        if (event.step, event.state, event.item) == (Step.BATCH_ITEM, StepState.RUNNING, "two"):
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        api.batch(
+            manifest,
+            output,
+            profile=Profile.PDF,
+            native_tools=operations,
+            observer=stop_after_first,
+        )
+    saved = {path: path.read_bytes() for path in output.rglob("*") if path.is_file()}
+    monkeypatch.setenv("LANG", "C")
+    with pytest.raises(OutputOccupied, match="execution context changed"):
+        api.batch(manifest, output, profile=Profile.PDF, native_tools=operations, resume=True)
+    assert not (output / "two").exists()
+    assert {path: path.read_bytes() for path in saved} == saved
+    assert seen == ["en_US.UTF-8"] * 2
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    result = api.batch(manifest, output, profile=Profile.PDF, native_tools=operations, resume=True)
+    assert result.status == "completed"
+    assert seen == ["en_US.UTF-8"] * 4
+    assert (output / "one/run.json").read_bytes() == saved[output / "one/run.json"]
+
+
+def test_resume_refuses_retired_journal_contract(tmp_path: Path) -> None:
+    source = make_minimal_odt(tmp_path / "doc.odt")
+    (tmp_path / "plan.toml").write_text(plan_header(source))
+    manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
+    output = tmp_path / "out"
+    api.batch(manifest, output, profile=Profile.SOURCE)
+    identity = output / ".journal/batch.json"
+    shape = json.loads(identity.read_text())
+    shape["contract"] = "native-context-journal-6"
+    identity.write_text(json.dumps(shape))
+    with pytest.raises(OutputOccupied, match="Unsupported batch journal contract"):
+        api.batch(manifest, output, profile=Profile.SOURCE, resume=True)
+    assert check_bundle(output / "one") == []
+
+
+def test_only_one_concurrent_fresh_batch_can_create_its_root(tmp_path: Path, monkeypatch) -> None:
+    source = make_minimal_odt(tmp_path / "doc.odt")
+    (tmp_path / "plan.toml").write_text(plan_header(source))
+    manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
+    output = tmp_path / "out"
+    synchronize = Barrier(2, timeout=10)
+    module = importlib.import_module("odfa11y.batch.execute")
+    original = module._journal
+
+    def race(*args, **kwargs):
+        synchronize.wait()
+        return original(*args, **kwargs)
+
+    def invoke() -> str:
+        try:
+            return api.batch(manifest, output, profile=Profile.SOURCE).status
+        except OutputOccupied:
+            return "occupied"
+
+    monkeypatch.setattr(module, "_journal", race)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(lambda _: invoke(), range(2))) == ["completed", "occupied"]
+    assert check_bundle(output / "one") == []
+
+
+def test_resume_fails_with_the_same_held_journal_lock(tmp_path: Path) -> None:
+    source = make_minimal_odt(tmp_path / "doc.odt")
+    (tmp_path / "plan.toml").write_text(plan_header(source))
+    manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
+    output = tmp_path / "out"
+    api.batch(manifest, output, profile=Profile.SOURCE)
+    summary = (output / "batch.json").read_bytes()
+    with (
+        FileLock(output / ".journal" / "owner.lock", timeout=0),
+        pytest.raises(OutputOccupied, match="owns this batch"),
+    ):
+        api.batch(manifest, output, profile=Profile.SOURCE, resume=True)
+    assert (output / "batch.json").read_bytes() == summary
+    assert check_bundle(output / "one") == []
+
+
+def test_batch_dry_run_checks_source_and_shows_answers_without_output(
+    tmp_path: Path, capsys
+) -> None:
+    source = make_minimal_odt(tmp_path / "doc.odt")
+    (tmp_path / "plan.toml").write_text(
+        plan_header(source) + '[decisions."document.metadata"]\ntitle = "Reviewed batch title"\n'
+    )
+    manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
+    assert main(["batch", str(manifest), "--dry-run", "--format", "json"]) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert "Reviewed batch title" in preview["items"][0]["delta"]["answer_diff"]
+    assert preview["items"][0]["failure"] is None
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "batch.toml",
+        "doc.odt",
+        "plan.toml",
+    ]
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        "verify",
+        "before-move",
+        "after-move",
+        "missing-receipt",
+        "changed-receipt",
+        "corruption",
+        "inputs",
+    ],
+)
+def test_resume_preserves_sealed_item_at_promotion_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary: str
+) -> None:
+    source = make_minimal_odt(tmp_path / "doc.odt")
+    (tmp_path / "plan.toml").write_text(plan_header(source))
+    manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
+    output = tmp_path / "out"
+    workspace = output / ".journal" / "one.work"
+    staged = workspace / "bundle"
+    final = output / "one"
+    _interrupt_at_batch_promotion(manifest, output, staged, boundary, monkeypatch)
+
+    evidence = final if boundary in {"after-move", "missing-receipt"} else staged
+    receipt = workspace / "receipt.json"
+    original = {file.name: file.read_bytes() for file in evidence.iterdir()}
+    assert api.verify_evidence(evidence).completeness == "passed"
+    assert receipt.exists() == (boundary != "verify")
+    prepares = []
+
+    def observe(event: ProgressEvent) -> None:
+        if event.step is Step.PREPARE and event.state is StepState.RUNNING:
+            prepares.append(event.item)
+
+    if boundary == "missing-receipt":
+        _refused_without_promotion_receipt(manifest, output, receipt, observe)
+        assert {file.name: file.read_bytes() for file in evidence.iterdir()} == original
+    if boundary == "changed-receipt":
+        altered = evidence / "manifest.json"
+        altered.write_bytes(original["manifest.json"] + b"\n")
+        assert api.verify_evidence(evidence).completeness == "passed"
+        with pytest.raises(OutputOccupied, match="promotion receipt"):
+            api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observe)
+        assert altered.read_bytes() == original["manifest.json"] + b"\n"
+        assert receipt.exists()
+        assert not final.exists()
+        altered.write_bytes(original["manifest.json"])
+    if boundary == "corruption":
+        altered = evidence / "run.json"
+        altered.write_bytes(b"corrupt")
+        with pytest.raises(OutputOccupied, match="intact published evidence"):
+            api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observe)
+        assert altered.read_bytes() == b"corrupt"
+        assert receipt.exists()
+        altered.write_bytes(original["run.json"])
+    if boundary == "inputs":
+        old_source = source.read_bytes()
+        source.write_bytes(old_source + b"changed")
+        with pytest.raises(OutputOccupied, match="context changed"):
+            api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observe)
+        assert {file.name: file.read_bytes() for file in evidence.iterdir()} == original
+        source.write_bytes(old_source)
+    resumed = api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observe)
+    assert resumed.items[0].status == "completed"
+    assert prepares == []
+    assert not workspace.exists()
+    assert {file.name: file.read_bytes() for file in final.iterdir()} == original
+
+
+def _interrupt_at_batch_promotion(manifest, output, staged, boundary, monkeypatch) -> None:
+    runner = importlib.import_module("odfa11y.batch.execute")
+    publish = runner.publish_directory
+
+    def stop_at_promotion(source, destination):
+        if boundary in {"after-move", "missing-receipt"}:
+            publish(source, destination)
+        raise KeyboardInterrupt
+
+    def stop_during_verification(path, item, binding):
+        assert path == staged
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        if boundary == "verify":
+            patch.setattr(runner, "_verified", stop_during_verification)
+        else:
+            patch.setattr(runner, "publish_directory", stop_at_promotion)
+        with pytest.raises(KeyboardInterrupt):
+            api.batch(manifest, output, profile=Profile.SOURCE)
+
+
+def _refused_without_promotion_receipt(manifest, output, receipt, observer) -> None:
+    receipt_bytes = receipt.read_bytes()
+    receipt.unlink()
+    with pytest.raises(OutputOccupied, match="missing its promotion receipt"):
+        api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observer)
+    receipt.write_bytes(receipt_bytes)

@@ -1,0 +1,168 @@
+{
+  "$id": "urn:odfa11y:schema:batch-preview",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "items": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "delta": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "after_sha256": {
+                    "type": "string"
+                  },
+                  "answer_diff": {
+                    "type": "string"
+                  },
+                  "before_sha256": {
+                    "type": "string"
+                  },
+                  "schema_version": {
+                    "enum": [
+                      1
+                    ]
+                  }
+                },
+                "required": [
+                  "schema_version",
+                  "before_sha256",
+                  "after_sha256",
+                  "answer_diff"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "details": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "outcome_kind": {
+                    "enum": [
+                      "errors",
+                      "execution-failure",
+                      "usage-error"
+                    ]
+                  },
+                  "problems": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "remedy": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "action": {
+                            "enum": [
+                              "regenerate-plan",
+                              "rebind-plan",
+                              "choose-output",
+                              "install-tool",
+                              "edit-in-application",
+                              "embed-resource"
+                            ]
+                          },
+                          "detail": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "target": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "target",
+                          "detail"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "message",
+                  "outcome_kind",
+                  "remedy",
+                  "problems",
+                  "details"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "delta",
+          "failure"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "outcome_kind": {
+      "enum": [
+        "passed",
+        "strict-warnings",
+        "errors",
+        "execution-failure",
+        "usage-error"
+      ]
+    },
+    "schema_version": {
+      "enum": [
+        1
+      ]
+    }
+  },
+  "required": [
+    "items",
+    "schema_version",
+    "outcome_kind"
+  ],
+  "type": "object"
+}

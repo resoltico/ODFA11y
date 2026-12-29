@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Execute reviewed decisions and return every outcome and publication guard violation."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 lazy from collections.abc import Sequence
 
-from odfa11y.audit.engine import audit_document
+from odfa11y.audit.engine import DocumentAudit, audit_document
+from odfa11y.audit.schema import audit_schema
 from odfa11y.concepts import opaque_payloads
 from odfa11y.concepts.preservation import ProtectedPackage
 from odfa11y.decisions import Decision
@@ -13,8 +14,9 @@ from odfa11y.decisions.constraints import check_plan
 from odfa11y.decisions.edit import Outcome, Status
 from odfa11y.errors import DocumentRefusal, PackageError, PlanError
 from odfa11y.families import require_spec
-from odfa11y.odf import OdfDocument, Use, regressions, validate
+from odfa11y.odf import OdfDocument, Use, regressions
 from odfa11y.odf.allowance import Allowance
+from odfa11y.odf.schema import MeasuredSchema, SchemaMeasurement, measure_schema
 from odfa11y.plans import Plan
 from odfa11y.remediate.candidate import Candidate, RefusedCandidate
 from odfa11y.remediate.document_ops import COMMON_KINDS
@@ -22,9 +24,14 @@ from odfa11y.remediate.result import (
     DecisionPrediction,
     PublicationState,
     RemediationResult,
-    SchemaCheck,
     UnansweredReview,
     Violation,
+)
+from odfa11y.remediate.schema_assurance import (
+    CompletedSchemaCheck,
+    SchemaChange,
+    SchemaTransition,
+    SkippedSchemaCheck,
 )
 from odfa11y.remediate.violations import ViolationKind
 from odfa11y.report import Finding, Report
@@ -51,16 +58,31 @@ def execute_decisions(
     decisions: Sequence[Decision],
     *,
     plan: Plan | None = None,
+    source_audit: DocumentAudit | None = None,
 ) -> Candidate | RefusedCandidate:
     require_spec(document.kind)
     before = ProtectedPackage.capture(document)
     opaque_before = opaque_payloads(document)
-    schema_before = validate(document)
-    audit_before = audit_document(document, subject=source.name)
+    measurement = source_audit.schema if source_audit is not None else measure_schema(document)
+    if measurement is None:
+        message = "Remediation requires the source schema measurement."
+        raise PackageError(message)
+    schema_before = measurement.for_document(document)
+    audit_before = (
+        source_audit.report
+        if source_audit is not None
+        else audit_document(document, subject=source.name)
+    )
     unanswered = _unanswered(document, plan) if plan else ()
     state = _run_decisions(document, decisions)
-    schema = _postconditions(document, before, opaque_before, schema_before, state=state)
+    schema_after = _postconditions(document, before, opaque_before, state=state)
+    change, violation = _schema_check(schema_before, schema_after)
+    if violation:
+        state.violations.append(violation)
+    schema = SchemaTransition(measurement.summary, change)
     candidate = audit_document(document, subject=source.name)
+    if schema_after is not None:
+        audit_schema(document, candidate, schema_after)
     predictions = (
         tuple(_predict(decision, audit_before, candidate) for decision in plan.decisions)
         if plan is not None
@@ -70,7 +92,7 @@ def execute_decisions(
         _source=source,
         _destination=None,
         outcomes=tuple(state.outcomes),
-        schema=schema,
+        _schema=schema,
         publication=PublicationState.REFUSED if state.violations else PublicationState.PREVIEW,
         violations=tuple(state.violations),
         decisions=tuple(decisions),
@@ -101,7 +123,9 @@ def _unanswered(document: OdfDocument, plan: Plan) -> tuple[UnansweredReview, ..
             except (PlanError, DocumentRefusal) as error:
                 reason = error.message
         reviews.append(
-            UnansweredReview(question.kind_id, question.path, reason is not None, reason)
+            UnansweredReview(
+                question.kind_id, question.path, reason is not None, reason, question.declined
+            )
         )
     return tuple(reviews)
 
@@ -132,7 +156,14 @@ def _run_decisions(document: OdfDocument, decisions: Sequence[Decision]) -> _Exe
     except DocumentRefusal as exc:
         state.violations.append(Violation(ViolationKind.FOREIGN_OPERATION, str(exc)))
         state.outcomes.extend(
-            Outcome(decision.kind.id, Status.FAILED, exc.message, failure=exc.as_record())
+            Outcome(
+                decision.kind.id,
+                Status.FAILED,
+                exc.message,
+                failure=exc.as_record(),
+                _decision_target=decision.target.path if decision.target else None,
+                _attempted=False,
+            )
             for decision in decisions
         )
         return state
@@ -144,6 +175,8 @@ def _run_decisions(document: OdfDocument, decisions: Sequence[Decision]) -> _Exe
                     remaining.kind.id,
                     Status.FAILED,
                     "Not run after document-model integrity failure",
+                    _decision_target=remaining.target.path if remaining.target else None,
+                    _attempted=False,
                 )
                 for remaining in decisions[index + 1 :]
             )
@@ -161,7 +194,8 @@ def _run_decision(document: OdfDocument, decision: Decision, state: _Execution) 
         allowance = result.allowance
     except DocumentRefusal as exc:
         produced = (Outcome(decision.kind.id, Status.FAILED, exc.message, failure=exc.as_record()),)
-    state.outcomes.extend(produced)
+    target = decision.target.path if decision.target else None
+    state.outcomes.extend(replace(outcome, _decision_target=target) for outcome in produced)
     state.violations.extend(
         Violation(ViolationKind.FAILED_OUTCOME, outcome.message, outcome.kind_id, outcome.target)
         for outcome in produced
@@ -192,18 +226,11 @@ def _postconditions(
     document: OdfDocument,
     before: ProtectedPackage,
     opaque_before: tuple[tuple[str, str], ...],
-    schema_before: SchemaResult,
     *,
     state: _Execution,
-) -> SchemaCheck:
+) -> SchemaMeasurement | None:
     if not state.usable:
-        return SchemaCheck(
-            None,
-            schema_before.count if schema_before.available else None,
-            None,
-            None,
-            None,
-        )
+        return None
     if not before.preserved(ProtectedPackage.capture(document), state.allowance):
         state.violations.append(
             Violation(
@@ -218,32 +245,20 @@ def _postconditions(
                 "Opaque document resources changed during remediation",
             )
         )
-    result, violation = _schema_check(schema_before, validate(document))
-    if violation:
-        state.violations.append(violation)
-    return result
+    return measure_schema(document)
 
 
 def _schema_check(
-    before: SchemaResult, after: SchemaResult
-) -> tuple[SchemaCheck, Violation | None]:
-    if not after.available:
-        return SchemaCheck(
-            after.version,
-            before.count if before.available else None,
-            None,
-            None,
-            None,
-        ), None
-    new = regressions(before, after) if before.available else after.messages()
+    before: SchemaResult, after: SchemaMeasurement | None
+) -> tuple[SchemaChange, Violation | None]:
+    if after is None:
+        return SkippedSchemaCheck(None), None
+    candidate = after.summary
+    if not isinstance(candidate, MeasuredSchema):
+        return SkippedSchemaCheck(candidate), None
+    new = regressions(before, after.result) if before.available else after.result.messages()
     count = sum(len(messages) for messages in new.values())
-    check = SchemaCheck(
-        after.version,
-        before.count if before.available else None,
-        after.count,
-        count,
-        after.unlocated,
-    )
+    check = CompletedSchemaCheck(candidate, count)
     if not count:
         return check, None
     messages = "; ".join(
@@ -254,7 +269,7 @@ def _schema_check(
         if before.available
         else (
             "The source's ODF version has no bundled schema, so the result must "
-            f"validate against ODF {after.version} outright"
+            f"validate against ODF {candidate.version} outright"
         )
     )
     return check, Violation(ViolationKind.SCHEMA_REGRESSION, reason + ": " + messages)

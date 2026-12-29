@@ -23,7 +23,7 @@ from tests.fixtures.runs import RunSettings, execute
 from tests.fixtures.writer import make_minimal_odt
 
 SENTINEL = "zz-private-person-zz"
-DIAGNOSTIC_NAMES = {"run.json", "REVIEW.md", "verapdf.xml", "manifest.json"}
+DIAGNOSTIC_NAMES = {"run.json", "REVIEW.html", "verapdf.xml", "manifest.json"}
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="uses shell-script stand-ins")
 
 

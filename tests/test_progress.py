@@ -43,7 +43,7 @@ def test_library_operations_leave_signal_handlers_untouched_and_batch_events_ide
 
     monkeypatch.setattr(signal, "signal", forbidden)
     source = make_minimal_odt(tmp_path / "source.odt")
-    assert audit(source).exit_status == 0
+    assert audit(source).outcome_kind == "passed"
     (tmp_path / "plan.toml").write_text(plan_header(source))
     batch = write_batch_file(
         tmp_path, [("one", "source.odt", "plan.toml"), ("two", "source.odt", "plan.toml")]
@@ -52,6 +52,6 @@ def test_library_operations_leave_signal_handlers_untouched_and_batch_events_ide
     result = execute_batch(
         batch, tmp_path / "output", profile=Profile.parse("source"), observer=events.append
     )
-    assert result.exit_status == 0
+    assert result.outcome_kind == "passed"
     assert events
     assert {event.item for event in events} == {"one", "two"}

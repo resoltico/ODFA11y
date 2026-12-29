@@ -22,6 +22,10 @@ class DecisionScope(StrEnum):
     DOCUMENT = "document"
     TARGET = "target"
 
+    def accepts(self, target: Target | TargetPath | None) -> bool:
+        """Check whether a decision reference has the required target presence."""
+        return (self is DecisionScope.TARGET) == (target is not None)
+
     @property
     def meaning(self) -> str:
         """Return the core-owned meaning of this value."""
@@ -167,9 +171,10 @@ class Decision[A]:
 
 
 def _identity(kind: DecisionKind, target: Target | None) -> None:
-    if kind.scope == DecisionScope.TARGET and target is None:
+    if kind.scope.accepts(target):
+        return
+    if target is None:
         message = f"{kind.id} requires a target and reviewed fingerprint"
         raise PlanError(message)
-    if kind.scope == DecisionScope.DOCUMENT and target is not None:
-        message = f"{kind.id} is document-scoped and bound through the plan source digest"
-        raise PlanError(message)
+    message = f"{kind.id} is document-scoped and bound through the plan source digest"
+    raise PlanError(message)

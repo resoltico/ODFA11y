@@ -25,7 +25,7 @@ from odfa11y.families.probes import (
     measure_probe,
 )
 from odfa11y.families.text.probes import PROBES, write_link_probe
-from odfa11y.native.libreoffice import ExportSettings
+from odfa11y.native.libreoffice import ExportSettings, export_pdfua
 from odfa11y.odf import Family, OdfDocument
 from odfa11y.tool_identity import ToolIdentity
 from tests.fixtures.native import export_settings
@@ -129,6 +129,7 @@ def test_a_missing_libreoffice_propagates(tmp_path: Path) -> None:
         PROBES[0],
         ToolIdentity("LibreOffice", "26.8.1.1"),
         export_settings(WRITER, soffice=tmp_path / "absent"),
+        export=export_pdfua,
     )
     assert isinstance(execution.error, IoFailure)
     assert execution.result.status == CapabilityStatus.NOT_TESTED

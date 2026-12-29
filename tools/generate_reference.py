@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import cast
 
+from odfa11y.cli.exit_codes import command_exit
 from odfa11y.cli.parser import build_parser
 from odfa11y.concepts.review import ReviewTopic
 from odfa11y.contracts import JsonObject
@@ -25,11 +26,12 @@ from odfa11y.report import (
     RULES,
     ReportKind,
 )
+from odfa11y.rules.coverage import coverage_map
 from odfa11y.rules.registry import Severity
 from odfa11y.schemas import generated_schemas, registered_contracts
 from odfa11y.status import (
-    EXIT_PRECEDENCE,
-    ExitStatus,
+    OUTCOME_PRECEDENCE,
+    OutcomeKind,
     SkipReason,
 )
 from odfa11y.status import Profile as AssuranceProfile
@@ -39,7 +41,7 @@ FORMATS = {contract.name: contract.record for contract in registered_contracts()
 
 
 USER_ENUMS = (
-    ExitStatus,
+    OutcomeKind,
     AssuranceProfile,
     Stage,
     Step,
@@ -143,6 +145,64 @@ def _argument_reference(parser: argparse.ArgumentParser) -> list[str]:
     return [*lines, ""]
 
 
+def _command_names() -> dict[str, tuple[str, ...]]:
+    parser = build_parser()
+    return {
+        name: tuple(
+            flag
+            for item in _actions(command)
+            for flag in item.option_strings
+            if flag.startswith("--")
+        )
+        for action in _actions(parser)
+        for name, command in (_commands(action) or {}).items()
+    }
+
+
+def bash_completion() -> str:
+    commands = _command_names()
+    lines = [
+        "# Generated from the odfa11y CLI parser.",
+        "_odfa11y_complete() {",
+        '  local current="${COMP_WORDS[COMP_CWORD]}" words=""',
+        '  if [ "$COMP_CWORD" -eq 1 ]; then',
+        '    words="' + " ".join(commands) + '"',
+        "  else",
+        '    case "${COMP_WORDS[1]}" in',
+    ]
+    lines += [f'      {name}) words="{" ".join(flags)}" ;;' for name, flags in commands.items()]
+    lines += [
+        "    esac",
+        "  fi",
+        "  COMPREPLY=()",
+        "  local word",
+        '  while IFS= read -r word; do COMPREPLY+=("$word"); done \\',
+        '    < <(compgen -W "$words" -- "$current")',
+        "}",
+        "complete -o default -F _odfa11y_complete odfa11y",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def manual_page() -> str:
+    lines = [
+        ".TH ODFA11Y 1",
+        ".SH NAME",
+        r"odfa11y \- audit and remediate accessibility",
+        ".SH SYNOPSIS",
+        ".B odfa11y",
+        ".I command [options]",
+        ".SH COMMANDS",
+    ]
+    for action in _actions(build_parser()):
+        for name, command in (_commands(action) or {}).items():
+            lines.extend((".TP", f".B {name}", command.description or ""))
+            flags = [option for item in _actions(command) for option in item.option_strings]
+            lines.append(", ".join(flag.replace("-", r"\-") for flag in flags))
+    lines += [".SH EXIT STATUS", "Use odfa11y --help for the exit status vocabulary."]
+    return "\n".join(lines) + "\n"
+
+
 def cli_reference() -> str:
     """Describe all commands/options and shared exit values from their actual definitions.
 
@@ -171,10 +231,14 @@ def cli_reference() -> str:
         for name, command in commands.items():
             lines += [f"## {name}", "", command.description or "", ""]
             lines += _argument_reference(command)
+            for child_action in _actions(command):
+                for child_name, child in (_commands(child_action) or {}).items():
+                    lines += [f"### {name} {child_name}", "", child.description or "", ""]
+                    lines += _argument_reference(child)
     lines += ["## Exit statuses", "", "| Code | Outcome |", "| --- | --- |"]
-    for status in ExitStatus:
-        lines.append(f"| {int(status)} | {status.name.replace('_', ' ').title()} |")
-    precedence = " > ".join(str(int(status)) for status in reversed(EXIT_PRECEDENCE))
+    for status in OutcomeKind:
+        lines.append(f"| {command_exit(status)} | {status.name.replace('_', ' ').title()} |")
+    precedence = " > ".join(str(command_exit(status)) for status in reversed(OUTCOME_PRECEDENCE))
     lines += [
         "",
         f"Aggregation precedence: **{precedence}**.",
@@ -214,6 +278,7 @@ def schema_reference() -> str:
         "CLI JSON is the corresponding application result record, including its schema version.",
         "The `audit` result always contains an `inputs` array; each input retains its reports.",
         "The `comparison` result contains its report, strict flag and effective exit status.",
+        "A structured invocation that fails without a result emits the invocation-failure record.",
         "The `plan` result contains the source report and optional unanswered TOML template.",
         "The `plan-file` schema describes parsed TOML; its header owns `schema_version`.",
         "See [application API](API.md) and [evidence](EVIDENCE.md).",
@@ -298,6 +363,11 @@ def main() -> int:
     artifacts[plan_path.with_name("CLI.md")] = cli_reference()
     artifacts[plan_path.with_name("SCHEMAS.md")] = schema_reference()
     artifacts[plan_path.with_name("CAPABILITIES.md")] = capability_reference()
+    artifacts[plan_path.with_name("odfa11y.bash")] = bash_completion()
+    artifacts[plan_path.with_name("odfa11y.1")] = manual_page()
+    artifacts[plan_path.with_name("coverage.json")] = (
+        json.dumps(coverage_map(), indent=2, ensure_ascii=False) + "\n"
+    )
     rules_path = plan_path.with_name("RULES.md")
     reading = rules_path.read_text(encoding="utf-8").split("## Reading findings", 1)[1]
     artifacts[rules_path] = rule_reference() + "## Reading findings" + reading

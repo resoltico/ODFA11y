@@ -8,9 +8,10 @@ lazy from pathlib import Path
 
 from odfa11y.contracts import JsonProperty, record_dict
 from odfa11y.decisions.edit import Outcome, Status
-from odfa11y.status import ExitStatus
+from odfa11y.status import OutcomeKind
 lazy from odfa11y.contracts import JsonObject
 lazy from odfa11y.decisions import Decision
+lazy from odfa11y.remediate.schema_assurance import SchemaTransition
 lazy from odfa11y.remediate.violations import ViolationKind
 lazy from odfa11y.report import Finding, Report
 lazy from odfa11y.targets import TargetPath
@@ -18,19 +19,14 @@ lazy from odfa11y.targets import TargetPath
 
 @dataclass(frozen=True, slots=True)
 class SchemaCheck:
-    """The selected schema, before/after counts and established regression count."""
+    """Public projection of the schema observation and its derived status."""
 
     version: str | None
     before_count: int | None
     after_count: int | None
-    new_count: int | None = 0
-    unlocated_count: int | None = 0
-
-    @JsonProperty
-    def status(self) -> Literal["passed", "failed", "skipped"]:
-        if self.after_count is None:
-            return "skipped"
-        return "failed" if self.new_count else "passed"
+    new_count: int | None
+    unlocated_count: int | None
+    status: Literal["passed", "failed", "skipped"]
 
     def as_dict(self) -> JsonObject:
         """Serialize schema assurance independently of human-readable prose.
@@ -62,6 +58,7 @@ class UnansweredReview:
     target: TargetPath | None
     stale: bool
     reason: str | None = None
+    declined: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,13 +73,15 @@ class DecisionPrediction:
 
 class PublicationState(StrEnum):
     PUBLISHED = "published"
+    SEALED_CANDIDATE = "sealed-candidate"
     PREVIEW = "preview"
     REFUSED = "refused"
 
     @property
     def meaning(self) -> str:
         return {
-            self.PUBLISHED: "The verified candidate was published to the selected output.",
+            self.PUBLISHED: "The verified candidate was written to the selected output.",
+            self.SEALED_CANDIDATE: "The verified candidate was included in sealed run evidence.",
             self.PREVIEW: "The verified candidate is a preview and was not published.",
             self.REFUSED: "A required guard refused the candidate before publication.",
         }[self]
@@ -95,14 +94,27 @@ class RemediationResult:
     _source: Path
     _destination: Path | None
     outcomes: tuple[Outcome, ...]
-    schema: SchemaCheck
-    schema_version: Literal[1] = field(default=1, init=False)
+    _schema: SchemaTransition
+    schema_version: Literal[2] = field(default=2, init=False)
     publication: PublicationState = PublicationState.REFUSED
     violations: tuple[Violation, ...] = ()
     decisions: tuple[Decision, ...] = ()
     predictions: tuple[DecisionPrediction, ...] = ()
     candidate: Report | None = None
     unanswered: tuple[UnansweredReview, ...] = ()
+
+    @JsonProperty
+    def schema(self) -> SchemaCheck:
+        change = self._schema.change
+        candidate = change.candidate
+        return SchemaCheck(
+            candidate.version if candidate else None,
+            self._schema.source.count,
+            candidate.count if candidate else None,
+            change.new_count,
+            candidate.unlocated if candidate else None,
+            change.status,
+        )
 
     @property
     def published(self) -> bool:
@@ -118,12 +130,12 @@ class RemediationResult:
         return any(outcome.status is Status.APPLIED for outcome in self.outcomes)
 
     @JsonProperty
-    def exit_status(self) -> ExitStatus:
+    def outcome_kind(self) -> OutcomeKind:
         """Whether the requested checks succeeded, including valid unpublished previews."""
         return (
-            ExitStatus.PASSED
-            if not self.violations and (self.published or self.dry_run)
-            else ExitStatus.ERRORS
+            OutcomeKind.PASSED
+            if not self.violations and self.publication is not PublicationState.REFUSED
+            else OutcomeKind.ERRORS
         )
 
     def as_dict(self) -> JsonObject:

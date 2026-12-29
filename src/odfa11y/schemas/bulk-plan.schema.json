@@ -1,0 +1,30 @@
+{
+  "$id": "urn:odfa11y:schema:bulk-plan",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "refused": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "enum": [
+        1
+      ]
+    },
+    "written": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "written",
+    "refused",
+    "schema_version"
+  ],
+  "type": "object"
+}

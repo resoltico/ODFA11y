@@ -14,8 +14,17 @@ from odfa11y.progress import Stage
 from odfa11y.report import Report
 from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules
-from odfa11y.run.record import RunRecord, StageResult
-from odfa11y.status import GateFailed, Passed, Profile, Refused, Skipped, SkipReason
+from odfa11y.run.record import ReviewQuestion, RunRecord, StageResult
+from odfa11y.status import (
+    GateFailed,
+    OutcomeKind,
+    Passed,
+    Profile,
+    Refused,
+    Skipped,
+    SkipReason,
+    WarningPolicy,
+)
 
 
 def document_detection() -> Detection:
@@ -65,7 +74,9 @@ def record(*, status: str = "passed", failed_stage: str | None = None) -> RunRec
         fidelity_policy=Pagination.SAME(),
         profile=Profile.PDF,
         stages=tuple(stages),
-        human_review=SPEC.review_items,
+        human_review=tuple(ReviewQuestion(item.key, item.text) for item in SPEC.review_items),
+        _sealed_outcome=OutcomeKind.ERRORS if status == "failed" else OutcomeKind.PASSED,
+        _sealed_failed_stage=Stage(failed_stage or Stage.REMEDIATE) if status == "failed" else None,
     )
 
 
@@ -87,6 +98,11 @@ def batch_item(identity: str, status: int):
         report.raise_(rules.PKG001)
     outcome = GateFailed(report) if status else Passed(report)
     result = replace(
-        result, profile=Profile.PRODUCTION, stages=(StageResult(Stage.AUDIT_REMEDIATED, outcome),)
+        result,
+        profile=Profile.PRODUCTION,
+        warning_policy=WarningPolicy.STRICT,
+        stages=(StageResult(Stage.AUDIT_REMEDIATED, outcome),),
+        _sealed_outcome=outcome.outcome_kind(True),
+        _sealed_failed_stage=Stage.AUDIT_REMEDIATED if status else None,
     )
     return BatchItemResult(identity, result, _started=True)

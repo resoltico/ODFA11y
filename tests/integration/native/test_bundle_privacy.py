@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Native integration cases for bundle privacy."""
 
-import re
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
@@ -28,9 +27,4 @@ def test_raw_tool_reports_of_a_real_run_are_not_leaked(
     bundle = run(directory, options)
     assert_path_free(bundle, tmp_path)
     root = etree.parse(bundle / "verapdf.xml").getroot()
-    report = " ".join(
-        value for node in root.iter() for value in [node.text or "", *node.attrib.values()]
-    )
-    # The tool echoes the path with the platform's separators; a spelling the redactor cannot
-    # know (a Windows 8.3 short name) collapses to <path> instead of <work>.
-    assert re.search(r"<(work|path)>[\\/]remediated\.pdf", report)
+    assert root.findtext("./jobs/job/item/name") == "remediated.pdf"

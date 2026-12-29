@@ -85,7 +85,8 @@ def test_native_mixed_graphic_roles_preserve_content_and_expose_missing_export_s
     control = document.save(tmp_path / "missing-role.fodt")
     assert rules.GRAPHIC001.id in {finding.rule_id for finding in audit_odf(control).findings}
     settings = export_settings("writer_pdf_Export", soffice)
-    control_pdf = export_pdfua(control, tmp_path / "missing-role.pdf", settings)
+    control_pdf = tmp_path / "missing-role.pdf"
+    export_pdfua(control, control_pdf, settings)
     assert rules.PDF008.id in {finding.rule_id for finding in audit_pdfua(control_pdf).findings}
     assert not validate_pdfua(control_pdf, executable=verapdf).compliant
     operation = graphic_inputs({
@@ -98,7 +99,8 @@ def test_native_mixed_graphic_roles_preserve_content_and_expose_missing_export_s
     assert validate(document).count == 0
     assert rules.GRAPHIC001.id not in {finding.rule_id for finding in audit_odf(edited).findings}
     assert apply_in_memory(document, operation)[0].status == Status.UNCHANGED
-    pdf = export_pdfua(edited, tmp_path / "decorative-role.pdf", settings)
+    pdf = tmp_path / "decorative-role.pdf"
+    export_pdfua(edited, pdf, settings)
     report = audit_pdfua(pdf)
     validator = validate_pdfua(pdf, executable=verapdf)
     assert measured(measurement(report, PdfMeasurements).text_character_count) > 0
@@ -133,7 +135,8 @@ def test_native_office_title_and_missing_title_control_measure_actual_exporter(
     link.attrib.pop(qn("office", "title"), None)
     missing = document.save(tmp_path / "missing-title.fodt")
     settings = export_settings("writer_pdf_Export", soffice)
-    control_pdf = export_pdfua(missing, tmp_path / "missing-title.pdf", settings)
+    control_pdf = tmp_path / "missing-title.pdf"
+    export_pdfua(missing, control_pdf, settings)
     assert rules.PDF020.id in {finding.rule_id for finding in audit_pdfua(control_pdf).findings}
     assert not validate_pdfua(control_pdf, executable=verapdf).compliant
     operation = link_inputs({
@@ -144,7 +147,8 @@ def test_native_office_title_and_missing_title_control_measure_actual_exporter(
     assert validate(document).count == 0
     assert link.get(qn("office", "name")) is None
     assert apply_in_memory(document, operation)[0].status == Status.UNCHANGED
-    pdf = export_pdfua(described, tmp_path / "link-title.pdf", settings)
+    pdf = tmp_path / "link-title.pdf"
+    export_pdfua(described, pdf, settings)
     report = audit_pdfua(pdf)
     validator = validate_pdfua(pdf, executable=verapdf)
     assert measured(measurement(report, PdfLinkMeasurements).link_annotation_count) == 1
@@ -199,8 +203,7 @@ def test_native_nested_group_roles_refuse_and_retain_child_alternative_findings(
     with pytest.raises(PlanError, match="must resolve to exactly one source element"):
         apply_in_memory(document, operation)
     assert not document.changed_since(before)
-    pdf = export_pdfua(
-        source, tmp_path / "nested-group.pdf", export_settings("writer_pdf_Export", soffice)
-    )
+    pdf = tmp_path / "nested-group.pdf"
+    export_pdfua(source, pdf, export_settings("writer_pdf_Export", soffice))
     assert rules.PDF008.id in {finding.rule_id for finding in audit_pdfua(pdf).findings}
     assert not validate_pdfua(pdf, executable=verapdf).compliant

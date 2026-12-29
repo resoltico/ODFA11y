@@ -30,17 +30,17 @@ def write_run_bundle(
 ) -> None:
     files: dict[str, BundleArtifact] = {}
     for name, path in artifacts.items():
-        if name.casefold() in {"run.json", "review.md", "manifest.json"}:
+        if name.casefold() in {"run.json", "review.html", "manifest.json"}:
             message = "The run producer owns its record and review filenames"
             raise OutputOccupied(message)
         if name not in diagnostics:
             files[name] = BinaryArtifact(path)
         elif path.suffix == ".xml":
-            files[name] = XmlArtifact(parse_secure(path.read_bytes()))
+            files[name] = XmlArtifact.from_redacted(redactor.xml(parse_secure(path.read_bytes())))
         elif path.suffix == ".json":
             files[name] = JsonArtifact(json.loads(path.read_text()))
         else:
             files[name] = TextArtifact(path.read_text())
     files["run.json"] = JsonArtifact(record.as_dict())
-    files["REVIEW.md"] = TextArtifact(render_review(record, redactor=redactor))
+    files["REVIEW.html"] = TextArtifact(render_review(record, redactor=redactor))
     write_bundle(directory, files, redactor)

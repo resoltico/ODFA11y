@@ -18,7 +18,7 @@ from odfa11y.odf import OdfDocument, Part
 from odfa11y.pdf.fidelity import compare_pdfs
 from odfa11y.plans.fidelity import Pagination
 from odfa11y.rules import registry as rules
-from odfa11y.status import Profile
+from odfa11y.status import Profile, WarningPolicy
 from odfa11y.targets import require_target
 from tests.fixtures.answers import (
     graphic_answer,
@@ -178,8 +178,12 @@ def test_a_plan_on_a_libreoffice_authored_package_reloads_and_prints_the_new_nam
     after = {f.rule_id for f in audit_odf(output, schema=True).findings}
     assert not {rules.SHEET002.id, rules.GRAPHIC001.id} & after
     export = export_settings("calc_pdf_Export", soffice, profile_dir=tmp_path / "profile")
-    before_text = pdf_text(export_pdfua(source, tmp_path / "source.pdf", export))
-    after_text = pdf_text(export_pdfua(output, tmp_path / "remediated.pdf", export))
+    before_pdf = tmp_path / "source.pdf"
+    after_pdf = tmp_path / "remediated.pdf"
+    export_pdfua(source, before_pdf, export)
+    export_pdfua(output, after_pdf, export)
+    before_text = pdf_text(before_pdf)
+    after_text = pdf_text(after_pdf)
     assert "Fruit prices" in after_text
     assert "Fruit prices" not in before_text
     assert "Apples" in after_text
@@ -230,7 +234,7 @@ def test_the_pipeline_exports_a_calc_spreadsheet_and_audits_its_pdf(
         json.loads((tmp_path / "out" / "manifest.json").read_text())["files"]
     )
     assert "Apples" in pdf_text(tmp_path / "out" / "remediated.pdf")
-    assert "- [ ]" in (tmp_path / "out" / "REVIEW.md").read_text()
+    assert 'id="review-questions"' in (tmp_path / "out" / "REVIEW.html").read_text()
 
 
 def test_renaming_a_sheet_changes_the_printed_header_and_the_fidelity_gate_says_so(
@@ -261,7 +265,9 @@ def test_the_production_profile_rejects_known_invalid_calc_exports(
     verapdf = external_tool("verapdf")
     source = author(tmp_path, soffice, *clean_sheets())
     options = RunSettings(
-        tools=Tools(soffice=soffice, verapdf=verapdf), profile=Profile.parse("production")
+        tools=Tools(soffice=soffice, verapdf=verapdf),
+        profile=Profile.PRODUCTION,
+        warning_policy=WarningPolicy.STRICT,
     )
     record = execute(
         source,
@@ -277,7 +283,14 @@ def test_the_production_profile_rejects_known_invalid_calc_exports(
     pdf_rules = {f.rule_id for f in pdf_stage.report.findings}
     assert pdf_rules == {rules.PDF009.id, rules.PDF016.id}, record.as_dict()
     assert failures == {("7.2", "43")}
-    assert record.failed_stage == "audit-pdf", record.as_dict()
+    candidate_stage = next(stage for stage in record.stages if stage.name == "audit-remediated")
+    assert candidate_stage.report is not None
+    assert {finding.rule_id for finding in candidate_stage.report.findings} == {rules.SCHEMA001.id}
+    remediation = next(stage.remediation for stage in record.stages if stage.name == "remediate")
+    assert remediation is not None
+    assert remediation.schema.new_count == 0
+    assert record.failed_stage == "audit-remediated", record.as_dict()
+    assert reached["audit-pdf"] == "gate-failed"
     assert reached["validate-pdf"] == "gate-failed"
     assert reached["fidelity"] == "passed"
 

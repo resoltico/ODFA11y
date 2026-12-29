@@ -19,6 +19,7 @@ from odfa11y.cli.parser import build_parser
 from odfa11y.errors import InvalidOption, ToolFailure
 from odfa11y.native.process import run_bounded
 from odfa11y.native.tools import ResolvedTools
+from odfa11y.pdf.validation import PdfTarget
 from odfa11y.tool_timeout import Timeout
 from tests.fixtures.native import check_pdfua, export_settings, validate_pdfua, validator_tool
 
@@ -95,6 +96,7 @@ def test_selected_validator_timeout_terminates_actual_invocation(tmp_path: Path)
         list(
             audit_document(
                 pdf,
+                pdf_target=PdfTarget.UA1,
                 tools=ResolvedTools(Timeout(0.1), verapdf=validator_tool(executable)),
                 native_tools=NativeTools(),
             )

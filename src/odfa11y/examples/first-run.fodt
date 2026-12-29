@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document
+  xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+  xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+  xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+  office:mimetype="application/vnd.oasis.opendocument.text"
+  office:version="1.4">
+  <office:meta>
+    <dc:description>Fictional volunteer orientation notes.</dc:description>
+    <dc:language>en-GB</dc:language>
+  </office:meta>
+  <office:styles>
+    <style:default-style style:family="paragraph">
+      <style:text-properties fo:language="en" fo:country="GB"/>
+    </style:default-style>
+  </office:styles>
+  <office:body>
+    <office:text>
+      <text:h text:outline-level="1">Garden volunteer orientation</text:h>
+      <text:p>Meet by the greenhouse at nine.
+        <draw:frame draw:name="Map marker" text:anchor-type="as-char" svg:width="0.5cm" svg:height="0.5cm">
+          <draw:image>
+            <office:binary-data>iVBORw0KGgoAAAANSUhEUgAAAAYAAAAGCAIAAABvrngfAAAAFElEQVR4nGP8//8/AypgQuNTWQgAUd0DCZH9t20AAAAASUVORK5CYII=</office:binary-data>
+          </draw:image>
+          <svg:title>White square beside the meeting instructions</svg:title>
+        </draw:frame>
+      </text:p>
+    </office:text>
+  </office:body>
+</office:document>

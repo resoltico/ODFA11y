@@ -19,7 +19,7 @@ from tests.fixtures.schema import assert_record_schema
 from tests.fixtures.writer import make_minimal_odt
 lazy from odfa11y.decisions.edit import Status
 
-HEADER = '[plan]\nschema_version = 1\ngenerator = "0.8.0"\nsource.sha256 = "' + "a" * 64 + '"\n'
+HEADER = '[plan]\nschema_version = 2\ngenerator = "0.8.0"\nsource.sha256 = "' + "a" * 64 + '"\n'
 FULL = (
     HEADER
     + """
@@ -190,8 +190,9 @@ def test_unanswered_blocks_are_inert_but_typoes_and_partial_answers_are_rejected
         write(
             tmp_path,
             HEADER
-            + '\n[decisions."document.metadata"]\n'
-            + '[decisions."graphic.alternative"."content/frame[1]"]\nfingerprint = "stale"\n',
+            + '\n[decisions."document.metadata"]\nunanswered = true\n'
+            + '[decisions."graphic.alternative"."content/frame[1]"]\n'
+            'fingerprint = "stale"\nunanswered = true\n',
         )
     )
     assert plan.decisions == ()
@@ -200,8 +201,8 @@ def test_unanswered_blocks_are_inert_but_typoes_and_partial_answers_are_rejected
         ("graphic.alternative", "stale"),
     ]
     assert plan.as_dict()["decisions"] == {
-        "document.metadata": {},
-        "graphic.alternative": {"content/frame[1]": {"fingerprint": "stale"}},
+        "document.metadata": {"unanswered": True},
+        "graphic.alternative": {"content/frame[1]": {"fingerprint": "stale", "unanswered": True}},
     }
     for answer in ('description = ""', 'description = "Accessible"', 'descripton = "Typo"'):
         with pytest.raises(PlanError):
@@ -226,7 +227,7 @@ def test_question_context_redacts_before_shortening_and_escaping() -> None:
             "paragraph", "/home/" + "private-person" * 10 + "/chart.png\n\u202e"
         ),
     )
-    template = render_plan(PlanHeader(1, SourceBinding("0" * 64), "test"), (), optional=[question])
+    template = render_plan(PlanHeader(2, SourceBinding("0" * 64), "test"), (), optional=[question])
     assert "private-person" not in template
     assert "<path>/chart.png" in template
     assert "\u202e" not in template
@@ -237,4 +238,4 @@ def test_question_context_redacts_before_shortening_and_escaping() -> None:
 def test_unraised_questions_are_refused_outside_the_optional_override_section() -> None:
     question = OpenDecision(registered_kinds()["text.linkify_addresses"], None, {})
     with pytest.raises(PlanError, match="optional overrides"):
-        render_plan(PlanHeader(1, SourceBinding("0" * 64), "test"), [question])
+        render_plan(PlanHeader(2, SourceBinding("0" * 64), "test"), [question])

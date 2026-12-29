@@ -26,7 +26,7 @@ def reviewed_plan(
     if source.is_file():
         return Plan.for_source(source, decisions, fidelity=fidelity)
     return Plan(
-        PlanHeader(1, SourceBinding("0" * 64), "test"), decisions, fidelity or Pagination.SAME()
+        PlanHeader(2, SourceBinding("0" * 64), "test"), decisions, fidelity or Pagination.SAME()
     )
 
 
@@ -40,7 +40,7 @@ def plan_header(source: Path) -> str:
 
     """
     digest = Plan.for_source(source).header.source.sha256 if source.is_file() else "0" * 64
-    return f'[plan]\nschema_version = 1\ngenerator = "0.8.0"\nsource.sha256 = "{digest}"\n'
+    return f'[plan]\nschema_version = 2\ngenerator = "0.8.0"\nsource.sha256 = "{digest}"\n'
 
 
 def question_for(report: Report, finding: Finding) -> OpenDecision:
