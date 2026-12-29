@@ -115,22 +115,32 @@ def qualification_inputs(root: Path, manifest: bytes) -> dict[str, bytes]:
     }
 
 
-def qualify(artifacts: ReleaseArtifacts, *, project: dict, inputs: dict[str, bytes]) -> None:
+def _verify_rebuild(artifacts: ReleaseArtifacts, work: Path) -> None:
+    source_root = work / "source"
+    source_root.mkdir()
+    with tarfile.open(artifacts.archive.path) as source_archive:
+        source_archive.extractall(source_root, filter="data")
+    rebuild = work / "rebuilt"
+    build(next(source_root.iterdir()), rebuild)
+    actual = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for pattern in ("*.whl", "*.tar.gz")
+        for path in rebuild.glob(pattern)
+    }
+    _require_reproducible(artifacts.digests, actual)
+
+
+def qualify(
+    artifacts: ReleaseArtifacts,
+    *,
+    project: dict,
+    inputs: dict[str, bytes],
+    installed_only: bool = False,
+) -> None:
     work = Path(tempfile.mkdtemp(prefix="odfa11y-qualification-"))
     try:
-        source_root = work / "source"
-        source_root.mkdir()
-        with tarfile.open(artifacts.archive.path) as source_archive:
-            source_archive.extractall(source_root, filter="data")
-        source = next(source_root.iterdir())
-        rebuild = work / "rebuilt"
-        build(source, rebuild)
-        actual = {
-            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-            for pattern in ("*.whl", "*.tar.gz")
-            for path in rebuild.glob(pattern)
-        }
-        _require_reproducible(artifacts.digests, actual)
+        if not installed_only:
+            _verify_rebuild(artifacts, work)
         environment = work / "wheel-env"
         _run(["uv", "venv", "--python", sys.executable, str(environment)], work)
         python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -183,12 +193,17 @@ def qualify(artifacts: ReleaseArtifacts, *, project: dict, inputs: dict[str, byt
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "--installed-only",
+        action="store_true",
+        help="Exercise the installed wheel of an already qualified distribution pair.",
+    )
     args = parser.parse_args()
     manifest = read_resolved_source(ROOT, "pyproject.toml")
     project = tomllib.loads(manifest.decode("utf-8"))["project"]
     inputs = qualification_inputs(ROOT, manifest)
     with capture_distributions(*distribution_pair(args.directory)) as artifacts:
-        qualify(artifacts, project=project, inputs=inputs)
+        qualify(artifacts, project=project, inputs=inputs, installed_only=args.installed_only)
         artifacts.require_originals()
     return 0
 

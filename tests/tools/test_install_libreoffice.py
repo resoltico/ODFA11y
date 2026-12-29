@@ -80,3 +80,14 @@ def test_vendor_download_passes_a_finite_timeout_and_verifies_received_bytes(
     assert observed == [TIMEOUT_SECONDS]
     assert 0 < observed[0] < float("inf")
     assert target.read_bytes() == content
+
+
+def test_prefetched_macos_archive_is_verified_before_mounting(tmp_path: Path, monkeypatch) -> None:
+    archive = tmp_path / "libreoffice.dmg"
+    archive.write_bytes(b"Unverified installer fixture")
+    calls = []
+    monkeypatch.setattr(installer.sys, "platform", "darwin")
+    monkeypatch.setattr(installer.subprocess, "run", lambda *args, **kwargs: calls.append(args))
+    with pytest.raises(ValueError, match="SHA-256"):
+        installer.install(tmp_path / "application", macos_archive=archive)
+    assert not calls

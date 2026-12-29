@@ -16,7 +16,7 @@ env:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 defaults:
   run:
@@ -77,14 +77,46 @@ jobs:
             ${{ steps.go-cache.outputs.modules }}
             ${{ steps.go-cache.outputs.build }}
           key: ${{ steps.go-cache-restore.outputs.cache-primary-key }}
+  distributions:
+    name: Qualify portable distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+            .python-version
+          restore-cache: ${{ github.event_name != 'workflow_dispatch' || !inputs.release }}
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Restore locked verification environment
+        run: uv sync --locked --group audit
+      - name: Build and verify the release distributions
+        run: uv run --no-sync python -m tools.check build release
+      - name: Preserve qualified release distributions
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-distributions-attempt-${{ github.run_attempt }}
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
   test:
-    name: Full verification (${{ matrix.os }})
+    name: Verification (${{ matrix.os }})
+    needs: [distributions]
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        # macOS 26 arm64 jobs repeatedly timed out waiting for a hosted runner.
-        os: [ubuntu-latest, macos-15, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,6 +132,22 @@ jobs:
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Restore locked verification environment
         run: uv sync --locked --group audit
+      - name: Run unit tests and check coverage
+        run: uv run --no-sync python -m tools.check unit
+      - name: Require the qualified distribution artifact ID
+        if: runner.os == 'Windows'
+        env:
+          ARTIFACT_ID: ${{ needs.distributions.outputs.artifact-id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+      - name: Download the exact qualified distributions
+        if: runner.os == 'Windows'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.distributions.outputs.artifact-id }}
+          path: dist
+      - name: Verify the installed wheel on Windows
+        if: runner.os == 'Windows'
+        run: uv run --no-sync python -m tools.qualify_build --installed-only dist
       - name: Install pinned native applications
         timeout-minutes: 20
         run: |
@@ -107,24 +155,92 @@ jobs:
           echo "$office" >> "$GITHUB_PATH"
           validator="$(uv run --no-sync python -m tools.install_verapdf "$RUNNER_TEMP/verapdf")"
           echo "$validator" >> "$GITHUB_PATH"
-      - name: Verify source, native integration and clean distributions
+      - name: Run real native integrations
         env:
           ODFA11Y_REQUIRE_INTEGRATION: "1"
-        run: uv run --no-sync python -m tools.check all
-      - name: Preserve tested release distributions
-        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
+        run: uv run --no-sync python -m tools.check integration
+      - name: Audit locked dependencies for this platform
+        run: uv run --no-sync python -m tools.check audit
+  macos-inputs:
+    name: Prepare pinned macOS installer
+    needs: [static, test, distributions]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download and verify the pinned arm64 DMG
+        run: python3 -m tools.install_libreoffice --prefetch-macos "$RUNNER_TEMP/libreoffice.dmg"
+      - name: Preserve the verified DMG for this run
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-distributions
-          path: |
-            dist/*.whl
-            dist/*.tar.gz
+          name: macos-libreoffice-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/libreoffice.dmg
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7
+  macos:
+    name: macOS platform and native verification
+    needs: [macos-inputs, distributions]
+    # macOS 26 arm64 jobs repeatedly timed out waiting for a hosted runner.
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+            .python-version
+          restore-cache: ${{ github.event_name != 'workflow_dispatch' || !inputs.release }}
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Restore locked verification environment
+        run: uv sync --locked --group audit
+      - name: Verify macOS unit behavior and locked dependencies
+        run: uv run --no-sync python -m tools.check unit audit
+      - name: Require the qualified distribution artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.distributions.outputs.artifact-id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+      - name: Download the exact qualified distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.distributions.outputs.artifact-id }}
+          path: dist
+      - name: Verify the installed wheel on macOS
+        run: uv run --no-sync python -m tools.qualify_build --installed-only dist
+      - name: Require the prefetched installer artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.macos-inputs.outputs.artifact-id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+      - name: Download the pinned arm64 DMG
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.macos-inputs.outputs.artifact-id }}
+          path: ${{ runner.temp }}/macos-inputs
+      - name: Install pinned native applications
+        timeout-minutes: 20
+        run: |
+          office="$(uv run --no-sync python -m tools.install_libreoffice \
+            --macos-archive "$RUNNER_TEMP/macos-inputs/libreoffice.dmg" "$RUNNER_TEMP/libreoffice")"
+          echo "$office" >> "$GITHUB_PATH"
+          validator="$(uv run --no-sync python -m tools.install_verapdf "$RUNNER_TEMP/verapdf")"
+          echo "$validator" >> "$GITHUB_PATH"
+      - name: Run real native integrations
+        env:
+          ODFA11Y_REQUIRE_INTEGRATION: "1"
+        run: uv run --no-sync python -m tools.check integration
   ci-gate:
     name: CI gate
     if: always()
-    needs: [static, test]
+    needs: [static, distributions, test, macos-inputs, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -141,7 +257,7 @@ jobs:
   draft:
     name: Create draft release from tested distributions
     if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
-    needs: [ci-gate]
+    needs: [ci-gate, distributions]
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -160,10 +276,14 @@ jobs:
           enable-cache: false
       - name: Restore release metadata environment
         run: uv sync --locked
-      - name: Download the exact tested distributions
+      - name: Require the qualified distribution artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.distributions.outputs.artifact-id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
+      - name: Download the exact qualified distributions
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-distributions
+          artifact-ids: ${{ needs.distributions.outputs.artifact-id }}
           path: dist
       - name: Qualify and publish the local draft bundle
         id: qualification

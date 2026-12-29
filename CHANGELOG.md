@@ -56,7 +56,7 @@
 - Declare each owner's dependencies explicitly, including an empty list when appropriate. Keep production type annotations inline.
 - Keep nested CLI modules in the CLI owner and qualify distributions from a staged or clean release snapshot.
 - Use uv 0.14.0 and restore the refreshed lockfile for linting, type checking, tests and audits. CI uses Go 1.27.5 and updated setup actions.
-- CI runs full macOS verification on the macOS 15 arm64 hosted image with LibreOffice 26.8.4 and verified upstream installer checksums.
+- CI queues macOS verification after other gates pass, using an independently checked LibreOffice installer and the qualified Linux distribution pair.
 - Read Hypothesis statistics in the required CI logs and the weekly exploratory workflow's test artifacts.
 
 ## [0.9.0] - 2026-11-17

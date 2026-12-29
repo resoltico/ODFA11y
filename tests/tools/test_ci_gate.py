@@ -64,8 +64,10 @@ def test_the_gate_always_runs_and_waits_for_every_other_non_release_job() -> Non
     assert waited == set(job_ids()) - {"ci-gate", "draft"}
 
 
-def test_the_release_job_depends_on_the_gate_alone() -> None:
-    assert re.search(r"needs: \[ci-gate\]", job_block("draft"))
+def test_the_release_job_requires_the_gate_and_uses_the_qualified_artifact() -> None:
+    draft = job_block("draft")
+    assert "needs: [ci-gate, distributions]" in draft
+    assert "artifact-ids: ${{ needs.distributions.outputs.artifact-id }}" in draft
 
 
 def test_a_draft_release_is_created_only_by_a_manual_run_on_main() -> None:
@@ -112,23 +114,39 @@ def test_tag_and_manual_release_runs_cannot_restore_go_analysis_caches() -> None
 
 
 def test_parallel_native_tests_still_require_tools_and_reject_worker_crashes() -> None:
-    integration = job_block("test")
-    assert 'ODFA11Y_REQUIRE_INTEGRATION: "1"' in integration
-    assert "python -m tools.check all" in integration
+    for job in ("test", "macos"):
+        integration = job_block(job)
+        assert 'ODFA11Y_REQUIRE_INTEGRATION: "1"' in integration
+        assert "python -m tools.check integration" in integration
     commands = check_commands("integration")
     assert commands == (
         [sys.executable, "-m", "pytest", "tests/integration", "-n", "2", "--max-worker-restart=0"],
     )
-    assert "os: [ubuntu-latest, macos-15, windows-latest]" in integration
+    assert "os: [ubuntu-latest, windows-latest]" in job_block("test")
+    assert "runs-on: macos-15" in job_block("macos")
 
 
 def test_native_installer_has_a_bounded_step_and_one_checked_path_per_application() -> None:
-    block = job_block("test")
-    assert "timeout-minutes: 20" in block
-    assert "tools.install_libreoffice" in block
-    assert "tools.install_verapdf" in block
-    assert "curl.exe" not in block
-    assert "Invoke-WebRequest" not in block
+    for job in ("test", "macos"):
+        block = job_block(job)
+        assert "timeout-minutes: 20" in block
+        assert "tools.install_libreoffice" in block
+        assert "tools.install_verapdf" in block
+        assert "curl.exe" not in block
+        assert "Invoke-WebRequest" not in block
+
+
+def test_mac_runner_waits_for_portable_checks_and_the_pinned_installer() -> None:
+    prefetch = job_block("macos-inputs")
+    assert "needs: [static, test, distributions]" in prefetch
+    assert "runs-on: ubuntu-latest" in prefetch
+    assert "tools.install_libreoffice --prefetch-macos" in prefetch
+    assert "name: macos-libreoffice-attempt-${{ github.run_attempt }}" in prefetch
+    macos = job_block("macos")
+    assert "needs: [macos-inputs, distributions]" in macos
+    assert "artifact-ids: ${{ needs.macos-inputs.outputs.artifact-id }}" in macos
+    assert '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]' in macos
+    assert '--macos-archive "$RUNNER_TEMP/macos-inputs/libreoffice.dmg"' in macos
 
 
 def test_go_cache_identity_uses_the_same_pins_as_the_scanner_commands() -> None:
@@ -145,7 +163,7 @@ def test_go_cache_identity_uses_the_same_pins_as_the_scanner_commands() -> None:
 
 def test_dependency_caches_are_saved_only_from_main_and_release_caches_are_bypassed() -> None:
     main_push = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
-    for job in ("static", "test"):
+    for job in ("static", "distributions", "test", "macos"):
         block = job_block(job)
         assert f"save-cache: ${{{{ {main_push} }}}}" in block
         assert (
@@ -197,8 +215,15 @@ def test_draft_creation_requires_successful_state_queries_and_verifies_downloade
 
 
 def test_release_qualification_uses_the_central_checker_and_clean_rebuild_smoke_path() -> None:
-    test = job_block("test")
-    assert "python -m tools.check all" in test
+    candidate = job_block("distributions")
+    assert "python -m tools.check build release" in candidate
+    assert "name: release-distributions-attempt-${{ github.run_attempt }}" in candidate
+    assert "artifact-id: ${{ steps.upload.outputs.artifact-id }}" in candidate
+    for job in ("test", "macos"):
+        consumer = job_block(job)
+        assert "artifact-ids: ${{ needs.distributions.outputs.artifact-id }}" in consumer
+        assert "python -m tools.qualify_build --installed-only dist" in consumer
+        assert "python -m tools.check build release" not in consumer
     commands = check_commands("release")
     assert commands == ([sys.executable, "-m", "tools.check_release", "--qualify", "dist"],)
 

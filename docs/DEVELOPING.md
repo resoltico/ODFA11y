@@ -36,9 +36,22 @@ tests use automatic workers and retain the 88% coverage gate; integration is sel
 `tests/integration/`, uses two workers and does not gate coverage. Diagnose complete relevant
 failure output before retrying. Do not weaken hostile-input controls or add timing/size gates.
 
-[Checks](../.github/workflows/checks.yml) runs the full entry point on Linux, macOS and
-Windows with both native applications. **CI gate** rejects failed, cancelled or skipped
-required jobs. Local macOS evidence does not establish the other platforms' behavior.
+[Checks](../.github/workflows/checks.yml) runs static checks on Linux and unit tests,
+dependency audits and real native integrations on all three platforms. Linux builds
+and verifies the portable distributions once. Windows and macOS exercise that exact
+wheel in their own locked runtime environments.
+
+The macOS job waits for static, Linux and Windows verification and for a pinned
+arm64 LibreOffice installer fetched on Ubuntu. The Mac verifies the installer digest
+again before mounting it. This keeps the vendor download and portable packaging work
+off the scarce runner while retaining platform-specific checks. **CI gate** requires
+every prerequisite and native job to succeed. A cancelled or skipped job cannot
+satisfy it.
+
+If GitHub cancels or fails a runner job, rerun failed jobs in the same workflow run.
+Successful producer jobs retain their outputs for that commit. Consumers use exact
+artifact IDs; if an artifact expires, rerun its producer and the dependent jobs.
+Local macOS evidence does not establish the other platforms' behavior.
 
 ## Architecture feedback
 
