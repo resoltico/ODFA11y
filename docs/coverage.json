@@ -1,0 +1,181 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "edition": "ODF 1.4",
+      "criterion": "text:h",
+      "artifact": "source",
+      "assurance": "machine",
+      "owner": "HEADING001",
+      "establishes": "A heading has an explicit positive outline level."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "1.1.1",
+      "artifact": "source",
+      "assurance": "machine",
+      "owner": "GRAPHIC001",
+      "establishes": "An inspected graphic has an authored title or description."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "1.1.1",
+      "artifact": "both",
+      "assurance": "human",
+      "owner": "alt-text",
+      "establishes": "The description conveys the purpose of the specific graphic."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "1.1.1",
+      "artifact": "source",
+      "assurance": "advisory",
+      "owner": "GRAPHIC006",
+      "establishes": "An exact generic alternative is shown with its paragraph excerpt for human review."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "2.4.4",
+      "artifact": "source",
+      "assurance": "advisory",
+      "owner": "LINK004",
+      "establishes": "An exact generic link label is shown with its paragraph excerpt for human review."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "1.3.1",
+      "artifact": "source",
+      "assurance": "advisory",
+      "owner": "HEADING003",
+      "establishes": "A skipped heading level prompts a review of the hierarchy."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "1.4.1",
+      "artifact": "both",
+      "assurance": "human",
+      "owner": "colour",
+      "establishes": "Meaning conveyed by colour remains available through another cue."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "1.4.3",
+      "artifact": "both",
+      "assurance": "machine",
+      "owner": "text-contrast",
+      "establishes": "Contrast meets or misses the applicable ratio for the measured solid sRGB pair."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "1.4.3",
+      "artifact": "both",
+      "assurance": "unassessed",
+      "owner": "text-contrast",
+      "establishes": "Complex backgrounds, compositing, typography and unsupported channels require review."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "2.4.4",
+      "artifact": "both",
+      "assurance": "human",
+      "owner": "link-purpose",
+      "establishes": "The link's purpose is clear in the text or its context."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "3.1.1 and 3.1.2",
+      "artifact": "both",
+      "assurance": "human",
+      "owner": "language",
+      "establishes": "Declared languages match the actual prose and quotations."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "3.3.1 and 3.3.3",
+      "artifact": "both",
+      "assurance": "unassessed",
+      "owner": null,
+      "establishes": "Whether dynamic form errors identify and explain the required correction."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "2.2.1, 2.2.2 and 2.3.1",
+      "artifact": "both",
+      "assurance": "outside-scope",
+      "owner": null,
+      "establishes": "Timing, motion and flash behavior in a reading application."
+    },
+    {
+      "edition": "Matterhorn 1.1",
+      "criterion": "06 (Metadata)",
+      "artifact": "pdf",
+      "assurance": "machine",
+      "owner": "PDF007",
+      "establishes": "PDF/UA-1 identification was observed in the document-level XMP."
+    },
+    {
+      "edition": "Matterhorn 1.1",
+      "criterion": "01 (Real content tagged)",
+      "artifact": "pdf",
+      "assurance": "advisory",
+      "owner": "PDF004",
+      "establishes": "The tag declaration is measurable. Tagged ownership is examined separately."
+    },
+    {
+      "edition": "EN 301 549 v3.2.1",
+      "criterion": "10.1.4.3",
+      "artifact": "both",
+      "assurance": "advisory",
+      "owner": "text-contrast",
+      "establishes": "The measured contrast result applies to the bounded non-Web document sample."
+    },
+    {
+      "edition": "EN 301 549 v4.1.1",
+      "criterion": "10.1.4.3",
+      "artifact": "both",
+      "assurance": "advisory",
+      "owner": "text-contrast",
+      "establishes": "The measured contrast result applies to the bounded WCAG 2.2 document sample."
+    },
+    {
+      "edition": "WCAG2ICT",
+      "criterion": "Non-Web documents",
+      "artifact": "both",
+      "assurance": "human",
+      "owner": null,
+      "establishes": "Interpretation guidance for using WCAG criteria in document review."
+    },
+    {
+      "edition": "WCAG 2.2",
+      "criterion": "1.4.3",
+      "artifact": "both",
+      "assurance": "advisory",
+      "owner": "CONTRAST001",
+      "establishes": "A measured text occurrence falls below its applicable minimum."
+    },
+    {
+      "edition": "Matterhorn 1.1",
+      "criterion": "09 (Appropriate tags)",
+      "artifact": "pdf",
+      "assurance": "advisory",
+      "owner": "PDF012",
+      "establishes": "A custom structure role could not be resolved."
+    },
+    {
+      "edition": "Matterhorn 1.1",
+      "criterion": "13 (Graphics)",
+      "artifact": "pdf",
+      "assurance": "machine",
+      "owner": "PDF008",
+      "establishes": "An inspected Figure lacks its alternate text."
+    },
+    {
+      "edition": "Matterhorn 1.1",
+      "criterion": "28 (Annotations)",
+      "artifact": "pdf",
+      "assurance": "machine",
+      "owner": "PDF020",
+      "establishes": "A link annotation lacks a description in the inspected representation."
+    }
+  ]
+}

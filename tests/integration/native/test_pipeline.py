@@ -55,25 +55,25 @@ def test_end_to_end_run_with_libreoffice_and_verapdf_produces_verified_evidence(
         if stage.outcome.status != "passed"
     ]
     assert stage_statuses(record) == dict.fromkeys(STAGE_NAMES, "passed"), why
-    assert record.exit_status == 0
+    assert record.outcome_kind == "passed"
     assert check_bundle(tmp_path / "out") == []
     run = json.loads((tmp_path / "out" / "run.json").read_text())
     assert run["toolchain"]["libreoffice"]["version"] != "unknown"
     assert run["toolchain"]["verapdf"]["name"] == "veraPDF"
-    assert run["schema_version"] == 1
+    assert run["schema_version"] == 2
     assert run["profile"] == "production"
     assert run["document"]["kind"]["media_type"] == "application/vnd.oasis.opendocument.text"
     assert run["document"]["layout"] == "package"
     assert run["document"]["kind"]["family"] == "text"
-    assert len(run["plan_sha256"]) == 64
-    assert {font["name"] for font in run["fonts"]["remediated"]}
+    assert len(record.plan_sha256) == 64
+    assert {font["name"] for font in run["candidate_fonts"]}
     assert set(json.loads((tmp_path / "out" / "manifest.json").read_text())["files"]) >= {
         "remediated.odt",
         "remediated.pdf",
         "source.pdf",
         "verapdf.xml",
     }
-    assert "- [ ]" in (tmp_path / "out" / "REVIEW.md").read_text()
+    assert 'id="review-questions"' in (tmp_path / "out" / "REVIEW.html").read_text()
 
 
 def test_layout_shifting_operations_fail_the_default_fidelity_gate_and_leave_diff_images(
@@ -89,7 +89,7 @@ def test_layout_shifting_operations_fail_the_default_fidelity_gate_and_leave_dif
         options,
     )
     assert stage_statuses(failed)["fidelity"] == "gate-failed"
-    assert failed.exit_status == 2
+    assert failed.outcome_kind == "errors"
     assert (tmp_path / "strict" / "diff" / "page-001-diff.png").is_file()
     allowed = Pagination.MAY_CHANGE
     passed = execute(

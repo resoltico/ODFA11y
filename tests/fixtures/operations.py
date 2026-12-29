@@ -44,7 +44,7 @@ def assert_refused(result: RemediationResult, *, match: str | None = None) -> st
 
     """
     assert not result.published
-    assert result.exit_status == 2
+    assert result.outcome_kind == "errors"
     assert result.violations
     text = "\n".join(
         f"{violation.kind_id or ''} [{violation.target or ''}]: {violation.message}"

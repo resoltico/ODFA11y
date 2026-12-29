@@ -25,9 +25,10 @@ def test_content_errors_agree_with_verapdf_on_a_damaged_real_export(
 ) -> None:
     soffice = external_tool("soffice", "libreoffice")
     verapdf = external_tool("verapdf")
-    baseline = export_pdfua(
+    baseline = tmp_path / "baseline.pdf"
+    export_pdfua(
         make_minimal_odt(tmp_path / "source.odt"),
-        tmp_path / "baseline.pdf",
+        baseline,
         export_settings("writer_pdf_Export", soffice=soffice),
     )
     assert audit_pdfua(baseline).error_count == 0

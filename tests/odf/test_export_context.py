@@ -55,7 +55,7 @@ def test_flat_render_dependencies_are_reported_without_fetching(tmp_path: Path, 
         native_tools=native_fakes(),
     )
     assert result.failed_stage == "export-source"
-    assert result.exit_status == 2
+    assert result.outcome_kind == "errors"
     stage = next(stage for stage in result.stages if stage.name == "export-source")
     refusal = stage.outcome
     assert isinstance(refusal, Refused)

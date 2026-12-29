@@ -32,7 +32,7 @@ def inspect_source(source: Path, work: Path) -> list[api.Report]:
     decision = api.Decision(kind, None, answer)
     reviewed = api.Plan.for_source(source, [decision])
     result = api.remediate(source, work / ("reviewed" + source.suffix), reviewed)
-    if result.exit_status != api.ExitStatus.PASSED:
+    if result.outcome_kind != api.OutcomeKind.PASSED:
         message = "The reviewed example could not be published."
         raise api.OdfA11yError(message)
     return completed

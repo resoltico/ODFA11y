@@ -5,8 +5,11 @@ import json
 import re
 import sys
 
+import pytest
+
 from tests.fixtures.paths import REPOSITORY
 from tools.check import commands as check_commands
+from tools.check import main as check_main
 
 ROOT = REPOSITORY
 WORKFLOW = (ROOT / ".github/workflows/checks.yml").read_text(encoding="utf-8")
@@ -161,9 +164,32 @@ def test_dependency_caches_are_saved_only_from_main_and_release_caches_are_bypas
 
 def test_draft_creation_requires_successful_state_queries_and_verifies_downloaded_assets() -> None:
     draft = job_block("draft")
-    assert 'tools.github_release absent "$REPOSITORY" "$tag"' in draft
+    assert 'tools.github_release absent "$REPOSITORY" "$RELEASE_TAG"' in draft
     assert 'tools.github_release draft "$REPOSITORY" "$RELEASE_TAG"' in draft
-    assert '--target "$GITHUB_SHA" --directory dist --checksums' in draft
+    assert '--target "$GITHUB_SHA" --bundle "$RUNNER_TEMP/release-draft"' in draft
+    assert '--draft-bundle "$RUNNER_TEMP/release-draft"' in draft
+    assert "tools.github_release preflight" in draft
+    assert draft.count('>> "$GITHUB_OUTPUT"') == 2
+    assert "BUNDLE_IDENTITY: ${{ steps.qualification.outputs.identity }}" in draft
+    assert draft.count("BUNDLE_IDENTITY: ${{ steps.bundle.outputs.identity }}") == 3
+    assert draft.count('--expect-identity "$BUNDLE_IDENTITY"') == 4
+    assert "${{ runner.temp }}/release-draft/${{ steps.bundle.outputs.wheel }}" in draft
+    assert "${{ runner.temp }}/release-draft/${{ steps.bundle.outputs.archive }}" in draft
+    for member in ("wheel", "archive", "checksums", "notes"):
+        assert f"{member.upper()}: ${{{{ steps.bundle.outputs.{member} }}}}" in draft
+        assert f'"$RUNNER_TEMP/release-draft/${member.upper()}"' in draft
+    assert draft.index("tools.github_release preflight") < draft.index(
+        "tools.github_release absent"
+    )
+    assert draft.index("tools.github_release absent") < draft.index(
+        "actions/attest-build-provenance"
+    )
+    assert (
+        draft.index("actions/attest-build-provenance")
+        < draft.index("Recheck the draft bundle and create draft GitHub release")
+        < draft.index("gh release create")
+    )
+    assert "sha256sum" not in draft
     assert "gh release view" not in draft
     assert "2>&1" not in draft
     assert draft.index("tools.github_release absent") < draft.index("gh release create")
@@ -174,5 +200,33 @@ def test_release_qualification_uses_the_central_checker_and_clean_rebuild_smoke_
     test = job_block("test")
     assert "python -m tools.check all" in test
     commands = check_commands("release")
-    assert any("tools.check_release" in command for command in commands)
-    assert any("tools.qualify_build" in command for command in commands)
+    assert commands == ([sys.executable, "-m", "tools.check_release", "--qualify", "dist"],)
+
+
+@pytest.mark.parametrize("flag", ["--notes-output", "--draft-bundle"])
+def test_compound_release_commands_refuse_publication_options_before_running_gates(
+    tmp_path, monkeypatch, flag
+):
+    output = tmp_path / "previous-output"
+    output.write_bytes(b"preserved")
+    monkeypatch.setattr(sys, "argv", ["tools.check", "release", "audit", flag, str(output)])
+    with pytest.raises(SystemExit) as failure:
+        check_main()
+    assert failure.value.code == 2
+    assert output.read_bytes() == b"preserved"
+
+
+def test_release_refuses_two_output_modes(tmp_path, monkeypatch):
+    options = [
+        "tools.check",
+        "release",
+        "--notes-output",
+        str(tmp_path / "notes"),
+        "--draft-bundle",
+        str(tmp_path / "draft"),
+    ]
+    monkeypatch.setattr(sys, "argv", options)
+    with pytest.raises(SystemExit) as failure:
+        check_main()
+    assert failure.value.code == 2
+    assert list(tmp_path.iterdir()) == []

@@ -3,7 +3,7 @@
 
 lazy from pathlib import Path
 
-from odfa11y import Profile, run
+from odfa11y import Profile, WarningPolicy, run
 from odfa11y.odf import OdfDocument, Part, qn, select_elements
 from odfa11y.rules import registry as rules
 from tests.fixtures.answers import metadata_input
@@ -23,11 +23,12 @@ def test_production_retains_floating_frame_warning_and_continues_exports(
         source,
         reviewed_plan(source, [metadata_input(language="en-GB")]),
         tmp_path / "evidence",
-        profile=Profile.parse("production"),
+        profile=Profile.PRODUCTION,
+        warning_policy=WarningPolicy.STRICT,
         native_tools=native_tools,
     )
     assert record.failed_stage == "audit-remediated"
-    assert record.exit_status == 1
+    assert record.outcome_kind == "strict-warnings"
     stage = next(stage for stage in record.stages if stage.name == "audit-remediated")
     assert stage.report is not None
     assert rules.ORDER002.id in {finding.rule_id for finding in stage.report.findings}

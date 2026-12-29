@@ -17,7 +17,6 @@ from odfa11y.contracts import (
     record_dict,
     validate,
 )
-from odfa11y.decisions import DecisionScope
 from odfa11y.errors import PlanError, Remedy, RemedyAction
 from odfa11y.plans.fidelity import FidelityPolicy, Pagination
 from odfa11y.targets import TargetPath
@@ -25,7 +24,7 @@ lazy from odfa11y.decisions import Decision, DecisionKind
 lazy from odfa11y.plans.contracts import to_file
 
 SOURCE_SHA256_PATTERN = r"^[0-9a-f]{64}(?![\s\S])"
-PLAN_SCHEMA_VERSION = 1
+PLAN_SCHEMA_VERSION = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,21 +40,22 @@ class SourceBinding:
 class PlanHeader:
     """The plan format, exact source binding and generator version."""
 
-    schema_version: Literal[1]
+    schema_version: Literal[2]
     source: SourceBinding
     generator: Annotated[str, Length(minimum=1), Description("Version that generated the plan.")]
 
 
 @dataclass(frozen=True, slots=True)
 class UnansweredDecision:
-    """An inert plan block whose answer has not been supplied."""
+    """An inert plan block pending or explicitly declined by the user."""
 
     _kind: DecisionKind
     path: TargetPath | None
     fingerprint: str | None = None
+    declined: bool = False
 
     def __post_init__(self) -> None:
-        if (self.kind.scope is DecisionScope.TARGET) != (self.path is not None):
+        if not self.kind.scope.accepts(self.path):
             message = "An unanswered question must agree with its kind's target scope"
             raise PlanError(message)
 
@@ -152,7 +152,7 @@ class Plan:
     def verify_source(self, source: str | Path) -> None:
         """Require exactly the source bytes reviewed by this plan."""
         if source_digest(Path(source)) != self.header.source.sha256:
-            message = "Plan/source digest mismatch; create a newly bound plan with plan --from."
+            message = "Plan/source digest mismatch. Generate a fresh plan and review its answers."
             raise PlanError(message, remedy=Remedy(RemedyAction.REBIND_PLAN))
 
     def as_dict(self) -> JsonObject:

@@ -15,6 +15,7 @@ from odfa11y.contracts import Description
 from odfa11y.decisions import OpenDecision
 from odfa11y.errors import DocumentRefusal
 from odfa11y.families.text.contexts import context_location, text_nodes
+from odfa11y.families.text.contrast import audit_contrast
 from odfa11y.families.text.headings.audit import audit_headings, audit_images
 from odfa11y.families.text.kinds import LINKIFY_ADDRESSES, REMOVE_SPACERS
 from odfa11y.families.text.language.audit import audit_languages
@@ -26,6 +27,7 @@ from odfa11y.families.text.spacing.candidates import spacer_candidates
 from odfa11y.families.text.styles.properties import paragraph_style_name
 from odfa11y.families.text.tables.audit import audit_tables
 from odfa11y.families.text.visibility import audit_visibility
+from odfa11y.families.text.wording import WordingReview
 from odfa11y.odf import Part, select_elements
 from odfa11y.odf import names as xml_names
 from odfa11y.odf.styles import styles_of
@@ -50,23 +52,28 @@ def audit_text(document: OdfDocument, report: Report, metadata: DocumentMetadata
     """Report the accessibility findings that belong to text documents."""
     content = document.tree(Part.CONTENT)
     if text_nodes(content, xml_names.TEXT_P, xml_names.TEXT_H):
-        report.observe_review(Topic.LANGUAGE, Topic.READING_ORDER, Topic.LAYOUT)
+        report.observe_review(Topic.LANGUAGE, Topic.READING_ORDER, Topic.LAYOUT, Topic.COLOUR)
     audit_visibility(document, report)
     audit_languages(document, report)
+    audit_contrast(document, report)
     audit_lists(document, report)
     audit_references(document, report)
     audit_headings(document, report)
     audit_images(document, report)
     audit_tables(document, report)
     _audit_links(content, report)
+    wording = WordingReview(report)
     for index, link in enumerate(document_links(document), 1):
         report.observe_review(Topic.LINK_PURPOSE)
+        location = link_location(link, index)
         if not link_has_description(link):
             report.raise_(
                 rules.LINK003,
-                location=link_location(link, index),
+                location=location,
                 decision=link_decision(document, link, index, LINK_DESCRIPTION),
             )
+        else:
+            wording.link(link, location)
     _audit_empty_spacers(document, report)
     _audit_blinking(document, report)
     _audit_style_summary(document, report)

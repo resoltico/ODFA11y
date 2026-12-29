@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Native integration cases for capability probes."""
 
+from functools import partial
 lazy from collections.abc import Callable
 
 import pytest
 
+from odfa11y.audit.export import acquire_export
+from odfa11y.audit.validation import validate_pdfua
 from odfa11y.families.probes import CapabilityStatus, ProbeId, measure_probe
-from odfa11y.native.libreoffice import find_soffice, identify_soffice
+from odfa11y.native.libreoffice import export_pdfua, find_soffice, identify_soffice
 from tests.families.test_capability_probes import PROBES
 from tests.fixtures.native import export_settings, validator_tool
 
@@ -24,7 +27,9 @@ def test_each_native_probe_produces_a_scoped_observation(
         PROBES[probe_id],
         identity,
         export_settings(PROBES[probe_id].export_filter, executable),
+        export=partial(acquire_export, export_pdfua),
         verapdf=validator,
+        validate=validate_pdfua,
     )
     assert execution.error is None, execution.error
     assert execution.result.status in {CapabilityStatus.SUPPORTED, CapabilityStatus.UNSUPPORTED}

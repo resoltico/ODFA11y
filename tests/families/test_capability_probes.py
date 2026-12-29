@@ -2,12 +2,14 @@
 """Exporter capability verdicts require positive/negative evidence and scoped identities."""
 
 from dataclasses import replace
+from functools import partial
 lazy from pathlib import Path
 
 import pytest
 from pypdf.generic import NameObject
 
 from odfa11y.application.native import NativeTools
+from odfa11y.audit.validation import validate_pdfua
 from odfa11y.errors import ToolFailure
 from odfa11y.families import REGISTRY
 from odfa11y.families.probes import CapabilityStatus, ProbeId, measure_probe
@@ -38,13 +40,15 @@ def test_positive_and_negative_exporter_controls(
     supported: bool,
 ) -> None:
 
-    native_tools = replace(native_tools, validate=lambda *_args, **_kwargs: validation_result(True))
+    native_tools = replace(
+        native_tools, validate=lambda pdf, **_kwargs: validation_result(Path(pdf), True)
+    )
     execution = measure_probe(
         PROBES[probe_id],
         ToolIdentity("LibreOffice", "26.8.1.1"),
         export_settings(PROBES[probe_id].export_filter),
         export=fake_export(probe_id, supported=supported),
-        validate=native_tools.validate,
+        validate=partial(validate_pdfua, validator=native_tools.validate),
         verapdf=validator_tool(),
     )
     assert execution.error is None
@@ -78,14 +82,14 @@ def test_calc_support_requires_independent_validator_acceptance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     native_tools = replace(
-        native_tools, validate=lambda *_args, **_kwargs: validation_result(False)
+        native_tools, validate=lambda pdf, **_kwargs: validation_result(Path(pdf), False)
     )
     execution = measure_probe(
         PROBES[ProbeId.CALC_PDFUA],
         ToolIdentity("LibreOffice", "26.8.1.1"),
         export_settings("calc_pdf_Export"),
         export=fake_export(ProbeId.CALC_PDFUA, supported=True),
-        validate=native_tools.validate,
+        validate=partial(validate_pdfua, validator=native_tools.validate),
         verapdf=validator_tool(),
     )
     assert execution.error is None

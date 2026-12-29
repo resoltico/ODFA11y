@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import ClassVar, Literal
 
-from odfa11y.exit_codes import ExitStatus
+from odfa11y.outcomes import OutcomeKind
 
 
 class RemedyAction(StrEnum):
@@ -43,7 +43,7 @@ DIAGNOSTIC_CHARACTERS = 4096
 
 
 type FailureStatus = Literal[
-    ExitStatus.ERRORS, ExitStatus.EXECUTION_FAILURE, ExitStatus.USAGE_ERROR
+    OutcomeKind.ERRORS, OutcomeKind.EXECUTION_FAILURE, OutcomeKind.USAGE_ERROR
 ]
 
 
@@ -53,7 +53,7 @@ class Failure:
 
     code: str
     message: str
-    exit_status: FailureStatus
+    outcome_kind: FailureStatus
     remedy: Remedy | None = None
     problems: tuple[str, ...] = ()
     details: str = ""
@@ -63,7 +63,7 @@ class OdfA11yError(Exception):
     """An expected failure that every application boundary can report."""
 
     code: ClassVar[str] = "execution-failure"
-    exit_status: ClassVar[FailureStatus] = ExitStatus.EXECUTION_FAILURE
+    outcome_kind: ClassVar[FailureStatus] = OutcomeKind.EXECUTION_FAILURE
     default_remedy: ClassVar[Remedy | None] = None
 
     def __init__(
@@ -82,7 +82,7 @@ class OdfA11yError(Exception):
 
     def as_record(self) -> Failure:
         return Failure(
-            self.code, self.message, self.exit_status, self.remedy, self.problems, self.details
+            self.code, self.message, self.outcome_kind, self.remedy, self.problems, self.details
         )
 
 
@@ -90,14 +90,14 @@ class InvalidOption(OdfA11yError):
     """Options do not describe a supported invocation."""
 
     code = "invalid-option"
-    exit_status = ExitStatus.USAGE_ERROR
+    outcome_kind = OutcomeKind.USAGE_ERROR
 
 
 class PlanError(OdfA11yError):
     """The plan is malformed, unsupported or no longer bound to the source."""
 
     code = "invalid-plan"
-    exit_status = ExitStatus.USAGE_ERROR
+    outcome_kind = OutcomeKind.USAGE_ERROR
     default_remedy = Remedy(RemedyAction.REGENERATE_PLAN)
 
 
@@ -105,7 +105,7 @@ class OutputOccupied(OdfA11yError):
     """The requested destination cannot be safely published."""
 
     code = "output-occupied"
-    exit_status = ExitStatus.USAGE_ERROR
+    outcome_kind = OutcomeKind.USAGE_ERROR
     default_remedy = Remedy(RemedyAction.CHOOSE_OUTPUT)
 
 
@@ -113,7 +113,7 @@ class DocumentRefusal(OdfA11yError):
     """The source does not support the requested operation safely."""
 
     code = "document-refused"
-    exit_status = ExitStatus.ERRORS
+    outcome_kind = OutcomeKind.ERRORS
 
 
 class PackageError(DocumentRefusal):
@@ -138,7 +138,7 @@ class ToolUnavailable(OdfA11yError):
     """A required native application cannot be found or identified."""
 
     code = "tool-unavailable"
-    exit_status = ExitStatus.EXECUTION_FAILURE
+    outcome_kind = OutcomeKind.EXECUTION_FAILURE
     default_remedy = Remedy(RemedyAction.INSTALL_TOOL)
 
 
@@ -146,14 +146,14 @@ class ToolFailure(OdfA11yError):
     """A native application failed, timed out or produced unusable output."""
 
     code = "tool-failed"
-    exit_status = ExitStatus.EXECUTION_FAILURE
+    outcome_kind = OutcomeKind.EXECUTION_FAILURE
 
 
 class IoFailure(OdfA11yError):
     """An operating-system error occurred at a file-system boundary."""
 
     code = "io-failure"
-    exit_status = ExitStatus.EXECUTION_FAILURE
+    outcome_kind = OutcomeKind.EXECUTION_FAILURE
 
     @classmethod
     def from_oserror(cls, error: OSError) -> IoFailure:

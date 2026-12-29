@@ -10,11 +10,12 @@ from odfa11y.errors import InvalidOption, OdfA11yError, RemedyAction
 from odfa11y.report import Report, ReportKind
 from odfa11y.rules import registry as rules
 from odfa11y.status import (
-    ExitStatus,
     NotApplicable,
+    OutcomeKind,
     Profile,
     Skipped,
     SkipReason,
+    WarningPolicy,
     combine_statuses,
     gate_outcome,
 )
@@ -42,21 +43,27 @@ def test_every_core_enum_member_has_a_meaning() -> None:
 
 def test_skipped_and_inapplicable_stages_do_not_change_exit_status() -> None:
     outcomes = [Skipped(SkipReason.PROFILE), NotApplicable("The family has no PDF export.")]
-    assert combine_statuses([ExitStatus.ERRORS, *(o.exit_status(True) for o in outcomes)]) == 2
-    assert combine_statuses(o.exit_status(True) for o in outcomes) == 0
+    assert (
+        combine_statuses([OutcomeKind.ERRORS, *(o.outcome_kind(True) for o in outcomes)])
+        == "errors"
+    )
+    assert combine_statuses(o.outcome_kind(True) for o in outcomes) == "passed"
 
 
 def test_warning_only_report_respects_the_selected_profile() -> None:
     report = Report(ReportKind.ODF, "candidate.odt")
     report.raise_(rules.HEADING004)
-    assert gate_outcome(report, strict=Profile.PRODUCTION.strict).exit_status(True) == 1
-    assert gate_outcome(report, strict=Profile.PDF.strict).exit_status(False) == 0
+    assert (
+        gate_outcome(report, strict=WarningPolicy.STRICT.strict).outcome_kind(True)
+        == "strict-warnings"
+    )
+    assert gate_outcome(report, strict=WarningPolicy.REVIEW.strict).outcome_kind(False) == "passed"
 
 
 def test_unknown_profile_is_a_usage_error() -> None:
     with pytest.raises(InvalidOption) as caught:
         Profile.parse("verify")
-    assert caught.value.exit_status == 4
+    assert caught.value.outcome_kind == "usage-error"
 
 
 def test_errors_declare_distinct_codes_and_statuses() -> None:
@@ -67,7 +74,7 @@ def test_errors_declare_distinct_codes_and_statuses() -> None:
         if isinstance(value, type) and issubclass(value, OdfA11yError)
     ]
     assert len({error.code for error in classes}) == len(classes)
-    assert all(isinstance(error.exit_status, ExitStatus) for error in classes)
+    assert all(isinstance(error.outcome_kind, OutcomeKind) for error in classes)
     assert RemedyAction.EMBED_RESOURCE.meaning
 
 

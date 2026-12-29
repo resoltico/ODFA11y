@@ -15,7 +15,7 @@ from odfa11y.pdf import audit_pdfua
 from odfa11y.pdf.structure.checks import PdfStructureMeasurements
 from odfa11y.plans.fidelity import Pagination
 from odfa11y.rules import registry as rules
-from odfa11y.status import Profile
+from odfa11y.status import Profile, WarningPolicy
 from tests.fixtures.answers import (
     RawFields,
     header_answer,
@@ -49,15 +49,13 @@ def test_explicit_levels_reach_real_writer_pdf_heading_roles(
         )
         for index, heading in enumerate(headings, 1)
     }
-    baseline = export_pdfua(
-        source, tmp_path / "baseline.pdf", export_settings("writer_pdf_Export", soffice)
-    )
+    baseline = tmp_path / "baseline.pdf"
+    export_pdfua(source, baseline, export_settings("writer_pdf_Export", soffice))
     assert rules.PDF025.id in {f.rule_id for f in audit_pdfua(baseline).findings}
     edited = tmp_path / "headings.odt"
     apply_answers(source, edited, [heading_inputs(decisions)])
-    pdf = export_pdfua(
-        edited, tmp_path / "headings.pdf", export_settings("writer_pdf_Export", soffice)
-    )
+    pdf = tmp_path / "headings.pdf"
+    export_pdfua(edited, pdf, export_settings("writer_pdf_Export", soffice))
     report = audit_pdfua(pdf)
     assert {
         role: measured(measurement(report, PdfStructureMeasurements).structure_tags).get(role)
@@ -83,9 +81,8 @@ def test_header_columns_preserve_source_semantics_and_do_not_hide_missing_pdf_he
     apply_answers(source, edited, [header_inputs({"Data": header_answer(columns=1)})])
     assert validate(OdfDocument.open(edited)).count == validate(OdfDocument.open(source)).count
     assert rules.TABLE003.id not in {f.rule_id for f in audit_odf(edited).findings}
-    pdf = export_pdfua(
-        edited, tmp_path / "columns.pdf", export_settings("writer_pdf_Export", soffice)
-    )
+    pdf = tmp_path / "columns.pdf"
+    export_pdfua(edited, pdf, export_settings("writer_pdf_Export", soffice))
     report = audit_pdfua(pdf)
     assert measured(measurement(report, PdfStructureMeasurements).structure_tags).get("TH", 0) == 0
     assert rules.PDF016.id in {f.rule_id for f in report.findings}
@@ -104,7 +101,9 @@ def test_header_columns_preserve_source_semantics_and_do_not_hide_missing_pdf_he
         ),
         tmp_path / "evidence",
         RunSettings(
-            tools=Tools(soffice=soffice, verapdf=verapdf), profile=Profile.parse("production")
+            tools=Tools(soffice=soffice, verapdf=verapdf),
+            profile=Profile.PRODUCTION,
+            warning_policy=WarningPolicy.STRICT,
         ),
     )
     assert record.failed_stage == "audit-pdf", "\n".join(

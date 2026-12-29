@@ -7,6 +7,7 @@ from enum import StrEnum
 from odfa11y.contracts import JsonObject, record_dict
 from odfa11y.errors import Failure
 from odfa11y.odf.allowance import Allowance
+lazy from odfa11y.targets import TargetPath
 
 
 class Status(StrEnum):
@@ -36,6 +37,8 @@ class Outcome:
     target: str | None = None
     count: int = 0
     failure: Failure | None = None
+    _decision_target: TargetPath | None = field(default=None, compare=False, repr=False)
+    _attempted: bool = field(default=True, compare=False, repr=False)
 
     def as_dict(self) -> JsonObject:
         """Project this typed edit outcome using the shared contract engine."""

@@ -4,7 +4,10 @@
 Runtime reporting derives installed distribution metadata. After changing the declaration,
 run `uv lock` and `uv sync --locked` to refresh the lockfile/editable environment.
 Record release outcomes in `CHANGELOG.md`; retain Unreleased and use a dated matching
-version section for release notes.
+version section for release notes. The release gate reads that section from the resolved
+changelog snapshot. For a draft, it publishes the notes, qualified distributions, and
+checksums together after artifact qualification. Standalone notes export uses a separate
+path outside the selected inputs and verified artifacts.
 
 ## Repository settings
 
@@ -72,16 +75,22 @@ The same [Checks workflow](../.github/workflows/checks.yml) qualifies and create
 2. Run `tools.check build release`: inspect the minimal source archive and wheel, rebuild
    the extracted source byte-for-byte and verify an isolated installed wheel outside the
    checkout with locked/hashed runtime dependencies and the public API examples.
-3. Preserve the tested Linux distributions as a workflow artifact. The draft job downloads
-   those exact assets and does not rebuild them.
-4. Derive `v<version>` and require that neither that tag nor a matching release/draft exists.
-   `tools.github_release absent` uses authenticated paginated exact-state queries;
-   transport, authentication, server and parse failures abort rather than imply absence.
-5. Validate package metadata, resources, notices and exact minimal distribution inventory with
-   `tools.check release` in a clean release checkout. Extract exactly the matching
-   changelog section, including its heading/date and internal Markdown. Missing/duplicate
-   sections fail; Unreleased and adjacent sections are excluded.
-6. Attest provenance for both distributions and write `SHA256SUMS`.
+3. Preserve the tested Linux distributions as a workflow artifact. The draft job uses
+   those exact assets as the reference for its reproducibility check.
+4. Validate package metadata, resources, notices and exact minimal distribution inventory
+   with the dedicated `tools.check release` stage and `--draft-bundle` in a clean release
+   checkout. The gate checks for changes to the original paths and commits the captured
+   pair, `release-notes.md`, `SHA256SUMS`, and the local `qualification.json` together.
+   The qualification receipt binds the package version, exact notes and distribution
+   checksums. The gate returns its content identity after committing the bundle.
+5. Preflight the local bundle against the identity returned by qualification and the
+   release tag derived from the tested checkout. The workflow retains that identity for
+   each subsequent release check. Bundles without a qualification receipt must be rebuilt
+   with the current gate.
+6. Require the exact tag and release to be unused before attestation. The local bundle
+   must still match the preserved identity before the GitHub query and again before
+   attachment. Attestation covers the two distributions. The qualification receipt stays
+   local, and the public `SHA256SUMS` covers the two downloadable distributions.
 7. Create a draft targeting the tested full commit SHA with the exact notes, distributions
    and checksums. Re-query its identity and asset inventory, then download every asset and
    compare bytes with the preserved files. The verifier requires the tag to remain absent
@@ -99,23 +108,28 @@ gh attestation verify FILE --repo resoltico/ODFA11y
 sha256sum --check SHA256SUMS
 ```
 
-Preserve the tested distributions, exact notes, checksums, commit identity and successful
-workflow run so publication verification can use the same inputs.
+Preserve the tested commit identity and successful workflow run. To recreate the draft
+bundle locally after the job ends, download its `release-distributions` workflow artifact
+into `dist/` in a clean checkout of that commit. Run
+`tools.check release --draft-bundle DIRECTORY` in the locked environment and preserve
+the `identity=…` value it prints. Use that value to preflight and verify the bundle.
 
 ## Publish the reviewed draft
 
 Publication requires separate maintainer authorization. The matching changelog section in
 the tested commit is the notes authority; commit history is not a release-note generator.
 Immediately before authorized publication, substitute the tested full commit SHA and
-preserved input paths:
+preserved draft bundle path:
 
 ```bash
 uv run --no-sync python -m tools.github_release draft OWNER/REPO vVERSION \
-  --target TESTED_COMMIT_SHA --directory /path/to/preserved-dist \
-  --checksums /path/to/SHA256SUMS --notes /path/to/release-notes.md
+  --target TESTED_COMMIT_SHA --bundle /path/to/release-draft \
+  --expect-identity QUALIFIED_IDENTITY
 ```
 
-After successful verification and authorization, publish through GitHub. Run the same
+The verifier checks the preserved identity and requested tag before querying GitHub. Provenance uses
+its separate attestation check. After successful verification and authorization, publish
+through GitHub. Run the same
 command with `published` afterwards. It requires exact assets/notes and a lightweight or
 peeled annotated tag pointing to the tested commit. Draft verification alone does not
 establish publication; query/download failure leaves the state unverified.
@@ -127,6 +141,63 @@ rerunning does not replace them. Do not edit notes independently in GitHub or ch
 published tag, release or asset. Published corrections require a new version. Draft/tag
 deletion and publication require corresponding authorization.
 
-No PyPI publication is configured. A GitHub wheel asset can be installed with
-`python -m pip install /path/to/odfa11y-VERSION-py3-none-any.whl` on a supported Python
-interpreter. A package-registry workflow needs an explicitly established publishing policy.
+## Verify the PyPI handoff
+
+The [PyPI workflow](../.github/workflows/pypi.yml) and
+[GHCR workflow](../.github/workflows/ghcr.yml) share an acquisition step. It downloads the
+wheel, sdist and public `SHA256SUMS` into private staging, verifies each against the
+immutable stable release, and compares the receipt with the exact distribution bytes.
+The final directory appears in one operation after all checks pass and contains only
+the two distributions. PyPI hands both files to its publisher. The OCI build takes the
+verified wheel. An interrupted download or failed verification leaves the destination
+free for a retry.
+
+With `publish` left off, the PyPI workflow prepares the distributions without requesting
+a publishing identity. Run the same preparation locally with Bash, Python 3.11 or newer,
+and an authenticated GitHub CLI with `release verify-asset` support:
+
+```sh
+bash tools/prepare_registry_assets.sh resoltico/ODFA11y vVERSION /path/to/new-dist
+```
+
+Publishing requires separate authorization, a `pypi` GitHub environment with required reviewers,
+and a PyPI Trusted Publisher configured for `resoltico/ODFA11y`, `pypi.yml` and that
+environment. Configure its protection rules before enrolling the publisher.
+The wheel remains available directly from the immutable GitHub release.
+
+## Build the native container locally
+
+Use a verified wheel in `dist/`, a Buildx builder with the OCI exporter, and the
+repository checkout matching the wheel. The image is Linux amd64. The Dockerfile
+pins the Python base and uv images, a Debian package snapshot, and the shared
+LibreOffice and veraPDF installers. The snapshot supplies Java, headless system
+libraries and Liberation fonts.
+
+```sh
+bash tools/build_oci.sh odfa11y:local /path/to/odfa11y.oci.tar
+docker load --input /path/to/odfa11y.oci.tar
+bash tools/smoke_image.sh odfa11y:local
+```
+
+The OCI export includes an SBOM and BuildKit provenance. The smoke check runs the
+installed sample through native export, validation and evidence verification without
+network access. For an audit, mount the source directory read-only and redirect JSON
+to a caller-owned file.
+
+```sh
+docker run --rm --platform linux/amd64 --network none --read-only \
+  --tmpfs /tmp:rw --tmpfs /work:rw,mode=1777 \
+  --volume "/absolute/input:/source:ro" IMAGE_AT_DIGEST \
+  audit --schema --format json -- /source/document.odt > audit.json
+```
+
+The [GHCR workflow](../.github/workflows/ghcr.yml) prepares and retains the verified OCI
+archive from an immutable release that includes the container recipe. The separately
+authorized publish job requires the `ghcr` GitHub environment with required reviewers.
+Use an independently managed
+positive packaging revision for each image and reference the published digest when
+consuming it. The [reusable audit workflow](../.github/workflows/audit-document.yml)
+uses the same digest form and retains SARIF by default, with the audit exit status.
+Pass `format: json` to retain full audit details, including potentially private source
+content. Apply the repository's artifact access policy before selecting JSON. Callers
+can send the SARIF artifact to their authorized code-scanning workflow.

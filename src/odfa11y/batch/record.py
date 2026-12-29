@@ -6,13 +6,14 @@ from dataclasses import dataclass
 from typing import Literal
 lazy from pathlib import Path
 
+from odfa11y.batch.journal import CompletedRun
 from odfa11y.contracts import JsonProperty, record_dict
 from odfa11y.errors import Failure
 from odfa11y.publish import publish_file
 from odfa11y.run.record import RunRecord, StageResult
-from odfa11y.status import ExitStatus, Profile, combine_statuses
+from odfa11y.status import OutcomeKind, Profile, WarningPolicy, combine_statuses
 lazy from odfa11y.contracts import JsonObject
-lazy from odfa11y.progress import Stage
+lazy from odfa11y.progress import ProgressDeliveryFailure, Stage
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,7 +21,7 @@ class BatchItemResult:
     """A pending invocation, a completed run or a preparation failure; never a fabricated run."""
 
     id: str
-    _result: RunRecord | Failure | None = None
+    _result: RunRecord | CompletedRun | Failure | None = None
     _started: bool = False
     _interrupted: bool = False
 
@@ -35,17 +36,21 @@ class BatchItemResult:
 
     @JsonProperty
     def evidence(self) -> str | None:
-        return self.id if isinstance(self._result, RunRecord) else None
+        return self.id if isinstance(self._result, (RunRecord, CompletedRun)) else None
 
     @JsonProperty
     def failed_stage(self) -> Stage | None:
-        return self._result.failed_stage if isinstance(self._result, RunRecord) else None
+        return (
+            self._result.failed_stage
+            if isinstance(self._result, (RunRecord, CompletedRun))
+            else None
+        )
 
     @JsonProperty
-    def exit_status(self) -> ExitStatus | None:
+    def outcome_kind(self) -> OutcomeKind | None:
         if self._interrupted:
-            return ExitStatus.EXECUTION_FAILURE
-        return self._result.exit_status if self._result is not None else None
+            return OutcomeKind.EXECUTION_FAILURE
+        return self._result.outcome_kind if self._result is not None else None
 
     @JsonProperty
     def status(self) -> Literal["pending", "running", "completed", "failed", "interrupted"]:
@@ -53,7 +58,7 @@ class BatchItemResult:
         if self._interrupted:
             return "interrupted"
         if self._result is not None:
-            return "failed" if self.exit_status else "completed"
+            return "failed" if self.outcome_kind else "completed"
         return "running" if self._started else "pending"
 
 
@@ -65,24 +70,34 @@ class BatchRecord:
     items: tuple[BatchItemResult, ...] = ()
     _complete: bool = False
     _interrupted: bool = False
+    warning_policy: WarningPolicy = WarningPolicy.REVIEW
+    _progress_failures: tuple[ProgressDeliveryFailure, ...] = ()
+
+    @property
+    def progress_failures(self) -> tuple[ProgressDeliveryFailure, ...]:
+        return self._progress_failures
+
+    @property
+    def strict(self) -> bool:
+        return self.warning_policy.strict
 
     @JsonProperty
-    def exit_status(self) -> ExitStatus:
+    def outcome_kind(self) -> OutcomeKind:
         if self._interrupted:
-            return ExitStatus.EXECUTION_FAILURE
-        return combine_statuses(item.exit_status or ExitStatus.PASSED for item in self.items)
+            return OutcomeKind.EXECUTION_FAILURE
+        return combine_statuses(item.outcome_kind or OutcomeKind.PASSED for item in self.items)
 
     @JsonProperty
     def status(self) -> Literal["running", "completed", "failed", "interrupted"]:
         if self._interrupted:
             return "interrupted"
         if self._complete:
-            return "failed" if self.exit_status else "completed"
+            return "failed" if self.outcome_kind else "completed"
         return "running"
 
     @JsonProperty
-    def schema_version(self) -> Literal[1]:
-        return 1
+    def schema_version(self) -> Literal[2]:
+        return 2
 
     @JsonProperty
     def pending_ids(self) -> tuple[str, ...]:

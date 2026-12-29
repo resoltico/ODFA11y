@@ -38,7 +38,8 @@ def test_doctor_agrees_with_the_audit_of_a_real_export(
     )
     linked = tmp_path / "linked.odt"
     package.save(linked)
-    pdf = export_pdfua(linked, tmp_path / "linked.pdf", export_settings(WRITER, soffice=soffice))
+    pdf = tmp_path / "linked.pdf"
+    export_pdfua(linked, pdf, export_settings(WRITER, soffice=soffice))
     assert rules.PDF020.id in {f.rule_id for f in audit_pdfua(pdf).findings}
     result = validate_pdfua(pdf, executable=external_tool("verapdf"))
     link_failures = {("7.18.1", "2"), ("7.18.5", "2")}
@@ -51,9 +52,8 @@ def test_doctor_agrees_with_the_audit_of_a_real_export(
         item["status"] for item in doctor["capabilities"] if item["id"] == "link-descriptions"
     )
     titled_probe = write_link_probe(tmp_path)
-    probe_pdf = export_pdfua(
-        titled_probe, tmp_path / "title-probe.pdf", export_settings(WRITER, soffice=soffice)
-    )
+    probe_pdf = tmp_path / "title-probe.pdf"
+    export_pdfua(titled_probe, probe_pdf, export_settings(WRITER, soffice=soffice))
     expected_support = (
         "unsupported"
         if rules.PDF020.id in {f.rule_id for f in audit_pdfua(probe_pdf).findings}
@@ -107,9 +107,10 @@ def test_the_one_link_reproduction_and_explicit_name_control(
         )
         source = package.save(tmp_path / "named-link.odt")
         assert validate(OdfDocument.open(source)).count == 0
-    pdf = export_pdfua(
+    pdf = tmp_path / "link.pdf"
+    export_pdfua(
         source,
-        tmp_path / "link.pdf",
+        pdf,
         export_settings(WRITER, soffice=external_tool("soffice", "libreoffice")),
     )
     report = audit_pdfua(pdf)

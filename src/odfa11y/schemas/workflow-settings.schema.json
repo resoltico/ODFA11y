@@ -1,0 +1,100 @@
+{
+  "$id": "urn:odfa11y:schema:workflow-settings",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "evidence_bytes": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "origins": {
+      "additionalProperties": {
+        "enum": [
+          "default",
+          "config",
+          "environment",
+          "command-line"
+        ]
+      },
+      "type": "object"
+    },
+    "pdf_target": {
+      "enum": [
+        "ua1",
+        "ua2",
+        "wt1a",
+        "wt1r"
+      ]
+    },
+    "profile": {
+      "enum": [
+        "source",
+        "pdf",
+        "production"
+      ]
+    },
+    "schema_version": {
+      "enum": [
+        1
+      ]
+    },
+    "soffice": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "timeout": {
+      "type": "number"
+    },
+    "verapdf": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "wall_time": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "warning_policy": {
+      "enum": [
+        "review",
+        "strict"
+      ]
+    }
+  },
+  "required": [
+    "profile",
+    "pdf_target",
+    "warning_policy",
+    "timeout",
+    "soffice",
+    "verapdf",
+    "wall_time",
+    "evidence_bytes",
+    "origins",
+    "schema_version"
+  ],
+  "type": "object"
+}

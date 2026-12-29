@@ -41,7 +41,8 @@ def test_audit_sarif_mixes_odf_pdf_and_validation_reports_without_local_paths(
         "sarif",
         "--source-root",
         str(tmp_path),
-        "--validate",
+        "--pdf-target",
+        "ua1",
         "--verapdf",
         str(tmp_path / "missing-validator"),
     ]
@@ -49,7 +50,7 @@ def test_audit_sarif_mixes_odf_pdf_and_validation_reports_without_local_paths(
         main(
             arguments,
             native_tools=replace(
-                native_fakes(), validate=lambda *_args, **_kwargs: validation_result(False)
+                native_fakes(), validate=lambda pdf, **_kwargs: validation_result(Path(pdf), False)
             ),
         )
         == 2
@@ -186,7 +187,10 @@ def test_missing_explicit_root_and_outside_sources_fail_without_emitting_partial
     for extra in ([], ["--source-root", str(root)]):
         assert main(["audit", str(source), "--format", "sarif", *extra]) == 4
         output = capsys.readouterr()
-        assert not output.out
+        log = _run_log(output.out)
+        assert not log["results"]
+        assert log["invocations"][0]["exitCode"] == 4
+        assert not log["invocations"][0]["executionSuccessful"]
         assert "error:" in output.err
         assert str(tmp_path) not in output.err
 
@@ -206,7 +210,9 @@ def test_missing_source_fails_without_fake_findings_or_traceback(
         == 3
     )
     output = capsys.readouterr()
-    assert not output.out
+    log = _run_log(output.out)
+    assert not log["results"]
+    assert log["invocations"][0]["exitCode"] == 3
     assert "error:" in output.err
     assert "Traceback" not in output.err
     assert str(tmp_path) not in output.err
@@ -285,7 +291,7 @@ def test_invalid_sarif_root_is_rejected_before_export_or_diff_output(
     )
     assert not calls
     assert not diff.exists()
-    assert not capsys.readouterr().out
+    assert _run_log(capsys.readouterr().out)["invocations"][0]["exitCode"] == 4
 
 
 def test_sarif_tool_failure_omits_private_diagnostics_but_text_keeps_them(
@@ -312,7 +318,9 @@ def test_sarif_tool_failure_omits_private_diagnostics_but_text_keeps_them(
         == 3
     )
     sarif_output = capsys.readouterr()
-    assert not sarif_output.out
+    log = _run_log(sarif_output.out)
+    assert log["invocations"][0]["exitCode"] == 3
+    assert "unpublishable" not in sarif_output.out
     assert "unpublishable" not in sarif_output.err
     assert str(tmp_path) not in sarif_output.err
     assert main(arguments, native_tools=native_tools) == 3

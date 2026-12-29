@@ -5,12 +5,59 @@
 ### Action required
 
 - Use lxml 6.2.1 or newer for XML memory-safety fixes (GHSA-59qx-3jjv-x996, GHSA-27mw-m39x-fm32, GHSA-23p9-v872-36p9, GHSA-p8vp-2pg3-qf7w).
-- Use pypdf 7.3.1 or newer for PDF memory-use fixes, including GHSA-q6rc-4jr6-xr5p, GHSA-qhwx-25gm-r8w7 and GHSA-cqgj-xrgp-fjxw.
+- Use pypdf 7.4.2 or newer for PDF memory-use fixes, including GHSA-q6rc-4jr6-xr5p, GHSA-qhwx-25gm-r8w7 and GHSA-cqgj-xrgp-fjxw.
+- Regenerate version 1 plans with `plan create` and review answers again. Use `plan check` to compile the new plan before previewing it.
+- Use pypdfium2 5.16.1 or newer. The distribution and its tested lock use the refreshed runtime dependency versions.
+- Use `audit --pdf-target ua1` for independent PDF/UA-1 validation. Select the intended target explicitly in Python with `pdf_target`.
+- Regenerate older evidence from the source for the version 2 typed ledger. Use its `REVIEW.html` to record a fresh detached review.
+- Add the version 2 batch manifest header before creating new batch journals. Resume requires the original manifest, input bytes and effective settings.
+- Start batches in a fresh output directory when their journal predates the typed sealed ledger. Resume requires the original locale and run context.
+- Accept the `env` keyword in injected `NativeTools` version probes to receive the same locale as execution.
+- Read `outcome_kind` in the API and command JSON. Numeric process exits belong to the CLI.
+- Have injected exporters write the supplied private destination and return `NativeConversion`. The workflow admits the resulting PDF before use.
+- Select strict warning enforcement with `--warning-policy strict`. Workflow depth now selects stages independently of the warning policy.
+- Produce separate evidence bundles from smaller source documents when `run.json` would exceed the 32 MiB verification limit.
+
+### Changes
+
+- Seal a typed run ledger with declared artifact roles and guard observations for applied, unchanged, unanswered and declined decisions. Derive command and review results from that ledger.
+- Read sealed evidence and optional private validator output failures separately. The CLI reports a committed bundle even when the private write fails.
+- Request standalone veraPDF checks for PDF/UA-2 or WTPDF accessibility and reuse with `audit --pdf-target`.
+- Handle command failures from JSON envelopes or SARIF errors, including usage errors once the requested format is established.
+- Write source-bound plans to a new file with `plan create --output`. The installed wheel includes a schema-valid source-only walkthrough.
+- Resume interrupted batches without repeating a matching sealed item, including one awaiting promotion. Optional invocation budgets limit elapsed work and staged evidence bytes.
+- Review generic Writer graphic alternatives and link labels with nearby prose. Expand grouped wording and contrast observations in the review sheet.
+- Measure registered language membership and bounded text contrast. Supply a versioned standards coverage map and profile-specific publication review.
+- Use the qualified macOS Writer stack for PDF/UA-2 production export. The native exporter omits PDF outline bookmarks in this mode.
+- Show workflow setting sources, rule explanations and filtered terminal findings. Named report output protects source paths and defaults to no replacement.
+
+### Fixed
+
+- Resolve explicitly relative native executable paths before probing or running the tool.
+- Require successful, complete native version probes with an unambiguous tool-specific version field.
+- Treat first and skipped source heading levels as review findings. Accept positive outline levels beyond the supported edit range.
+- Require complete stdout, matching report identity and verdict, and consistent failed-rule identifiers and totals in veraPDF reports.
+- Use profile-neutral wording for failed veraPDF rules in SARIF and the rule reference.
+- Require readable staged PDF structure and at least one page before publishing LibreOffice output.
+- Check the retained validator report against the candidate digest, recorded verdict and structured failed-rule details during evidence verification.
+- Keep completed batch item outcomes visible when a resumed invocation exhausts its budget.
+- Apply the invocation deadline during input capture and native version discovery.
+- Report resolved PDF 2.0 namespace roles, contrast observations and reviewed semantic changes before distribution decisions.
+- Refuse invalid named settings even when valid flags would have overridden them.
+- Report retained ODF schema warnings on the candidate. Strict policy rejects them, and review policy records them as advisories.
+- Keep schema diagnostics attached to each document during concurrent audits and runs.
+- Order rendered plan answers independently of input table order.
 
 ### Contributors
 
-- Use uv 0.13.14 and restore the refreshed lockfile for linting, type checking, tests and audits. CI uses Go 1.27.5 and updated setup actions.
-- CI runs full macOS verification on the macOS 15 arm64 hosted image with the refreshed upstream LibreOffice installer checksum.
+- PyPI and GHCR preparation verifies the public checksum receipt and publishes the release distributions locally only after both pass verification.
+- Requalify older draft bundles with `tools.check release --draft-bundle DIRECTORY`. Preserve the returned identity to verify the exact version, notes and distributions.
+- Use `tools.check boundaries` for exact production imports, facade access and external dependency coverage. The optional local pre-commit hook runs the same stage.
+- Declare each owner's dependencies explicitly, including an empty list when appropriate. Keep production type annotations inline.
+- Keep nested CLI modules in the CLI owner and qualify distributions from a staged or clean release snapshot.
+- Use uv 0.14.0 and restore the refreshed lockfile for linting, type checking, tests and audits. CI uses Go 1.27.5 and updated setup actions.
+- CI runs full macOS verification on the macOS 15 arm64 hosted image with LibreOffice 26.8.4 and verified upstream installer checksums.
+- Read Hypothesis statistics in the required CI logs and the weekly exploratory workflow's test artifacts.
 
 ## [0.9.0] - 2026-11-17
 

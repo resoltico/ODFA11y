@@ -21,6 +21,7 @@ from odfa11y.native.tools import LibreOffice
 from odfa11y.odf import NS, OdfDocument, PackageStorage, Part, qn, validate
 
 ROOT = Path(__file__).resolve().parents[1] / "tests/corpus"
+BUNDLED = ROOT.parents[1] / "src/odfa11y/examples"
 TIMEOUT = 120
 LIBRARY = "http://openoffice.org/2000/library"
 SCRIPT = "http://openoffice.org/2000/script"
@@ -265,20 +266,20 @@ def main() -> int:
     ]
     if not entries:
         parser.error("No corpus entries match the selected family and purpose")
-    office = Tools(soffice=args.soffice).resolve(libreoffice=True).libreoffice
-    if office is None:
-        message = "Corpus preparation did not establish LibreOffice"
-        raise ValueError(message)
+    needs_office = any(entry["builder"] in {"convert", "native-services"} for entry in entries)
+    office = Tools(soffice=args.soffice).resolve(libreoffice=needs_office).libreoffice
     args.output.mkdir(parents=True)
     families = {entry["family"] for entry in entries if entry["builder"] == "native-services"}
-    if families:
+    if families and office is not None:
         _families(families, args.output / "families", office)
     for entry in entries:
         destination = args.output / entry["file"]
         destination.parent.mkdir(parents=True, exist_ok=True)
         if entry["builder"] == "copy":
             shutil.copyfile(ROOT / entry["file"], destination)
-        elif entry["builder"] == "convert":
+        elif entry["builder"] == "bundled":
+            shutil.copyfile(BUNDLED / entry["file"], destination)
+        elif entry["builder"] == "convert" and office is not None:
             _convert(ROOT / entry["source"], destination, entry["filter"], office)
         elif not destination.is_file():
             message = "Trusted native authoring did not produce " + entry["file"]
@@ -292,7 +293,14 @@ def main() -> int:
         for entry in entries
     ]
     sys.stdout.write(
-        json.dumps({"producer": office.identity.version, "documents": records}, indent=2) + "\n"
+        json.dumps(
+            {
+                "producer": office.identity.version if office is not None else "authored",
+                "documents": records,
+            },
+            indent=2,
+        )
+        + "\n"
     )
     return 0
 

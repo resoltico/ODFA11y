@@ -19,8 +19,8 @@ claim an element location.
 Messages use registered rule titles. Free-form messages, details, labels and facts are
 excluded because they can contain source content, credentials or absolute diagnostic paths.
 Logical labels containing host paths/URI credentials refuse. Source identities are never
-guessed from labels. The use case preflights identities before inspection/export; execution failures produce no
-partial log. Stderr retains the specific core reason while removing local directories,
+guessed from labels. The use case preflights identities before inspection/export; an execution failure produces a log with no findings and an unsuccessful invocation
+notification. Stderr retains the specific core reason while removing local directories,
 credentials and raw diagnostic payloads. Use local JSON/text for fuller diagnosis.
 `--strict` changes the effective gate, not the log's contents.
 

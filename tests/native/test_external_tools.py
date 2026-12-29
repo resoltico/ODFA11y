@@ -33,6 +33,7 @@ def test_output_that_exactly_fits_is_not_marked_truncated() -> None:
     program = "import sys; sys.stdout.write('hello')"
     fits = run_bounded([PYTHON, "-c", program], timeout=30, max_output=5)
     assert (fits.stdout, fits.truncated) == ("hello", False)
+    assert fits.streams_drained
     cut = run_bounded([PYTHON, "-c", program], timeout=30, max_output=4)
     assert (cut.stdout, cut.truncated) == ("hell", True)
 
@@ -70,18 +71,79 @@ def test_a_timeout_kills_children_the_program_started(tmp_path: Path) -> None:
 
 
 def test_identify_reports_unknown_for_a_missing_tool_and_for_silence() -> None:
-    assert identify("X", "/definitely/not/here", ("--version",)).version == "unknown"
-    silent = identify("X", PYTHON, ("-c", "pass"))
+    assert identify("LibreOffice", "/definitely/not/here", ("--version",)).version == "unknown"
+    silent = identify("LibreOffice", PYTHON, ("-c", "pass"))
     assert silent.version == "unknown"
-    versioned = identify("X", PYTHON, ("-c", "print('X 1.2.3 build')"))
-    assert versioned.version == "1.2.3"
+
+
+@pytest.mark.parametrize(
+    ("name", "banner", "version", "stream"),
+    [
+        ("LibreOffice", "LibreOffice 26.8.4.1 build-id", "26.8.4.1", "stdout"),
+        ("veraPDF", "veraPDF 1.30.4", "1.30.4", "stdout"),
+        ("Java", 'openjdk version "21.0.13.1" 2026-11-17', "21.0.13.1", "stderr"),
+        ("Java", 'java version "26" 2026-03-17', "26", "stderr"),
+        ("Java", 'java version "1.8.0_402"', "1.8.0_402", "stderr"),
+    ],
+)
+def test_native_version_fields_ignore_unrelated_numbers(
+    name: str, banner: str, version: str, stream: str
+) -> None:
+    program = (
+        "import sys; print('Local launcher build 2.4.1'); "
+        f"print({banner!r}, file=sys.{stream}); "
+        "print('Build date: 2026-10-12', file=sys.stderr)"
+    )
+    assert identify(name, PYTHON, ("-c", program)).version == version
+
+
+@pytest.mark.parametrize(
+    ("name", "program"),
+    [
+        ("LibreOffice", "print('veraPDF 1.30.4')"),
+        ("LibreOffice", "print('LibreOffice 26.8.4.1.'); print('Local build 2.4.1')"),
+        ("LibreOffice", "print('LibreOffice 26.8.4.1'); raise SystemExit(19)"),
+        ("veraPDF", "print('veraPDF 1.30.4'); raise SystemExit(19)"),
+        ("Java", "print('openjdk version \"26.0.1\"'); raise SystemExit(19)"),
+        (
+            "LibreOffice",
+            "import sys; print('LibreOffice 26.8.4.1'); "
+            "print('LibreOffice 26.8.5.1', file=sys.stderr)",
+        ),
+        ("veraPDF", "print('veraPDF 1.30.4'); print('veraPDF 1.30.5')"),
+        ("veraPDF", "print('veraPDF 1.30.4'); print('x' * 70_000)"),
+        ("veraPDF", "import sys; print('veraPDF 1.30.4'); print('x' * 70_000, file=sys.stderr)"),
+    ],
+)
+def test_runtime_version_refuses_failed_truncated_or_ambiguous_evidence(
+    name: str, program: str
+) -> None:
+    assert identify(name, PYTHON, ("-c", program)).version == "unknown"
+
+
+def test_version_timeout_remains_unknown() -> None:
+    def expired(command, *, timeout, env):
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    assert identify("veraPDF", PYTHON, ("--version",), runner=expired).version == "unknown"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="uses POSIX shell and sessions")
-def test_a_descendant_holding_the_pipes_cannot_delay_a_finished_program() -> None:
+@pytest.mark.parametrize(
+    ("redirect", "stdout_eof", "stderr_eof"),
+    [("2>/dev/null", False, True), (">/dev/null", True, False)],
+)
+def test_inherited_pipe_remains_incomplete_even_after_cleanup(
+    redirect: str, stdout_eof: bool, stderr_eof: bool
+) -> None:
     started = time.monotonic()
-    run = run_bounded(["sh", "-c", "sleep 20 & echo hi"], timeout=30)
-    assert run.stdout.strip() == "hi"
+    run = run_bounded(["sh", "-c", f"sleep 20 {redirect} & echo hi; echo diag >&2"], timeout=30)
+    assert run.returncode == 0
+    assert run.stdout == "hi\n"
+    assert run.stderr == "diag\n"
+    assert (run.stdout_eof, run.stderr_eof) == (stdout_eof, stderr_eof)
+    assert not run.truncated
+    assert not run.streams_drained
     assert time.monotonic() - started < 15
 
 
@@ -121,21 +183,52 @@ def test_windows_identification_reads_the_file_version_instead_of_running_the_to
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen: list[list[str]] = []
+    probe_environment = {"LANG": "en_US.UTF-8"}
 
-    def fake(command: list[str], *, timeout: float) -> ToolRun:
+    def fake(command: list[str], *, timeout: float, env=None) -> ToolRun:
         seen.append(command)
         assert timeout > 0
-        return ToolRun(0, b"26.2.6.2\r\n", "", stdout_truncated=False, stderr_truncated=False)
+        assert env == probe_environment
+        return ToolRun(
+            0,
+            b"Launcher 2.4.1\r\nProductVersion: 26.2.6.2\r\n",
+            "",
+            stdout_truncated=False,
+            stderr_truncated=False,
+        )
 
     monkeypatch.setattr(sys, "platform", "win32")
     identity = process.identify_running_or_by_file(
-        "LibreOffice", "C:\\Program Files\\O'Neil\\soffice.exe", ("--version",), runner=fake
+        "LibreOffice",
+        "C:\\Program Files\\O'Neil\\soffice.exe",
+        ("--version",),
+        runner=fake,
+        env=probe_environment,
     )
     assert identity.version == "26.2.6.2"
     assert len(seen) == 1
     assert seen[0][0] == "powershell"
     assert "O''Neil" in seen[0][-1]  # a quote in the path cannot end the literal
     assert "--version" not in " ".join(seen[0])
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        ToolRun(19, b"ProductVersion: 26.8.4.1\n", "", False, False),
+        ToolRun(0, b"ProductVersion: 26.8.4.1\n", "", True, False),
+        ToolRun(0, b"ProductVersion: 26.8.4.1\n", "", False, True),
+        ToolRun(0, b"ProductVersion: 26.8.4.1\n", "", False, False, stdout_eof=False),
+        ToolRun(0, b"ProductVersion: 26.8.4.1\n", "", False, False, stderr_eof=False),
+        ToolRun(0, b"Version query build 2.4.1\n", "ProductVersion: 26.8.4.1", False, False),
+        ToolRun(0, b"ProductVersion: 26.8.4.1\nProductVersion: 26.8.5.1\n", "", False, False),
+    ],
+)
+def test_windows_file_version_requires_an_intact_authoritative_field(probe: ToolRun) -> None:
+    identity = process.identify_by_file_version(
+        "LibreOffice", "C:\\soffice.exe", runner=lambda *_args, **_kwargs: probe
+    )
+    assert identity.version == "unknown"
 
 
 def _native_command(

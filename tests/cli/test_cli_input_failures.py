@@ -76,7 +76,7 @@ def test_audit_retains_before_and_after_results_with_strongest_status(
     assert str(missing) in output.err
     if output_format == "json":
         payload = json.loads(output.out)
-        assert payload["exit_status"] == 3
+        assert payload["outcome_kind"] == "execution-failure"
         assert payload["inputs"][1]["failure"]["code"] == "io-failure"
         reports = [report for item in payload["inputs"] for report in item["reports"]]
         assert [report["subject"] for report in reports] == [str(first), str(last)]
@@ -113,7 +113,7 @@ def test_strict_gate_is_separate_from_json_report(
     output = capsys.readouterr()
     payload = json.loads(output.out)
     assert payload["inputs"][0]["reports"][0]["summary"]["errors"] == 0
-    assert payload["exit_status"] == 1
+    assert payload["outcome_kind"] == "strict-warnings"
     assert not output.err
 
 
@@ -182,5 +182,5 @@ def test_help_explains_profiles_and_timeout(
     assert exited.value.code == 0
     output = " ".join(capsys.readouterr().out.split())
     assert "default: pdf" in output
-    assert "Require PDF/UA validation and reject warnings as well as errors." in output
+    assert "Include independent PDF validation for publication evidence." in output
     assert "Seconds per native call (default: 120)" in output

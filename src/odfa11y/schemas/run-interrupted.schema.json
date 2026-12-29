@@ -1,0 +1,48 @@
+{
+  "$id": "urn:odfa11y:schema:run-interrupted",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "evidence_directory": {
+      "type": "string"
+    },
+    "evidence_outcome": {
+      "enum": [
+        "passed",
+        "strict-warnings",
+        "errors",
+        "execution-failure",
+        "usage-error"
+      ]
+    },
+    "evidence_status": {
+      "enum": [
+        "sealed"
+      ]
+    },
+    "kind": {
+      "enum": [
+        "run-interrupted"
+      ]
+    },
+    "outcome_kind": {
+      "enum": [
+        "execution-failure"
+      ]
+    },
+    "schema_version": {
+      "enum": [
+        1
+      ]
+    }
+  },
+  "required": [
+    "evidence_directory",
+    "evidence_outcome",
+    "evidence_status",
+    "outcome_kind",
+    "kind",
+    "schema_version"
+  ],
+  "type": "object"
+}

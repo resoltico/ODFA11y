@@ -6,18 +6,19 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
-from markdown_it import MarkdownIt
 
 from odfa11y.concepts.metadata import DocumentMetadata
 from odfa11y.concepts.review import ReviewTopic
 from odfa11y.errors import DocumentRefusal
 from odfa11y.evidence.redact import Redactor
-from odfa11y.families.spec import ReviewItem
+from odfa11y.odf.schema import MeasuredSchema
 from odfa11y.progress import Stage
-from odfa11y.remediate.result import RemediationResult, SchemaCheck, UnansweredReview
+from odfa11y.remediate.result import RemediationResult, UnansweredReview
+from odfa11y.remediate.schema_assurance import CompletedSchemaCheck, SchemaTransition
 from odfa11y.report import Report, ReportKind
 from odfa11y.rules import registry as rules
-from odfa11y.run.record import StageResult
+from odfa11y.run.record import ReviewQuestion, StageResult
+from odfa11y.run.remediation import RemediationObservation
 from odfa11y.run.review import render_review
 from odfa11y.status import Passed, Profile, Refused
 from odfa11y.targets import TargetPath
@@ -65,14 +66,16 @@ def test_all_review_values_are_literal_after_redaction(injected) -> None:
         _source=Path("source.odt"),
         _destination=None,
         outcomes=(),
-        schema=SchemaCheck("1.4", 0, 0),
-        unanswered=(UnansweredReview(value, target, False),),
+        _schema=SchemaTransition(
+            MeasuredSchema("1.4", 0, 0), CompletedSchemaCheck(MeasuredSchema("1.4", 0, 0), 0)
+        ),
+        unanswered=(UnansweredReview("heading.level", target, False),),
     )
     result = replace(
         record(),
         source_name=value,
         profile=Profile.SOURCE,
-        human_review=(ReviewItem(ReviewTopic.READING_ORDER, value),),
+        human_review=(ReviewQuestion(ReviewTopic.READING_ORDER, value),),
         stages=(
             StageResult(Stage.AUDIT_SOURCE, Passed(report)),
             StageResult(Stage.EXPORT_SOURCE, Refused(DocumentRefusal(value))),
@@ -80,9 +83,11 @@ def test_all_review_values_are_literal_after_redaction(injected) -> None:
         ),
     )
     redactor = Redactor.for_locations({"private": Path("/private/review-canary")})
-    markdown = render_review(result, redactor=redactor)
+    html = render_review(
+        result, redactor=redactor, remediation=RemediationObservation.from_result(remediation)
+    )
     parsed = RenderedReview()
-    parsed.feed(MarkdownIt("commonmark").render(markdown))
+    parsed.feed(html)
     assert "img" not in parsed.tags
     assert "a" not in parsed.tags
     assert parsed.tags.count("h1") == 1
@@ -94,7 +99,7 @@ def test_all_review_values_are_literal_after_redaction(injected) -> None:
         assert "**bold**" in visible
         assert "bold" not in "".join(parsed.strong_text)
         assert "&lt;value&gt;" in visible
-        assert "/private/review-canary" not in markdown
+        assert "/private/review-canary" not in html
         assert "/private/review-canary" not in visible
     else:
         assert value in visible
@@ -105,3 +110,24 @@ def test_all_review_values_are_literal_after_redaction(injected) -> None:
     metadata = facts[0]
     assert isinstance(metadata, dict)
     assert metadata["title"] == value
+
+
+@pytest.mark.parametrize(("declined", "label"), [(False, "Unanswered"), (True, "Declined")])
+def test_one_decision_identifier_is_shown_per_unapplied_answer(
+    tmp_path: Path, declined: bool, label: str
+):
+    original = record()
+    checked = RemediationResult(
+        _source=tmp_path / "source.odt",
+        _destination=None,
+        outcomes=(),
+        _schema=SchemaTransition(
+            MeasuredSchema("1.4", 0, 0), CompletedSchemaCheck(MeasuredSchema("1.4", 0, 0), 0)
+        ),
+        unanswered=(UnansweredReview("document.metadata", None, False, declined=declined),),
+    )
+    synthetic = replace(original, stages=(StageResult(Stage.REMEDIATE, Passed(), checked),))
+    rendered = render_review(synthetic, remediation=RemediationObservation.from_result(checked))
+    assert f"<li>{label}: document.metadata</li>" in rendered
+    assert rendered.count("document.metadata") == 1
+    assert "Published PDF" not in rendered

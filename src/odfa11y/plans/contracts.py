@@ -31,14 +31,28 @@ class _TargetBinding(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class UnansweredDocument:
-    """A header-only document policy block."""
+    """An explicitly unanswered document question."""
+
+    unanswered: Literal[True]
 
 
 @dataclass(frozen=True, slots=True)
 class UnansweredTarget:
     """An advisory target fingerprint without an active answer."""
 
+    unanswered: Literal[True]
     fingerprint: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DeclinedDocument:
+    declined: Literal[True]
+
+
+@dataclass(frozen=True, slots=True)
+class DeclinedTarget:
+    declined: Literal[True]
+    fingerprint: Fingerprint
 
 
 def target_answer(kind: DecisionKind) -> type[object]:
@@ -54,11 +68,11 @@ def target_answer(kind: DecisionKind) -> type[object]:
 
 def file_contract(kinds: Mapping[str, DecisionKind]) -> type[PlanFile]:
     tables = {
-        kind.id: runtime_union((kind.answer_type, UnansweredDocument))
+        kind.id: runtime_union((kind.answer_type, UnansweredDocument, DeclinedDocument))
         if kind.scope is DecisionScope.DOCUMENT
         else dict.__class_getitem__((
             TargetPath,
-            runtime_union((target_answer(kind), UnansweredTarget)),
+            runtime_union((target_answer(kind), UnansweredTarget, DeclinedTarget)),
         ))
         for kind in kinds.values()
     }
@@ -111,10 +125,18 @@ def to_file(plan: Plan) -> PlanFile:
         group[decision.target.path] = entry
     for question in plan.unanswered:
         if question.path is None:
-            tables[question.kind_id] = UnansweredDocument()
+            tables[question.kind_id] = (
+                DeclinedDocument(True) if question.declined else UnansweredDocument(True)
+            )
         else:
             group = cast(dict[str, object], tables.setdefault(question.kind_id, {}))
-            group[question.path] = UnansweredTarget(question.fingerprint)
+            if question.declined:
+                if question.fingerprint is None:
+                    message = "A declined target requires its reviewed fingerprint."
+                    raise PlanError(message)
+                group[question.path] = DeclinedTarget(True, Fingerprint(question.fingerprint))
+            else:
+                group[question.path] = UnansweredTarget(True, question.fingerprint)
     return PlanFile(plan.header, tables, plan.fidelity)
 
 
@@ -125,14 +147,20 @@ def from_file(record: PlanFile, kinds: Mapping[str, DecisionKind]) -> Plan:
     for kind_id, payload in record.decisions.items():
         kind = kinds[kind_id]
         if kind.scope is DecisionScope.DOCUMENT:
-            if isinstance(payload, UnansweredDocument):
-                unanswered.append(UnansweredDecision(kind, None))
+            if isinstance(payload, (UnansweredDocument, DeclinedDocument)):
+                unanswered.append(
+                    UnansweredDecision(kind, None, declined=isinstance(payload, DeclinedDocument))
+                )
                 continue
             decisions.append(Decision._decoded(kind, None, payload))
             continue
         for path, entry in cast(Mapping[TargetPath, object], payload).items():
-            if isinstance(entry, UnansweredTarget):
-                unanswered.append(UnansweredDecision(kind, path, entry.fingerprint))
+            if isinstance(entry, (UnansweredTarget, DeclinedTarget)):
+                unanswered.append(
+                    UnansweredDecision(
+                        kind, path, entry.fingerprint, isinstance(entry, DeclinedTarget)
+                    )
+                )
                 continue
             fields = {
                 field.name: getattr(entry, field.name) for field in fields_of(kind.answer_type)

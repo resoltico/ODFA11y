@@ -14,17 +14,21 @@ import tomllib
 from pathlib import Path
 
 from tools.build_distributions import build
+from tools.release_artifacts import ReleaseArtifacts, capture_distributions, distribution_pair
+from tools.source_inventory import read_resolved_source
 
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE = """import hashlib
 import importlib.metadata
 import json
+import os
 import runpy
 import sys
 from pathlib import Path
 import odfa11y
 import odfa11y.odf as odf
 
+os.environ["PATH"] = ""
 expected = json.loads(Path(sys.argv[1]).read_text())
 package = importlib.metadata.distribution(expected["name"])
 assert Path(odfa11y.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
@@ -35,36 +39,65 @@ assert any(str(name).endswith("odfa11y/py.typed") for name in package.files)
 for name, details in odf.provenance().items():
     path = package.locate_file("odfa11y/odf/schemas/" + name)
     assert hashlib.sha256(path.read_bytes()).hexdigest() == details["sha256"]
-source = Path("source.fodt")
-source.write_text(\'''<?xml version="1.0" encoding="UTF-8"?>
-<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
- xmlns:dc="http://purl.org/dc/elements/1.1/"
- xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
- xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
- xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
- office:version="1.4" office:mimetype="application/vnd.oasis.opendocument.text">
- <office:meta><dc:title>Wheel qualification</dc:title><dc:language>en-GB</dc:language></office:meta>
- <office:styles><style:default-style style:family="paragraph">
- <style:text-properties fo:language="en" fo:country="GB"/>
- </style:default-style></office:styles>
- <office:body><office:text><text:h text:outline-level="1">Qualification</text:h>
- <text:p>Invented source text.</text:p></office:text></office:body>
-</office:document>\''')
+source = Path("first-run.fodt")
+source.write_bytes(package.locate_file("odfa11y/examples/first-run.fodt").read_bytes())
 original = source.read_bytes()
 examples = runpy.run_path(str(Path("core_examples.py").resolve()))
-reports = examples["inspect_source"](source.resolve(), Path("work").resolve())
+reports = examples["inspect_source"](source.resolve(), Path("api-example").resolve())
 assert len(reports) == 2
-assert all(report.error_count == 0 for report in reports)
+assert all([finding.rule_id for finding in report.findings] == ["META001"] for report in reports)
+work = Path("work")
+work.mkdir()
+prepared = odfa11y.plan(source, destination=work / "plan.toml")
+assert prepared.template.count("unanswered = true") == 1
+reviewed = work / "reviewed.toml"
+reviewed.write_text(
+    prepared.template.replace("unanswered = true", 'title = "Garden volunteer orientation"'),
+    encoding="utf-8",
+)
+checked = odfa11y.check_plan(source, reviewed)
+assert checked.answered == 1 and checked.unanswered == 0
+destination = work / "reviewed.fodt"
+preview = odfa11y.remediate(source, destination, reviewed, dry_run=True)
+assert preview.outcome_kind == odfa11y.OutcomeKind.PASSED and not destination.exists()
+edited = odfa11y.remediate(source, destination, reviewed)
+assert edited.published
 assert source.read_bytes() == original
-assert Path("work/reviewed.fodt").is_file()
-assert odf.validate(odf.OdfDocument.open("work/reviewed.fodt")).count == 0
+before = odf.OdfDocument.open(source)
+after = odf.OdfDocument.open("work/reviewed.fodt")
+assert odf.validate(before).count == odf.validate(after).count == 0
+assert not odfa11y.audit("work/reviewed.fodt").reports[0].findings
+import base64
+import io
+from PIL import Image
+from lxml import etree
+
+before_xml = etree.fromstring(original)
+after_xml = etree.parse("work/reviewed.fodt").getroot()
+for expression in ("//office:binary-data/text()", "//dc:description/text()"):
+    expected_value, = before_xml.xpath(expression, namespaces=odf.NS)
+    actual_value, = after_xml.xpath(expression, namespaces=odf.NS)
+    assert expected_value == actual_value
+asset, = after_xml.xpath("//office:binary-data/text()", namespaces=odf.NS)
+with Image.open(io.BytesIO(base64.b64decode(asset))) as image:
+    assert image.size == (6, 6)
+    image.verify()
+title, = after_xml.xpath("//dc:title/text()", namespaces=odf.NS)
+assert title == "Garden volunteer orientation"
+assert not before_xml.xpath("//dc:title", namespaces=odf.NS)
+bundle = odfa11y.run(
+    source, Path("work/reviewed.toml"), Path("evidence"), profile=odfa11y.Profile.SOURCE
+)
+assert bundle.outcome_kind == odfa11y.OutcomeKind.PASSED
+integrity = odfa11y.verify_evidence("evidence")
+assert integrity.outcome_kind == odfa11y.OutcomeKind.PASSED, integrity
 assert not any(name == "odfa11y.cli" or name.startswith("odfa11y.cli.") for name in sys.modules)
 print("Installed-wheel provenance and public examples passed.")
 """
 
 
 def _run(arguments: list[str], cwd: Path) -> None:
-    subprocess.run(arguments, cwd=cwd, check=True)  # noqa: S603  Fixed qualification commands, no shell.
+    subprocess.run(arguments, cwd=cwd, check=True, stdout=sys.stderr)  # noqa: S603  Fixed qualification commands, no shell.
 
 
 def _require_reproducible(expected: dict[str, str], actual: dict[str, str]) -> None:
@@ -73,22 +106,22 @@ def _require_reproducible(expected: dict[str, str], actual: dict[str, str]) -> N
         raise ValueError(message)
 
 
-def qualify(directory: Path) -> None:
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
-    artifacts = {
-        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-        for pattern in ("*.whl", "*.tar.gz")
-        for path in directory.glob(pattern)
+def qualification_inputs(root: Path, manifest: bytes) -> dict[str, bytes]:
+    """Capture the resolved inputs used by the independent rebuild and wheel smoke."""
+    return {
+        "pyproject.toml": manifest,
+        "uv.lock": read_resolved_source(root, "uv.lock"),
+        "tools/core_examples.py": read_resolved_source(root, "tools/core_examples.py"),
     }
-    if len(tuple(directory.glob("*.whl"))) != 1 or len(tuple(directory.glob("*.tar.gz"))) != 1:
-        message = "Qualification requires the checked wheel and source archive"
-        raise ValueError(message)
+
+
+def qualify(artifacts: ReleaseArtifacts, *, project: dict, inputs: dict[str, bytes]) -> None:
     work = Path(tempfile.mkdtemp(prefix="odfa11y-qualification-"))
     try:
         source_root = work / "source"
         source_root.mkdir()
-        with tarfile.open(next(directory.glob("*.tar.gz"))) as archive:
-            archive.extractall(source_root, filter="data")
+        with tarfile.open(artifacts.archive.path) as source_archive:
+            source_archive.extractall(source_root, filter="data")
         source = next(source_root.iterdir())
         rebuild = work / "rebuilt"
         build(source, rebuild)
@@ -97,11 +130,15 @@ def qualify(directory: Path) -> None:
             for pattern in ("*.whl", "*.tar.gz")
             for path in rebuild.glob(pattern)
         }
-        _require_reproducible(artifacts, actual)
+        _require_reproducible(artifacts.digests, actual)
         environment = work / "wheel-env"
         _run(["uv", "venv", "--python", sys.executable, str(environment)], work)
         python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         requirements = work / "runtime-requirements.txt"
+        locked = work / "locked-project"
+        locked.mkdir()
+        for name in ("pyproject.toml", "uv.lock"):
+            (locked / name).write_bytes(inputs[name])
         _run(
             [
                 "uv",
@@ -112,7 +149,7 @@ def qualify(directory: Path) -> None:
                 "--output-file",
                 str(requirements),
             ],
-            ROOT,
+            locked,
         )
         _run(
             ["uv", "pip", "sync", "--python", str(python), "--require-hashes", str(requirements)],
@@ -126,13 +163,13 @@ def qualify(directory: Path) -> None:
                 "--python",
                 str(python),
                 "--no-deps",
-                str(next(directory.glob("*.whl"))),
+                str(artifacts.wheel.path),
             ],
             work,
         )
         smoke = work / "installed"
         smoke.mkdir()
-        shutil.copyfile(ROOT / "tools/core_examples.py", smoke / "core_examples.py")
+        (smoke / "core_examples.py").write_bytes(inputs["tools/core_examples.py"])
         (smoke / "expected.json").write_text(json.dumps(project))
         (smoke / "smoke.py").write_text(SMOKE)
         _run([str(python), "-I", str(smoke / "smoke.py"), str(smoke / "expected.json")], smoke)
@@ -147,7 +184,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
-    qualify(args.directory.resolve())
+    manifest = read_resolved_source(ROOT, "pyproject.toml")
+    project = tomllib.loads(manifest.decode("utf-8"))["project"]
+    inputs = qualification_inputs(ROOT, manifest)
+    with capture_distributions(*distribution_pair(args.directory)) as artifacts:
+        qualify(artifacts, project=project, inputs=inputs)
+        artifacts.require_originals()
     return 0
 
 

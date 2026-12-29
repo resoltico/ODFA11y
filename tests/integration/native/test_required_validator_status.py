@@ -33,5 +33,5 @@ def test_real_production_reaches_missing_required_validator(
                 profile=Profile.parse("production"),
             ),
         )
-    assert failure.value.exit_status == 3
+    assert failure.value.outcome_kind == "execution-failure"
     assert not target.exists()

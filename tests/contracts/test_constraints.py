@@ -126,7 +126,7 @@ def test_validating_an_object_preserves_its_structure() -> None:
 def test_graphic_titles_are_refused_at_plan_load(title: str) -> None:
 
     values = {
-        "plan": {"schema_version": 1, "generator": "test", "source": {"sha256": "a" * 64}},
+        "plan": {"schema_version": 2, "generator": "test", "source": {"sha256": "a" * 64}},
         "decisions": {
             "graphic.alternative": {
                 "content/frame[name=Logo]": {"fingerprint": "b" * 16, "title": title}

@@ -6,19 +6,19 @@ import json
 import tomllib
 from collections import Counter
 from dataclasses import dataclass, field
-from functools import cache
 from pathlib import Path
 from weakref import ReferenceType, ref
 
 from lxml import etree
 
-from odfa11y.errors import XmlParseError
+from odfa11y.errors import PackageError, XmlParseError
 from odfa11y.odf import names as xml_names
 from odfa11y.odf.detect import declared_version
 from odfa11y.odf.kinds import Family
 from odfa11y.odf.names import NS, is_office_element
+from odfa11y.odf.relaxng import CompiledRelaxNG, RelaxNGDiagnostic, compiled_relaxng
 from odfa11y.odf.storage import Part
-lazy from odfa11y.odf.document import OdfDocument
+lazy from odfa11y.odf.document import DocumentCheckpoint, OdfDocument
 
 SUPPORTED_VERSIONS = ("1.3", "1.4")
 SCHEMA_DIRECTORY = Path(__file__).parent / "schemas"
@@ -84,11 +84,77 @@ class SchemaResult:
             member: tuple(v.message for v in found) for member, found in self.violations.items()
         }
 
+    def summary(self) -> SchemaSummary:
+        if not self.available:
+            return UnavailableSchema(self.version)
+        if self.version is None:
+            message = "A measured schema requires a bundled edition."
+            raise PackageError(message)
+        return MeasuredSchema(self.version, self.count, self.unlocated)
 
-@cache
-def _validator(version: str, *, manifest: bool) -> etree.RelaxNG:
+
+@dataclass(frozen=True, slots=True)
+class MeasuredSchema:
+    version: str
+    count: int
+    unlocated: int
+
+    def __post_init__(self) -> None:
+        if self.version not in SUPPORTED_VERSIONS:
+            message = "A measured schema requires a bundled edition."
+            raise PackageError(message)
+        if (
+            type(self.count) is not int
+            or type(self.unlocated) is not int
+            or not 0 <= self.unlocated <= self.count
+        ):
+            message = "Schema violation counts are inconsistent."
+            raise PackageError(message)
+
+
+@dataclass(frozen=True, slots=True)
+class UnavailableSchema:
+    version: str | None
+    count: None = field(default=None, init=False)
+    unlocated: None = field(default=None, init=False)
+
+    def __post_init__(self) -> None:
+        if self.version in SUPPORTED_VERSIONS:
+            message = "An unavailable schema cannot name a bundled edition."
+            raise PackageError(message)
+
+
+type SchemaSummary = MeasuredSchema | UnavailableSchema
+
+
+@dataclass(frozen=True, slots=True)
+class SchemaMeasurement:
+    """Live validator details for a single owned document checkpoint."""
+
+    _document: OdfDocument
+    _checkpoint: DocumentCheckpoint
+    result: SchemaResult
+    summary: SchemaSummary
+
+    def for_document(self, document: OdfDocument) -> SchemaResult:
+        if (
+            document is not self._document
+            or document.changed_since(self._checkpoint)
+            or declared_version(document) != self.result.version
+        ):
+            message = "The schema measurement belongs to a different document checkpoint."
+            raise PackageError(message)
+        return self.result
+
+
+def measure_schema(document: OdfDocument) -> SchemaMeasurement:
+    result = validate(document)
+    return SchemaMeasurement(document, document.checkpoint(), result, result.summary())
+
+
+def _validator(version: str, *, manifest: bool) -> CompiledRelaxNG:
     name = f"OpenDocument-v{version}-{'manifest-schema' if manifest else 'schema'}.rng"
-    return etree.RelaxNG(etree.parse(str(SCHEMA_DIRECTORY / name)))
+    return compiled_relaxng(SCHEMA_DIRECTORY / name)
 
 
 def validate(document: OdfDocument) -> SchemaResult:
@@ -120,8 +186,7 @@ def validate(document: OdfDocument) -> SchemaResult:
             continue  # not well-formed: reported separately, nothing to validate
         errors = []
         for validator, content in _models(document, part, tree, version):
-            if not validator.validate(content):
-                errors.extend(_violation(tree, error) for error in validator.error_log)
+            errors.extend(_violation(tree, error) for error in validator.check(content))
         if errors:
             violations[member] = tuple(errors)
     return SchemaResult(
@@ -129,14 +194,9 @@ def validate(document: OdfDocument) -> SchemaResult:
     )
 
 
-@cache
-def _math_validator() -> etree.RelaxNG:
-    return etree.RelaxNG(etree.parse(str(SCHEMA_DIRECTORY / "mathml/mathml3.rng")))
-
-
 def _models(
     document: OdfDocument, part: Part, tree: etree._ElementTree, version: str
-) -> list[tuple[etree.RelaxNG, etree._Element | etree._ElementTree]]:
+) -> list[tuple[CompiledRelaxNG, etree._Element | etree._ElementTree]]:
     models = []
     office = is_office_element(tree.getroot())
     if part is Part.MANIFEST or office:
@@ -146,7 +206,7 @@ def _models(
         if not office and document.kind is not None and document.kind.family is Family.FORMULA:
             roots = [tree.getroot()]
         if roots:
-            validator = _math_validator()
+            validator = compiled_relaxng(SCHEMA_DIRECTORY / "mathml/mathml3.rng")
             models.extend((validator, root) for root in roots)
     return models
 
@@ -182,13 +242,13 @@ def _identity(violation: Violation, live: bool) -> tuple[str, _NodeLocation | st
     return violation.message, location if location is not None else violation.fingerprint
 
 
-def _violation(tree: etree._ElementTree, error: etree._LogEntry) -> Violation:
+def _violation(tree: etree._ElementTree, error: RelaxNGDiagnostic) -> Violation:
     elements = _locations(tree, error.path)
     element = elements[0] if elements else None
     location = None
     if len(elements) == 1 and element is not None:
         parent = element.getparent()
-        location = _NodeLocation(element, parent, _tag(element), _tag(parent), error.type)
+        location = _NodeLocation(element, parent, _tag(element), _tag(parent), error.code)
     return Violation(
         error.message,
         None if element is None else _fingerprint(error.message, element),

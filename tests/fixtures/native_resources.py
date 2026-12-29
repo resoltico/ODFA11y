@@ -115,6 +115,7 @@ def decoded_images(pdf: Path) -> list[tuple[tuple[int, int], bytes]]:
     with PdfReader(pdf) as reader:
         for page in reader.pages:
             for item in page.images:
+                assert item.data is not None, f"Could not decode exported image {item.name}"
                 with Image.open(BytesIO(item.data)) as image:
                     found.append((image.size, image.convert("RGB").tobytes()))
     return found

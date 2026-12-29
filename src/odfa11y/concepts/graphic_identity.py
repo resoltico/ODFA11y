@@ -181,7 +181,9 @@ class GraphicIdentity:
                 self.logical_position(frame),
                 self.style_dependencies(frame),
                 protected_xml(
-                    normalize_generated(frame, graphic_normalization(self._document)),
+                    normalize_generated(
+                        frame, graphic_normalization(self._document, catalog=self._styles)
+                    ),
                     omitted_elements=(xml_names.SVG_TITLE, xml_names.SVG_DESC),
                     omitted_element_attributes={
                         qn(ns, "a"): (xml_names.OFFICE_TITLE,) for ns in ("draw", "text")
@@ -223,7 +225,9 @@ class GraphicIdentity:
 
     def _read_style(self, node: etree._Element) -> None:
         try:
-            self._style_facts[node] = graphic_style_fingerprint(self._document, node)
+            self._style_facts[node] = graphic_style_fingerprint(
+                self._document, node, catalog=self._styles
+            )
             problem = None
         except DocumentRefusal as error:
             self._style_facts[node] = "unresolved"

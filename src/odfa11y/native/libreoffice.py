@@ -2,9 +2,11 @@
 """Export ODF documents to PDF/UA through LibreOffice."""
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -27,6 +29,16 @@ EXPORT_OPTIONS: dict[str, dict[str, str]] = {
 }
 
 
+def pdf_export_options(*, pdf2: bool = False) -> dict[str, dict[str, str]]:
+    if not pdf2:
+        return EXPORT_OPTIONS
+    return {
+        **EXPORT_OPTIONS,
+        "SelectPdfVersion": {"type": "long", "value": "20"},
+        "ExportBookmarks": {"type": "boolean", "value": "false"},
+    }
+
+
 def find_soffice(requested: str | Path | None = None) -> str:
     """Locate LibreOffice; preparation identifies and checks the selected executable.
 
@@ -38,25 +50,28 @@ def find_soffice(requested: str | Path | None = None) -> str:
     Raises
     ------
     ToolUnavailable
-        LibreOffice is too old or its version cannot be determined.
+        No executable was found for the requested or default selection.
 
     """
     return find_executable(requested, ("soffice", "libreoffice"))
 
 
 def require_supported_version(identity: ToolIdentity) -> None:
-    """Refuse LibreOffice versions below the supported minimum."""
+    """Require a known LibreOffice version at or above the supported minimum."""
     version = identity.version
     minimum = ".".join(str(part) for part in MINIMUM_LIBREOFFICE_VERSION)
-    if (
-        version == "unknown"
-        or tuple(int(part) for part in version.split(".")) < MINIMUM_LIBREOFFICE_VERSION
-    ):
+    if version == "unknown":
+        msg = "The selected LibreOffice version could not be established by the version probe."
+    elif tuple(int(part) for part in version.split(".")) < MINIMUM_LIBREOFFICE_VERSION:
         msg = f"LibreOffice {version} is unsupported; install LibreOffice {minimum} or newer."
-        raise ToolUnavailable(msg, remedy=Remedy(RemedyAction.INSTALL_TOOL, "LibreOffice"))
+    else:
+        return
+    raise ToolUnavailable(msg, remedy=Remedy(RemedyAction.INSTALL_TOOL, "LibreOffice"))
 
 
-def identify_soffice(executable: str, *, timeout: float = Timeout.DEFAULT) -> ToolIdentity:
+def identify_soffice(
+    executable: str, *, timeout: float = Timeout.DEFAULT, env: Mapping[str, str] | None = None
+) -> ToolIdentity:
     """Report LibreOffice's version.
 
     ``soffice --version`` never returns on Windows, so there the file's product version is read.
@@ -67,7 +82,9 @@ def identify_soffice(executable: str, *, timeout: float = Timeout.DEFAULT) -> To
         The name and version, or ``unknown`` when it cannot be read.
 
     """
-    return identify_running_or_by_file("LibreOffice", executable, ("--version",), timeout=timeout)
+    return identify_running_or_by_file(
+        "LibreOffice", executable, ("--version",), timeout=timeout, env=env
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,14 +99,25 @@ class ExportSettings:
     office: LibreOffice
     timeout: int | float = Timeout.DEFAULT
     profile_dir: str | Path | None = None
+    pdf2: bool = False
 
     def __post_init__(self) -> None:
         """Reject an invalid duration before native work or output creation."""
         object.__setattr__(self, "timeout", Timeout(self.timeout))
 
 
-def export_pdfua(source: str | Path, destination_pdf: str | Path, settings: ExportSettings) -> Path:
-    """Export a document with the fixed PDF/UA options, publishing the PDF atomically.
+@dataclass(frozen=True, slots=True)
+class NativeConversion:
+    """Successful native file transport with bounded diagnostic output."""
+
+    stdout: str
+    stderr: str
+
+
+def export_pdfua(
+    source: str | Path, destination_pdf: str | Path, settings: ExportSettings
+) -> NativeConversion:
+    """Run LibreOffice with the fixed PDF/UA options into the supplied file slot.
 
     This is the raw application boundary and does not perform ODF resource preflight.
     Guarded ``export_document``/``compare_documents`` and the pipeline own that policy;
@@ -98,8 +126,8 @@ def export_pdfua(source: str | Path, destination_pdf: str | Path, settings: Expo
 
     Returns
     -------
-    Path
-        The exported PDF path.
+    NativeConversion
+        Diagnostic output from the successful native file operation.
 
     Raises
     ------
@@ -116,7 +144,9 @@ def export_pdfua(source: str | Path, destination_pdf: str | Path, settings: Expo
         msg = f"Destination must differ from the source: {destination.name}"
         raise OutputOccupied(msg)
     executable = settings.office.executable
-    options = f"pdf:{settings.pdf_filter}:" + json.dumps(EXPORT_OPTIONS, separators=(",", ":"))
+    options = f"pdf:{settings.pdf_filter}:" + json.dumps(
+        pdf_export_options(pdf2=settings.pdf2), separators=(",", ":")
+    )
     with (
         tempfile.TemporaryDirectory(prefix="odfa11y-lo-profile-") as temporary_profile,
         tempfile.TemporaryDirectory(prefix="odfa11y-pdf-export-") as out_dir,
@@ -140,19 +170,31 @@ def export_pdfua(source: str | Path, destination_pdf: str | Path, settings: Expo
             out_dir,
             str(source),
         ]
+        locale = settings.office.locale
+        environment = locale.child_environment() if locale else os.environ.copy()
+        if os.name == "posix":
+            cache = Path(temporary_profile) / "cache"
+            cache.mkdir(mode=0o700)
+            environment["XDG_CACHE_HOME"] = str(cache.resolve())
         try:
-            completed = run_bounded(command, timeout=settings.timeout)
+            completed = run_bounded(command, timeout=settings.timeout, env=environment)
         except subprocess.TimeoutExpired as exc:
             msg = f"LibreOffice PDF/UA export timed out after {settings.timeout} s"
             raise ToolFailure(msg) from exc
         produced = Path(out_dir) / f"{source.stem}.pdf"
-        if completed.returncode != 0 or not produced.is_file():
+        if completed.returncode != 0:
             msg = f"LibreOffice PDF/UA export failed (exit status {completed.returncode})."
             raise ToolFailure(
                 msg, details=f"stdout: {completed.stdout}\nstderr: {completed.stderr}"
             )
+        if not produced.is_file(follow_symlinks=False):
+            message = "LibreOffice did not produce the expected regular PDF file."
+            raise ToolFailure(
+                message,
+                details=f"stdout: {completed.stdout}\nstderr: {completed.stderr}",
+            )
         _publish(produced, destination)
-    return destination
+    return NativeConversion(completed.stdout, completed.stderr)
 
 
 def _publish(produced: Path, destination: Path) -> None:

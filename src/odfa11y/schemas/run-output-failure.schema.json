@@ -1,0 +1,140 @@
+{
+  "$id": "urn:odfa11y:schema:run-output-failure",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "evidence_directory": {
+      "type": "string"
+    },
+    "evidence_outcome": {
+      "enum": [
+        "passed",
+        "strict-warnings",
+        "errors",
+        "execution-failure",
+        "usage-error"
+      ]
+    },
+    "evidence_status": {
+      "enum": [
+        "sealed"
+      ]
+    },
+    "kind": {
+      "enum": [
+        "run-output-failure"
+      ]
+    },
+    "outcome_kind": {
+      "enum": [
+        "execution-failure"
+      ]
+    },
+    "private_output": {
+      "enum": [
+        "unavailable",
+        "write-failed"
+      ]
+    },
+    "private_validator_report": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "details": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "outcome_kind": {
+          "enum": [
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "problems": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "remedy": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "regenerate-plan",
+                    "rebind-plan",
+                    "choose-output",
+                    "install-tool",
+                    "edit-in-application",
+                    "embed-resource"
+                  ]
+                },
+                "detail": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "target": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "action",
+                "target",
+                "detail"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "outcome_kind",
+        "remedy",
+        "problems",
+        "details"
+      ],
+      "type": "object"
+    },
+    "schema_version": {
+      "enum": [
+        1
+      ]
+    }
+  },
+  "required": [
+    "evidence_directory",
+    "evidence_outcome",
+    "private_validator_report",
+    "private_output",
+    "evidence_status",
+    "outcome_kind",
+    "kind",
+    "schema_version"
+  ],
+  "type": "object"
+}

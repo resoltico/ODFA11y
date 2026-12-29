@@ -8,45 +8,28 @@ from odfa11y.application import (
     AuditResult,
     ComparisonResult,
     ExportResult,
+    PlanCheck,
+    PlanDiff,
     PlanResult,
     VerificationResult,
 )
+from odfa11y.application.batch import BatchPreview, BulkPlan
 from odfa11y.application.doctor import DoctorResult
-from odfa11y.audit.engine import ExportContextMeasurements
-from odfa11y.audit.package import PackageMeasurements
+from odfa11y.application.settings import WorkflowSettings
 from odfa11y.batch.record import BatchRecord
-from odfa11y.concepts.metadata import DocumentMetadata
 from odfa11y.contracts import JsonObject, mapping_contract, schema_for
 from odfa11y.contracts.types import computed_hints, record_hints, runtime_union, split
 from odfa11y.decisions import Decision, OpenDecision
-from odfa11y.families.chart.audit import ChartMeasurements
-from odfa11y.families.database.audit import DatabaseMeasurements
-from odfa11y.families.formula.audit import FormulaMeasurements
-from odfa11y.families.image.audit import ImageMeasurements
-from odfa11y.families.pages.audit import PageMeasurements
-from odfa11y.families.spreadsheet.audit import SpreadsheetMeasurements
-from odfa11y.families.text.audit import TextStyleMeasurements
-from odfa11y.families.text.headings.audit import TextContentMeasurements
-from odfa11y.families.text.language.audit import LanguageMeasurements
-from odfa11y.families.text.lists.audit import ListMeasurements
-from odfa11y.families.text.references.audit import ReferenceMeasurements
-from odfa11y.families.text.tables.audit import TableMeasurements
-from odfa11y.families.text.visibility.audit import VisibilityMeasurements
-from odfa11y.families.text.visibility.reading_order import ReadingOrderMeasurements
-from odfa11y.families.text.visibility.revisions import RevisionMeasurements
-from odfa11y.pdf.audit import PdfMeasurements
-from odfa11y.pdf.fidelity.compare import FidelityMeasurements
-from odfa11y.pdf.structure.checks import PdfStructureMeasurements
-from odfa11y.pdf.structure.links import PdfLinkMeasurements
-from odfa11y.pdf.structure.marked_content import MarkedContentMeasurements
-from odfa11y.pdf.validation import ValidationMeasurements
-from odfa11y.plans import PlanHeader
-from odfa11y.plans.contracts import decision_contract, file_contract
+from odfa11y.plans import PlanHeader, decision_contract, file_contract
 from odfa11y.remediate import RemediationResult
 from odfa11y.remediate.catalogue import registered_kinds
 from odfa11y.report import Finding, Report
+from odfa11y.report.command import InvocationFailure
 from odfa11y.rules.registry import RULES
-from odfa11y.run.record import RunRecord
+from odfa11y.run.ledger import DecisionObservation, FindingObservation, RunLedger
+from odfa11y.run.measurements import Measurement
+from odfa11y.run.record import RunInterrupted, RunOutputFailure, RunRecord
+from odfa11y.run.verification import ReviewDecision
 from odfa11y.targets import Location
 
 
@@ -74,13 +57,23 @@ def registered_contracts() -> tuple[RecordContract, ...]:
     """Return schemas for every use case, the shared report and the plan file."""
     return (
         RecordContract("audit", AuditResult),
+        RecordContract("invocation-failure", InvocationFailure),
         RecordContract("plan", PlanResult),
+        RecordContract("plan-check", PlanCheck),
+        RecordContract("plan-diff", PlanDiff),
         RecordContract("remediation", RemediationResult),
         RecordContract("export", ExportResult),
         RecordContract("comparison", ComparisonResult),
-        RecordContract("run", RunRecord),
+        RecordContract("run", RunLedger),
+        RecordContract("run-result", RunRecord),
+        RecordContract("run-output-failure", RunOutputFailure),
+        RecordContract("run-interrupted", RunInterrupted),
+        RecordContract("review", ReviewDecision),
         RecordContract("batch", BatchRecord),
+        RecordContract("bulk-plan", BulkPlan),
+        RecordContract("batch-preview", BatchPreview),
         RecordContract("evidence-verification", VerificationResult),
+        RecordContract("workflow-settings", WorkflowSettings),
         RecordContract("doctor", DoctorResult),
         RecordContract("report", Report),
         RecordContract("plan-file", file_contract(registered_kinds()), PlanHeader),
@@ -90,32 +83,6 @@ def registered_contracts() -> tuple[RecordContract, ...]:
 def generated_schemas() -> dict[str, JsonObject]:
     """Generate published files from this registry and runtime annotations alone."""
     kinds = registered_kinds()
-    measurements = (
-        ExportContextMeasurements
-        | DocumentMetadata
-        | PackageMeasurements
-        | ChartMeasurements
-        | DatabaseMeasurements
-        | FormulaMeasurements
-        | ImageMeasurements
-        | PageMeasurements
-        | SpreadsheetMeasurements
-        | TextStyleMeasurements
-        | TextContentMeasurements
-        | LanguageMeasurements
-        | ListMeasurements
-        | ReferenceMeasurements
-        | TableMeasurements
-        | VisibilityMeasurements
-        | ReadingOrderMeasurements
-        | RevisionMeasurements
-        | PdfMeasurements
-        | FidelityMeasurements
-        | PdfLinkMeasurements
-        | MarkedContentMeasurements
-        | PdfStructureMeasurements
-        | ValidationMeasurements
-    )
     findings = runtime_union(
         tuple(
             mapping_contract(
@@ -134,15 +101,37 @@ def generated_schemas() -> dict[str, JsonObject]:
     )
     overrides: dict[object, object] = {
         Finding: findings,
-        Report: Report[measurements],
+        FindingObservation: runtime_union(
+            tuple(
+                mapping_contract(
+                    rule.id + "Observation",
+                    {
+                        "rule_id": Literal.__getitem__((rule.id,)),
+                        "message": str,
+                        "location": Location | None,
+                        "details": rule.details,
+                    },
+                )
+                for rule in RULES.values()
+            )
+        ),
+        Report: Report[Measurement],
         Decision: decision_contract(kinds, open_decision=False),
+        DecisionObservation: decision_contract(kinds, open_decision=False),
         OpenDecision: decision_contract(kinds, open_decision=True),
     }
     return {
         contract.name: {
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "$id": "urn:odfa11y:schema:" + contract.name,
-            **schema_for(contract.record, input=contract.name == "plan-file", overrides=overrides),
+            **schema_for(
+                contract.record,
+                input=contract.name == "plan-file",
+                overrides=overrides,
+                references={Report: "Report", OpenDecision: "OpenDecision", Finding: "Finding"}
+                if contract.name == "run-result"
+                else None,
+            ),
         }
         for contract in registered_contracts()
     }

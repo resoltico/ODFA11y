@@ -7,7 +7,7 @@ lazy from pathlib import Path
 
 from odfa11y.families.text.flow import visible_text_snapshot
 from odfa11y.odf import OdfDocument, Part
-from tests.fixtures.paths import TESTS
+from tests.fixtures.paths import REPOSITORY, TESTS
 
 CORPUS = TESTS / "corpus"
 DOCUMENT_SUFFIXES = frozenset({".odt", ".fodt"})
@@ -33,6 +33,8 @@ class CorpusDocument:
 
     @property
     def path(self) -> Path:
+        if self.builder == "bundled":
+            return REPOSITORY / "src/odfa11y/examples" / self.file
         return CORPUS / self.file
 
     @property

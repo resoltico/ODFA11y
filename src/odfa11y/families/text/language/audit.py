@@ -12,6 +12,8 @@ from odfa11y.families.text.domains import LANGUAGES
 from odfa11y.families.text.kinds import TARGET_LANGUAGE
 from odfa11y.families.text.language.effective import CHANNELS, effective_languages
 from odfa11y.families.text.language.operations import language_fingerprint
+from odfa11y.families.text.language.styles import PREFIX, STYLE_NAME
+from odfa11y.language_tags import RegistryStatus, registry_status
 from odfa11y.report import Location
 from odfa11y.rules import registry as rules
 from odfa11y.targets import Fingerprint, Target, TargetPath
@@ -25,6 +27,7 @@ class MeasuredLanguages:
     western: str | None
     asian: str | None
     complex: str | None
+    registrations: tuple[RegistryStatus | None, ...] = ()
     state: Literal["measured"] = field(default="measured", init=False)
 
 
@@ -51,13 +54,19 @@ class LanguageMeasurements:
 def audit_languages(document: OdfDocument, report: Report) -> None:
     """Resolve declarations without guessing a language from authored words."""
     rows: list[MeasuredLanguages | UnresolvedLanguages] = []
+    registrations: dict[str, RegistryStatus] = {}
     for target, node in LANGUAGES.enumerate(document):
         if not visible_words(node):
             continue
         location = Location(target)
         try:
             languages = effective_languages(document, node)
-            fingerprint = language_fingerprint(document, node)
+            missing = all(language is None for language in languages)
+            generated = any(
+                element.get(STYLE_NAME, "").startswith(PREFIX)
+                for element in (node, *node.iterancestors())
+            )
+            fingerprint = language_fingerprint(document, node) if missing or generated else None
         except DocumentRefusal as error:
             report.raise_(
                 rules.LANG002,
@@ -68,8 +77,19 @@ def audit_languages(document: OdfDocument, report: Report) -> None:
             rows.append(UnresolvedLanguages(target, str(error)))
             continue
         current = dict(zip(CHANNELS, languages, strict=True))
-        rows.append(MeasuredLanguages(target, languages[0], languages[1], languages[2]))
-        if all(language is None for language in languages):
+        for tag in languages:
+            if tag is not None and tag not in registrations:
+                registrations[tag] = registry_status(tag)
+        rows.append(
+            MeasuredLanguages(
+                target,
+                languages[0],
+                languages[1],
+                languages[2],
+                tuple(registrations[tag] if tag is not None else None for tag in languages),
+            )
+        )
+        if missing and fingerprint is not None:
             report.raise_(
                 rules.LANG001,
                 location=location,

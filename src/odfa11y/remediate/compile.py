@@ -19,7 +19,9 @@ def compile_decisions(
     positions = {kind.id: index for index, kind in enumerate(applicable)}
     problems = []
     if source_sha256 is not None and plan.header.source.sha256 != source_sha256:
-        problems.append("Plan/source digest mismatch; create a newly bound plan with plan --from.")
+        problems.append(
+            "Plan/source digest mismatch. Generate a fresh plan and review its answers."
+        )
     indices = {}
     for decision in plan.decisions:
         if kinds.get(decision.kind.id) is not decision.kind or decision.kind not in applicable:

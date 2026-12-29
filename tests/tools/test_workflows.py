@@ -14,7 +14,7 @@ WORKFLOWS = sorted((REPOSITORY / ".github/workflows").glob("*.yml"))
 
 
 def test_workflows_are_discovered() -> None:
-    assert {path.name for path in WORKFLOWS} >= {"checks.yml", "audit.yml"}
+    assert {path.name for path in WORKFLOWS} >= {"checks.yml", "audit.yml", "hypothesis.yml"}
 
 
 @pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda path: path.name)
@@ -29,7 +29,9 @@ def test_every_action_is_pinned_to_a_commit(workflow: Path) -> None:
 @pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda path: path.name)
 def test_default_token_permissions_are_read_only(workflow: Path) -> None:
     assert re.search(
-        r"^permissions:\n  contents: read\n", workflow.read_text(encoding="utf-8"), re.MULTILINE
+        r"^permissions:(?: \{\}|\n  contents: read)\n",
+        workflow.read_text(encoding="utf-8"),
+        re.MULTILINE,
     )
 
 

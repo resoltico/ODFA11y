@@ -27,9 +27,8 @@ def test_native_math_export_retains_the_real_pdf_assurance_failure(
     verapdf = external_tool("verapdf")
     described = tmp_path / "described.odf"
     apply_answers(SOURCE, described, _plan())
-    pdf = export_pdfua(
-        described, tmp_path / "formula.pdf", export_settings("math_pdf_Export", soffice)
-    )
+    pdf = tmp_path / "formula.pdf"
+    export_pdfua(described, pdf, export_settings("math_pdf_Export", soffice))
     report = audit_pdfua(pdf)
     assert report.error_count != 0
     assert rules.PDF005.id in {f.rule_id for f in report.findings}

@@ -102,7 +102,7 @@ def test_pipeline_and_batch_retain_identity_failure_evidence_and_continue(
         ],
     )
     result = run_batch(manifest, tmp_path / "batch", RunSettings(profile=Profile.parse("source")))
-    assert [r.exit_status for r in result.items] == [2, 0]
+    assert [r.outcome_kind for r in result.items] == ["errors", "passed"]
     assert result.items[0].failed_stage is None
     assert result.items[0].error is not None
     assert not (tmp_path / "batch" / "changed").exists()

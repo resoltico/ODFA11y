@@ -8,7 +8,7 @@ from lxml import etree
 
 from odfa11y.audit import audit_odf
 from odfa11y.odf import OdfDocument, Part, qn, select_elements, validate
-from odfa11y.report import Report, Severity, exit_status
+from odfa11y.report import Report, Severity, outcome_kind
 from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules
 from tests.fixtures.paths import TESTS
@@ -34,5 +34,5 @@ def test_notes_warn_consistently_and_fail_strict_acceptance(tmp_path: Path, fami
     assert notes
     assert all(finding.severity == Severity.WARNING for finding in notes)
     scope = Report(kind=ReportKind.ODF, subject=source.name, findings=notes)
-    assert exit_status([scope], strict=True) == 1
-    assert exit_status([scope], strict=False) == 0
+    assert outcome_kind([scope], strict=True) == "strict-warnings"
+    assert outcome_kind([scope], strict=False) == "passed"

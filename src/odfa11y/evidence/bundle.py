@@ -2,17 +2,18 @@
 """Publish only declared binary, structured and textual evidence artifacts."""
 
 import json
+import os
 import shutil
-from collections.abc import Mapping
-from copy import deepcopy
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
 from lxml import etree
 
+from odfa11y.budget import Budget
 from odfa11y.contracts import JsonObject
-from odfa11y.errors import OutputOccupied
+from odfa11y.errors import DocumentRefusal, OutputOccupied
 from odfa11y.evidence.manifest import write_manifest
 from odfa11y.evidence.paths import unsafe_reason
 from odfa11y.evidence.redact import Redactor
@@ -32,19 +33,34 @@ class BinaryArtifact:
 @dataclass(frozen=True, slots=True)
 class JsonArtifact:
     value: JsonObject
+    byte_limit: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class TextArtifact:
-    value: str
+    value: str | Callable[[], str]
 
 
 @dataclass(frozen=True, slots=True)
 class XmlArtifact:
-    root: etree._Element
+    data: bytes
+
+    @classmethod
+    def from_redacted(cls, root: etree._Element) -> XmlArtifact:
+        return cls(etree.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
 type BundleArtifact = BinaryArtifact | JsonArtifact | TextArtifact | XmlArtifact
+
+
+class EvidenceSizeExceeded(DocumentRefusal):
+    """A serialized evidence artifact exceeds its format's byte limit."""
+
+    code = "evidence-size-exceeded"
+
+
+class BundleCommitInterrupted(KeyboardInterrupt):
+    """Interruption after the staged bundle became the destination directory."""
 
 
 def require_free_directory(directory: Path) -> None:
@@ -52,7 +68,12 @@ def require_free_directory(directory: Path) -> None:
 
 
 def write_bundle(
-    directory: str | Path, artifacts: Mapping[str, BundleArtifact], redactor: Redactor
+    directory: str | Path,
+    artifacts: Mapping[str, BundleArtifact],
+    redactor: Redactor,
+    *,
+    budget: Budget | None = None,
+    expected_digests: Mapping[str, str] | None = None,
 ) -> None:
     target = Path(directory)
     require_empty_directory(target)
@@ -67,39 +88,83 @@ def write_bundle(
     target.parent.mkdir(parents=True, exist_ok=True)
     staged = staging_sibling(target)
     staged.mkdir()
+    meter = _StagedBytes(budget or Budget())
     try:
         for name, artifact in artifacts.items():
             publish_file(
                 staged / name,
-                lambda stream, artifact=artifact: _write_artifact(artifact, stream, redactor),
+                lambda stream, name=name, artifact=artifact: _write_artifact(
+                    name, artifact, stream, redactor, meter
+                ),
             )
-        write_manifest(staged, names)
-        publish_directory(staged, target)
+        write_manifest(staged, names, meter=meter.write, expected_digests=expected_digests)
+        meter.budget.check_bytes(meter.total)
+        staged_identity = staged.stat()
+        try:
+            publish_directory(staged, target)
+        except KeyboardInterrupt as interruption:
+            try:
+                committed = os.path.samestat(staged_identity, target.lstat())
+            except OSError:
+                committed = False
+            if committed:
+                meter.budget.commit(meter.total)
+                raise BundleCommitInterrupted from interruption
+            raise
+        meter.budget.commit(meter.total)
     finally:
         if staged.exists():
             shutil.rmtree(staged)
 
 
-def _write_artifact(artifact: BundleArtifact, stream: BinaryIO, redactor: Redactor) -> None:
+@dataclass(slots=True)
+class _StagedBytes:
+    budget: Budget
+    total: int = 0
+
+    def write(self, stream: BinaryIO, data: bytes) -> None:
+        self.budget.check_bytes(self.total + len(data))
+        written = stream.write(data)
+        if written != len(data):
+            message = "Evidence staging write was short."
+            raise OSError(message)
+        self.total += written
+
+
+def _write_artifact(
+    name: str, artifact: BundleArtifact, stream: BinaryIO, redactor: Redactor, meter: _StagedBytes
+) -> None:
     match artifact:
         case BinaryArtifact(source=source):
             with source.open("rb") as content:
-                shutil.copyfileobj(content, stream)
-        case JsonArtifact(value=value):
-            encoded = (
-                json.dumps(redactor.record(value), indent=2, sort_keys=True, ensure_ascii=False)
-                + "\n"
-            )
-            stream.write(encoded.encode("utf-8"))
+                while chunk := content.read(64 * 1024):
+                    meter.write(stream, chunk)
+        case JsonArtifact(value=value, byte_limit=byte_limit):
+            _write_json(name, redactor.record(value), byte_limit, stream, meter)
         case TextArtifact(value=value):
-            stream.write(redactor.text(value).encode("utf-8"))
-        case XmlArtifact(root=root):
-            root = deepcopy(root)
-            for node in root.iter():
-                if node.text:
-                    node.text = redactor.text(node.text)
-                if node.tail:
-                    node.tail = redactor.text(node.tail)
-                for name, value in node.attrib.items():
-                    node.set(name, redactor.text(value))
-            stream.write(etree.tostring(root, encoding="utf-8", xml_declaration=True))
+            text = value if isinstance(value, str) else value()
+            meter.write(stream, redactor.text(text).encode("utf-8"))
+        case XmlArtifact(data=data):
+            meter.write(stream, data)
+
+
+def _write_json(
+    name: str, value: JsonObject, limit: int | None, stream: BinaryIO, meter: _StagedBytes
+) -> None:
+    start = meter.total
+    pending = bytearray()
+    encoder = json.JSONEncoder(indent=2, sort_keys=True, ensure_ascii=False)
+    for fragment in encoder.iterencode(value):
+        pending.extend(fragment.encode("utf-8"))
+        if limit is not None and meter.total - start + len(pending) + 1 > limit:
+            meter.budget.check_bytes(start + limit)
+            message = (
+                f"The {name} evidence record exceeds its {limit}-byte format limit. "
+                "Run separately reviewed smaller source documents to produce evidence."
+            )
+            raise EvidenceSizeExceeded(message)
+        if len(pending) >= 64 * 1024:
+            meter.write(stream, bytes(pending))
+            pending.clear()
+    pending.extend(b"\n")
+    meter.write(stream, bytes(pending))

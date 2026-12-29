@@ -14,7 +14,7 @@ mkdir "$odfa11y_work"
 soffice "-env:UserInstallation=file://$odfa11y_work/profile" --headless \
   --convert-to odt --outdir "$odfa11y_work" docs/examples/report-source.html
 uv run --no-sync odfa11y audit "$odfa11y_work/report-source.odt" --format json
-uv run --no-sync odfa11y plan "$odfa11y_work/report-source.odt" > "$odfa11y_work/plan.toml"
+uv run --no-sync odfa11y plan create "$odfa11y_work/report-source.odt" --output "$odfa11y_work/plan.toml"
 ```
 
 The source contains a first structural heading at level 3, an undescribed graphic and a plain
@@ -25,18 +25,19 @@ copying illustrative fingerprints or assuming a particular template size.
 A generated block contains a live identity and inert answers, for example:
 
 ```toml
-# HEADING002 error: "Heading hierarchy starts at level 3; expected level 1."
+# HEADING002 warning: "Heading hierarchy starts at level 3. Review the intended outline."
 # h, "Sampling sites"
 [decisions."heading.level"."content/heading[1]"]
 # Current: {"level": "3"}
 fingerprint = "339911db36884cc9"
-# level = 1  # Intended outline level.
+unanswered = true
+# Field level (integer; at least 1; at most 10). Intended outline level.
 ```
 
 ## Review answers and inspect the prediction
 
 Save a separate `reviewed.toml`, retaining its generated source hash/fingerprints. This
-example deliberately supplies the following three answers:
+example replaces the unanswered marker in each of these three blocks:
 
 ```toml
 # In the existing heading block:
@@ -48,7 +49,7 @@ enabled = true
 ```
 
 The description is an example human answer, not a machine assessment of an unavailable chart.
-The other fields stay commented. Unanswered blocks change nothing; empty alternative text
+Leave the unanswered marker in every other block. Unanswered blocks change nothing; empty alternative text
 is not an accepted way to express a decorative role.
 
 ```sh
@@ -81,11 +82,11 @@ uv run --no-sync odfa11y verify-evidence "$odfa11y_work/evidence-pdf" --format j
 Remediation can publish a guarded candidate while its audit retains `HEADING002`. Native
 export refuses the unavailable chart resource; dependent PDF/fidelity stages have no inputs.
 A run can retain a verifiable evidence bundle despite those failures. Inspect the actual
-status and stage reasons; integrity verification establishes recorded bytes, not passing
-accessibility or native gates.
+stage reasons in the failed run. Verification returns exit 0 for intact evidence and a
+separate blocked distribution disposition.
 
-Open `REVIEW.md`: outstanding human work comes first, the checklist reflects observed
-source topics, and facts appear once as source → candidate. Embed/review the actual chart
+Open `REVIEW.html`: outstanding human work comes first, the checklist identifies source, candidate and PDF tasks, including unresolved trace occurrences.
+Facts appear once as source → candidate. Embed/review the actual chart
 in the authoring application and generate a newly bound plan before attempting distribution.
 
 Without veraPDF, the production preparation control is:
@@ -99,3 +100,42 @@ uv run --no-sync odfa11y run "$odfa11y_work/report-source.odt" \
 With veraPDF unavailable, preparation exits **3** and creates no production directory.
 A selected executable does not make independent validation optional. See
 [profiles](WORKFLOW.md#retain-evidence) and [evidence semantics](EVIDENCE.md).
+
+## Installed-wheel source-only walkthrough
+
+Build and qualify the development wheel from this checkout, then install it into a fresh
+Python 3.15 environment. The stable GitHub v0.9.0 wheel has the same package version and
+different contents. The example is available in this development wheel.
+
+```sh
+uv sync --locked --group audit
+uv run --no-sync python -m tools.check build release
+python3.15 -m venv /absolute/wheel-demo-environment
+/absolute/wheel-demo-environment/bin/python -m pip install /absolute/checkout/dist/odfa11y-0.9.0-py3-none-any.whl
+```
+
+Open a new working directory and activate the demo environment. Copy the bundled flat Writer
+source with Python.
+
+```sh
+python -c 'from importlib.resources import files; from pathlib import Path; Path("first-run.fodt").write_bytes(files("odfa11y").joinpath("examples", "first-run.fodt").read_bytes())'
+odfa11y plan create first-run.fodt --output reviewed.toml
+```
+
+The example has valid ODF 1.4 markup and one finding, a missing document title. Within
+the metadata question, replace `unanswered = true` with this reviewed answer:
+
+```toml
+title = "Garden volunteer orientation"
+```
+
+```sh
+odfa11y plan check first-run.fodt reviewed.toml
+odfa11y remediate first-run.fodt reviewed.fodt --plan reviewed.toml --dry-run
+odfa11y run first-run.fodt --plan reviewed.toml --output-dir evidence --profile source
+odfa11y verify-evidence evidence
+```
+
+The preview resolves `META001`. The source run retains the reviewed candidate and
+the evidence records. The description and embedded image are protected content.
+This example runs without LibreOffice, veraPDF or Java.

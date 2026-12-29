@@ -20,7 +20,7 @@ def test_linked_image_refusal_names_the_frame_and_embedding_action(tmp_path: Pat
     destination = tmp_path / "publication.pdf"
     with pytest.raises(DocumentRefusal) as caught:
         export_document(source, destination, native_tools=native_fakes())
-    assert caught.value.exit_status == 2
+    assert caught.value.outcome_kind == "errors"
     assert caught.value.remedy is not None
     assert caught.value.remedy.action is RemedyAction.EMBED_RESOURCE
     assert caught.value.remedy.target == "frame 'Asset'"
@@ -42,10 +42,10 @@ def test_corrupt_source_is_refused_by_audit_and_remediate(tmp_path: Path) -> Non
 def test_old_plan_header_has_a_regeneration_remedy() -> None:
     with pytest.raises(PlanError) as caught:
         parse_tables({"plan": {"format": 1}}, registered_kinds())
-    assert caught.value.exit_status == 4
+    assert caught.value.outcome_kind == "usage-error"
     assert caught.value.remedy is not None
     assert caught.value.remedy.action is RemedyAction.REGENERATE_PLAN
-    assert "schema_version" in str(caught.value)
+    assert "Generate a fresh version 2 plan" in str(caught.value)
 
 
 def test_error_envelopes_bound_each_diagnostic_without_dropping_plan_problems() -> None:

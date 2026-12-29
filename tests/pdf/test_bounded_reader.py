@@ -50,12 +50,12 @@ def test_all_filtered_reads_are_budget_owned_and_a_bypass_is_detected(
     assert rules.PDF001.id not in {finding.rule_id for finding in audit_pdfua(path).findings}
     assert len(decoded) == 2
 
-    def bypass(pdf: BoundedPdf, _report: object) -> None:
+    def bypass(pdf: BoundedPdf) -> None:
         metadata = pdf.catalog["/Metadata"].get_object()
         assert isinstance(metadata, StreamObject)
         metadata.get_data()
 
-    monkeypatch.setattr("odfa11y.pdf.audit._audit_xmp", bypass)
+    monkeypatch.setattr("odfa11y.pdf.audit._identity", bypass)
     with pytest.raises(AssertionError, match="outside the bounded reader"):
         audit_pdfua(path)
 

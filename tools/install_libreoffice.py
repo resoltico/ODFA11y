@@ -2,6 +2,7 @@
 """Install the pinned LibreOffice input through one platform-aware CI path."""
 
 import argparse
+import os
 import subprocess
 import sys
 import tarfile
@@ -25,16 +26,12 @@ def install(destination: Path) -> Path:
         with tarfile.open(archive) as bundle:
             bundle.extractall(destination / "unpacked", filter="data")
         packages = sorted((destination / "unpacked").glob("*/DEBS/*.deb"))
-        subprocess.run(["sudo", "apt-get", "update"], check=True, stdout=sys.stderr)  # noqa: S607  CI system package installation.
-        subprocess.run(  # noqa: S603  Fixed CI qualification commands; no shell or document-controlled executable.
-            [  # noqa: S607  Fixed CI qualification commands; no shell or document-controlled executable.
-                "sudo",
-                "apt-get",
-                "install",
-                "-y",
-                "--no-install-recommends",
-                *(str(path) for path in packages),
-            ],
+        apt = ["apt-get"] if os.getuid() == 0 else ["sudo", "apt-get"]
+        subprocess.run(  # noqa: S603  Fixed CI system package installation.
+            [*apt, "update"], check=True, stdout=sys.stderr
+        )
+        subprocess.run(  # noqa: S603  Fixed CI system package installation.
+            [*apt, "install", "-y", "--no-install-recommends", *(str(path) for path in packages)],
             check=True,
             stdout=sys.stderr,
         )

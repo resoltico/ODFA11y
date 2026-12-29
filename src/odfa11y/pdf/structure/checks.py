@@ -12,6 +12,7 @@ from odfa11y.pdf.reading.reader import PageContent
 from odfa11y.pdf.reading.structure import role_map_of
 from odfa11y.pdf.structure.links import check_link_structure
 from odfa11y.pdf.structure.marked_content import check_marked_content
+from odfa11y.pdf.validation import PdfTarget
 from odfa11y.rules import registry as rules
 lazy from odfa11y.pdf.reading.structure import StructureNode
 lazy from odfa11y.pdf.structure.links import LinkAnnotation
@@ -35,9 +36,28 @@ class PdfStructureMeasurements:
     structure_tags: Annotated[
         dict[str, int] | None, Description("Reachable structure roles and their counts.")
     ] = None
-    role_map: Annotated[
-        dict[str, str] | None, Description("PDF custom-to-standard structure role mapping.")
+    resolved_roles: Annotated[
+        dict[str, int] | None, Description("Resolved standard role counts.")
     ] = None
+    role_map: Annotated[
+        dict[str, str] | None,
+        Description("Legacy structure-tree root /RoleMap entries. Excludes /RoleMapNS."),
+    ] = None
+
+
+@dataclass(frozen=True, slots=True)
+class NamespacedRole:
+    namespace: str
+    tag: str
+    resolved_role: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class PdfNamespaceMeasurements:
+    """Observed role resolutions for reachable elements in explicit namespaces."""
+
+    producer: Literal["pdf-namespace-roles"] = field(default="pdf-namespace-roles", init=False)
+    roles: tuple[NamespacedRole, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +72,8 @@ def audit_structure(
     report: Report,
     annotations: list[LinkAnnotation],
     pages: Iterable[PageContent],
+    *,
+    target: PdfTarget = PdfTarget.UA1,
 ) -> StructureAnalysis:
     """Record structure tags and report structure, link and marked-content defects.
 
@@ -65,17 +87,43 @@ def audit_structure(
     """
     nodes = [node for node in top.walk() if node is not top]
     counts = Counter(node.tag for node in nodes)
-    report.measure(PdfStructureMeasurements(structure_tags=dict(sorted(counts.items()))))
+    resolved = Counter(node.role for node in nodes if node.role is not None)
+    report.measure(
+        PdfStructureMeasurements(
+            structure_tags=dict(sorted(counts.items())),
+            resolved_roles=dict(sorted(resolved.items())),
+        )
+    )
     role_map = role_map_of(top.element)
     if role_map:
         report.measure(PdfStructureMeasurements(role_map=dict(sorted(role_map.items()))))
+    namespaced = {
+        NamespacedRole(node.namespace, node.tag, node.role)
+        for node in nodes
+        if node.namespace is not None
+    }
+    if namespaced:
+        report.measure(
+            PdfNamespaceMeasurements(
+                tuple(
+                    sorted(
+                        namespaced,
+                        key=lambda row: (row.namespace, row.tag, row.resolved_role or ""),
+                    )
+                )
+            )
+        )
     check_link_structure(annotations, nodes, report)
     graphic_count = check_marked_content(pages, nodes, report)
     _check_roles(nodes, report)
-    _check_figures(nodes, report)
-    _check_headings(nodes, report)
-    _check_lists(nodes, report)
-    _check_tables(nodes, report)
+    if target is not PdfTarget.WTPDF_REUSE:
+        _check_figures(nodes, report, allow_actual_text=target is not PdfTarget.UA1)
+    if target is PdfTarget.UA1:
+        _check_headings(nodes, report)
+        _check_lists(nodes, report)
+        _check_tables(nodes, report)
+    elif any(node.role == "H" for node in nodes):
+        report.raise_(rules.PDF030)
     return StructureAnalysis(graphic_count, dict(counts), len(annotations))
 
 
@@ -84,16 +132,21 @@ def _check_roles(nodes: list[StructureNode], report: Report) -> None:
     if unmapped:
         report.raise_(
             rules.PDF012,
-            "Custom structure types do not resolve to standard types through /RoleMap.",
+            "One or more structure types do not resolve through the applicable role map.",
             details={"unmapped_structure_types": unmapped},
         )
     if not any(_heading_level(node) for node in nodes):
         report.raise_(rules.PDF009, "No PDF heading structure tags were detected.")
 
 
-def _check_figures(nodes: list[StructureNode], report: Report) -> None:
+def _check_figures(nodes: list[StructureNode], report: Report, *, allow_actual_text: bool) -> None:
     figures = [node for node in nodes if node.role == "Figure"]
-    missing = [node for node in figures if not has_text(node.element.get("/Alt"))]
+    missing = [
+        node
+        for node in figures
+        if not has_text(node.element.get("/Alt"))
+        and not (allow_actual_text and has_text(node.element.get("/ActualText")))
+    ]
     if missing:
         report.raise_(
             rules.PDF008,

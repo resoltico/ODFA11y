@@ -127,6 +127,14 @@ def language_targets(document: OdfDocument) -> dict[TargetPath, etree._Element]:
     return document.derived("text.language_targets", lambda: _language_targets(document))
 
 
+def language_target_paths(document: OdfDocument) -> dict[etree._Element, TargetPath]:
+    """Reuse the inverse target index for one document tree generation."""
+    return document.derived(
+        "text.language_target_paths",
+        lambda: {node: target for target, node in language_targets(document).items()},
+    )
+
+
 def _language_targets(document: OdfDocument) -> dict[TargetPath, etree._Element]:
     counts: dict[str, int] = {}
     targets = {}

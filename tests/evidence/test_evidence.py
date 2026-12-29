@@ -2,10 +2,10 @@
 """Evidence bundles: atomic publication, safe verification, path hygiene, honest review sheets."""
 
 from dataclasses import replace
+from html import unescape
 lazy from pathlib import Path
 
 import pytest
-from markdown_it import MarkdownIt
 
 from odfa11y.errors import DocumentRefusal, IoFailure, OutputOccupied
 from odfa11y.evidence import Redactor, require_free_directory
@@ -63,13 +63,12 @@ def test_failed_publication_leaves_no_partial_bundle(tmp_path: Path) -> None:
 
 def test_review_separates_facts_from_decisions_and_never_overclaims() -> None:
     text = render_review(record())
-    assert "## Machine-established facts" in text
-    rendered = MarkdownIt("commonmark").render(text)
-    assert "<code>audit-pdf</code> pdf-document.page_count: 2" in rendered
-    assert f"{rules.PDF006.id}: No title display." in rendered
+    assert "<h2>Machine-established facts</h2>" in text
+    assert "audit-pdf pdf-document.page_count: 2" in text
+    assert f"{rules.PDF006.id}. {rules.PDF006.severity.value}: No title display." in text
     assert "not PDF/UA validation" in text
     for item in REVIEW_ITEMS:
-        assert MarkdownIt("commonmark").render(f"- [ ] {item.text}").splitlines()[1] in rendered
+        assert f"{item.text}</li>" in unescape(text)
 
 
 def test_review_omits_the_validation_caveat_only_when_verapdf_passed() -> None:
@@ -77,7 +76,7 @@ def test_review_omits_the_validation_caveat_only_when_verapdf_passed() -> None:
     passed = replace(passed, stages=(passed.stages[0], replace(passed.stages[1], outcome=Passed())))
     assert "not PDF/UA validation" not in render_review(passed)
     failed = record(status="failed", failed_stage="fidelity")
-    assert "(failed at `fidelity`)" in render_review(failed)
+    assert "(failed at fidelity)" in render_review(failed)
 
 
 def test_review_items_appear_in_the_accessibility_guide() -> None:
@@ -86,7 +85,7 @@ def test_review_items_appear_in_the_accessibility_guide() -> None:
         assert item.key in guide
 
 
-def test_review_table_cells_stay_on_one_line_and_escape_pipes() -> None:
+def test_review_table_cells_stay_on_one_line_with_literal_pipes() -> None:
     failed = record(status="failed", failed_stage="remediate")
     failed = replace(
         failed,
@@ -101,8 +100,10 @@ def test_review_table_cells_stay_on_one_line_and_escape_pipes() -> None:
         ),
     )
     table = [
-        line for line in render_review(failed).splitlines() if line.startswith("| `audit-pdf`")
+        line
+        for line in render_review(failed).splitlines()
+        if '<th scope="row">audit-pdf</th>' in line
     ]
     assert len(table) == 1
-    assert "a \\| b" in table[0]
+    assert "a | b" in table[0]
     assert "\n" not in table[0]

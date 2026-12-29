@@ -103,13 +103,15 @@ def test_candidate_findings_do_not_block_export_or_pdf_checks(tmp_path: Path) ->
     assert not isinstance(outcomes[Stage.AUDIT_PDF], Skipped)
     assert isinstance(outcomes[Stage.FIDELITY], Passed)
     assert len(calls) == 2
-    assert result.exit_status == 2
+    assert result.outcome_kind == "errors"
     assert (tmp_path / "bundle" / "remediated.pdf").is_file()
 
 
 def test_validator_gate_failure_does_not_block_fidelity(tmp_path: Path) -> None:
     source = make_minimal_odt(tmp_path / "doc.odt")
-    native = replace(native_fakes(), validate=lambda *_args, **_kwargs: validation_result(False))
+    native = replace(
+        native_fakes(), validate=lambda pdf, **_kwargs: validation_result(Path(pdf), False)
+    )
     result = run(
         source,
         reviewed_plan(source),
@@ -120,7 +122,7 @@ def test_validator_gate_failure_does_not_block_fidelity(tmp_path: Path) -> None:
     outcomes = {stage.name: stage.outcome for stage in result.stages}
     assert isinstance(outcomes[Stage.VALIDATE_PDF], GateFailed)
     assert isinstance(outcomes[Stage.FIDELITY], Passed)
-    assert result.exit_status == 2
+    assert result.outcome_kind == "errors"
     assert check_bundle(tmp_path / "bundle") == []
 
 

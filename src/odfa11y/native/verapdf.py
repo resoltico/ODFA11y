@@ -9,7 +9,6 @@ from typing import Protocol
 from odfa11y.errors import ToolFailure
 from odfa11y.native.process import find_executable, run_bounded
 from odfa11y.native.tools import VeraPdf
-from odfa11y.tool_identity import ToolIdentity
 from odfa11y.tool_timeout import Timeout
 
 
@@ -17,7 +16,7 @@ from odfa11y.tool_timeout import Timeout
 class ValidationOutput:
     xml: bytes
     diagnostics: str
-    identity: ToolIdentity
+    returncode: int
 
 
 def find_verapdf(requested: str | Path | None = None) -> str:
@@ -36,11 +35,11 @@ def run_verapdf(
     pdf: str | Path,
     *,
     tool: VeraPdf,
-    flavour: str = "ua1",
+    flavour: str,
     timeout: float,
     max_report_bytes: int,
 ) -> ValidationOutput:
-    """Run the selected validator and return bounded XML output and diagnostics.
+    """Run the selected validator and return complete XML output and bounded diagnostics.
 
     Interpretation of a completed report belongs to the caller, including noncompliance
     reports returned with a nonzero process status.
@@ -57,17 +56,31 @@ def run_verapdf(
         str(Path(pdf).resolve()),
     ]
     try:
-        completed = run_bounded(command, timeout=timeout, max_output=max_report_bytes)
+        if tool.locale is None:
+            completed = run_bounded(command, timeout=timeout, max_output=max_report_bytes)
+        else:
+            completed = run_bounded(
+                command,
+                timeout=timeout,
+                max_output=max_report_bytes,
+                env=tool.locale.child_environment(),
+            )
     except subprocess.TimeoutExpired as exc:
         msg = f"veraPDF timed out after {timeout} s"
         raise ToolFailure(msg) from exc
+    diagnostics = completed.stderr.strip()
+    if not completed.stdout_eof:
+        msg = "veraPDF stdout capture ended without a confirmed EOF."
+        raise ToolFailure(msg, details=diagnostics)
     if completed.stdout_truncated:
         msg = f"veraPDF output exceeded {max_report_bytes} bytes"
-        raise ToolFailure(msg)
-    if completed.returncode != 0 and not completed.stdout_bytes.strip():
+        raise ToolFailure(msg, details=diagnostics)
+    if completed.returncode not in {0, 1} or (
+        completed.returncode == 1 and not completed.stdout_bytes.strip()
+    ):
         msg = f"veraPDF failed (exit status {completed.returncode})."
-        raise ToolFailure(msg, details=completed.stderr.strip())
-    return ValidationOutput(completed.stdout_bytes, completed.stderr, tool.identity)
+        raise ToolFailure(msg, details=diagnostics)
+    return ValidationOutput(completed.stdout_bytes, completed.stderr, completed.returncode)
 
 
 class Validator(Protocol):
@@ -80,5 +93,5 @@ class Validator(Protocol):
         tool: VeraPdf,
         timeout: float,
         max_report_bytes: int,
-        flavour: str = "ua1",
+        flavour: str,
     ) -> ValidationOutput: ...

@@ -17,7 +17,7 @@ from odfa11y.families.text.language.effective import (
     INLINE,
     effective_languages,
     effective_text_properties,
-    language_targets,
+    language_target_paths,
     languages_from_properties,
 )
 from odfa11y.families.text.language.styles import (
@@ -86,7 +86,7 @@ def language_fingerprint(document: OdfDocument, node: etree._Element) -> Fingerp
         Sixteen lowercase hexadecimal characters, stable after verified language edits.
 
     """
-    targets = {node: target for target, node in language_targets(document).items()}
+    targets = language_target_paths(document)
     catalog = styles_of(document)
     styles = []
     for styled in reversed([node, *node.iterancestors()]):

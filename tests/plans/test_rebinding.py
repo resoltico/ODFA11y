@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""New source-bound plans carry only answers whose reviewed identities survive."""
+"""Fresh plans, stale questions and old-format refusal."""
 
 import tomllib
 from pathlib import Path
@@ -20,9 +20,7 @@ from odfa11y.remediate.catalogue import registered_kinds
 from tests.fixtures.writer import make_minimal_odt
 
 
-def test_new_plan_carries_matching_answers_and_fidelity_but_comments_changed_targets(
-    tmp_path: Path,
-) -> None:
+def test_changed_source_requires_fresh_answers(tmp_path: Path) -> None:
     source = make_minimal_odt(tmp_path / "source.odt", features={"with_image_without_alt": True})
     question = next(
         question
@@ -40,25 +38,16 @@ def test_new_plan_carries_matching_answers_and_fidelity_but_comments_changed_tar
     title.text = "Changed unrelated metadata"
     changed = tmp_path / "changed.odt"
     document.save(changed)
-    _, template = prepare_plan(changed, previous=previous)
+    with pytest.raises(PlanError, match="digest mismatch"):
+        previous.verify_source(changed)
+    _, template = prepare_plan(changed)
     assert template is not None
-    plan = parse_tables(tomllib.loads(template), registered_kinds())
-    assert plan.header.source != previous.header.source
-    assert plan.decisions == previous.decisions
-    assert plan.fidelity == previous.fidelity
-    plan.verify_source(changed)
-    frame = next(document.tree(Part.CONTENT).iter(xml_names.DRAW_FRAME))
-    frame.set(xml_names.SVG_WIDTH, "5cm")
-    different = tmp_path / "different.odt"
-    document.save(different)
-    _, template = prepare_plan(different, previous=previous)
-    assert template is not None
-    assert "# Not carried:" in template
-    assert '# title = "Reviewed logo"' in template
     plan = parse_tables(tomllib.loads(template), registered_kinds())
     assert plan.decisions == ()
-    assert plan.fidelity == previous.fidelity
-    assert plan.unanswered
+    assert plan.fidelity == Pagination.SAME()
+    assert any(block.kind_id == question.kind.id for block in plan.unanswered)
+    assert "Reviewed logo" not in template
+    plan.verify_source(changed)
 
 
 def test_optional_language_overrides_are_available_only_when_requested(tmp_path: Path) -> None:
@@ -87,7 +76,7 @@ def test_stale_unanswered_block_warns_without_changing_or_failing_a_dry_run(
     values["decisions"]["graphic.alternative"]["content/frame[name=Logo]"]["fingerprint"] = "stale"
     if target_state == "missing":
         values["decisions"]["graphic.alternative"] = {
-            "content/frame[name=Absent]": {"fingerprint": "0" * 16}
+            "content/frame[name=Absent]": {"fingerprint": "0" * 16, "unanswered": True}
         }
     plan = parse_tables(values, registered_kinds())
     before = source.read_bytes()
@@ -98,7 +87,7 @@ def test_stale_unanswered_block_warns_without_changing_or_failing_a_dry_run(
     assert block.reason
     assert ("fingerprint" if target_state == "fingerprint" else "exactly one") in block.reason
     assert result.outcomes == ()
-    assert result.exit_status == 0
+    assert result.outcome_kind == "passed"
     assert not destination.exists()
     assert source.read_bytes() == before
 
@@ -122,7 +111,7 @@ def test_loading_reports_invalid_answers_and_every_independent_source_binding(
     wrong_digest = ("0" if digest[0] != "0" else "1") + digest[1:]
     plan_file = tmp_path / "invalid.toml"
     plan_file.write_text(
-        '[plan]\nschema_version = 1\ngenerator = "test"\nsource.sha256 = "' + wrong_digest + '"\n'
+        '[plan]\nschema_version = 2\ngenerator = "test"\nsource.sha256 = "' + wrong_digest + '"\n'
         '[decisions."graphic.alternative"."content/frame[name=Logo]"]\n'
         'title = " "\nfingerprint = "' + wrong + '"\n'
         '[decisions."graphic.alternative"."content/frame[name=Absent]"]\n'

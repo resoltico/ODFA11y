@@ -20,24 +20,74 @@ Inspect ODF or PDF inputs without changing them.
 | `-h, --help` | 0 | no |  | show this help message and exit |
 | `sources` | + | yes |  | One or more input documents. |
 | `--schema` | 0 | no | False | Validate ODF against its declared schema. |
-| `--validate` | 0 | no | False | Request independent PDF/UA validation. |
+| `--pdf-target` | 1 | no | choices: ua1, ua2, wt1a, wt1r | Requested PDF conformance target. |
 | `--verapdf` | 1 | no |  | veraPDF executable (default: PATH). |
 | `--timeout` | 1 | no | 120.0 | Seconds per native call (default: 120). |
 | `--format` | 1 | no | text; choices: text, json, sarif | Output representation (default: text). |
 | `--strict` | 0 | no | False | Reject warning findings as well as errors. |
 | `--source-root` | 1 | no |  | Confined source root, required for SARIF output. |
+| `--output` | 1 | no |  | Write to a named output file. |
+| `--replace` | 0 | no | False | Atomically replace an existing regular output file. |
+| `--quiet` | 0 | no | False | Suppress progress updates. |
+| `--width` | 1 | no |  | Override the terminal display width. |
+| `--severity` | 1 | no | choices: error, warning, info | Include this severity in text findings. |
+| `--rule` | 1 | no |  | Include this rule in text findings. |
+| `--limit` | 1 | no |  | Maximum text finding rows per report. |
+| `--group` | 1 | no | choices: severity, rule | Group text findings. |
 
 ## plan
 
-Prepare source-bound questions with inert unanswered blocks.
+Create or check a source-bound plan.
+
+| Argument | Values | Required | Default / choices | Help |
+| --- | --- | --- | --- | --- |
+| `-h, --help` | 0 | no |  | show this help message and exit |
+
+### plan create
+
+Prepare source-bound questions with explicit unanswered states.
 
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | show this help message and exit |
 | `source` | 1 | yes |  | Input document. |
-| `--from` | 1 | no |  | Carry answers whose bindings still match. |
+| `--output` | 1 | no |  | Write to a named output file. |
+| `--replace` | 0 | no | False | Atomically replace an existing regular output file. |
 | `--all` | 0 | no | False | Include optional overrides not raised by findings. |
 | `--format` | 1 | no | text; choices: text, json | Output representation (default: text). |
+
+### plan check
+
+Compile reviewed answers without editing the source.
+
+| Argument | Values | Required | Default / choices | Help |
+| --- | --- | --- | --- | --- |
+| `-h, --help` | 0 | no |  | show this help message and exit |
+| `source` | 1 | yes |  | Input document. |
+| `review` | 1 | yes |  | Source-bound plan to check. |
+| `--format` | 1 | no | text; choices: text, json | Output representation (default: text). |
+
+### plan diff
+
+Compare two sets of explicit plan answers.
+
+| Argument | Values | Required | Default / choices | Help |
+| --- | --- | --- | --- | --- |
+| `-h, --help` | 0 | no |  | show this help message and exit |
+| `before` | 1 | yes |  | First current-format plan. |
+| `after` | 1 | yes |  | Second current-format plan. |
+| `--format` | 1 | no | text; choices: text, json | Output representation (default: text). |
+
+### plan format
+
+Render a current-format plan canonically.
+
+| Argument | Values | Required | Default / choices | Help |
+| --- | --- | --- | --- | --- |
+| `-h, --help` | 0 | no |  | show this help message and exit |
+| `review` | 1 | yes |  | Current-format plan to render. |
+| `--output` | 1 | no |  | Write to a named output file. |
+| `--replace` | 0 | no | False | Atomically replace an existing regular output file. |
 
 ## remediate
 
@@ -49,7 +99,7 @@ Apply reviewed answers under preservation and schema guards.
 | `source` | 1 | yes |  | Input document. |
 | `destination` | 1 | yes |  | Output file, distinct from the source. |
 | `--plan` | 1 | yes |  | TOML plan with reviewed answers and a fidelity policy. |
-| `--dry-run` | 0 | no | False | Preview changes and remaining findings without publishing. |
+| `--dry-run` | 0 | no | False | Preview without writing output. |
 | `--replace` | 0 | no | False | Atomically replace an existing regular output file. |
 | `--format` | 1 | no | text; choices: text, json | Output representation (default: text). |
 
@@ -83,6 +133,14 @@ Compare source and candidate fidelity under an explicit policy.
 | `--format` | 1 | no | text; choices: text, json, sarif | Output representation (default: text). |
 | `--strict` | 0 | no | False | Reject warning findings as well as errors. |
 | `--source-root` | 1 | no |  | Confined source root, required for SARIF output. |
+| `--output` | 1 | no |  | Write to a named output file. |
+| `--replace` | 0 | no | False | Atomically replace an existing regular output file. |
+| `--quiet` | 0 | no | False | Suppress progress updates. |
+| `--width` | 1 | no |  | Override the terminal display width. |
+| `--severity` | 1 | no | choices: error, warning, info | Include this severity in text findings. |
+| `--rule` | 1 | no |  | Include this rule in text findings. |
+| `--limit` | 1 | no |  | Maximum text finding rows per report. |
+| `--group` | 1 | no | choices: severity, rule | Group text findings. |
 
 ## run
 
@@ -94,11 +152,18 @@ Prepare, remediate and retain selected assurance evidence.
 | `source` | 1 | yes |  | Input document. |
 | `--plan` | 1 | yes |  | TOML plan with reviewed answers and a fidelity policy. |
 | `--output-dir` | 1 | yes |  | Evidence output directory. |
-| `--profile` | 1 | no | pdf; choices: source, pdf, production | Assurance profile (default: pdf): source: Inspect and remediate the OpenDocument source without native export.; pdf: Inspect source, native PDF export and fidelity without requiring veraPDF.; production: Require PDF/UA validation and reject warnings as well as errors. |
+| `--config` | 1 | no |  | Read a named workflow TOML file. |
+| `--profile` | 1 | no | choices: source, pdf, production | Workflow depth (default: pdf). source — Inspect and remediate the OpenDocument source without native export. pdf — Inspect source, native PDF export and fidelity without requiring veraPDF. production — Include independent PDF validation for publication evidence. |
+| `--warning-policy` | 1 | no | choices: review, strict | Advisory warning treatment. |
+| `--pdf-target` | 1 | no | choices: ua1, ua2, wt1a, wt1r | Requested PDF conformance target. |
+| `--quiet` | 0 | no | False | Suppress progress updates. |
+| `--wall-time` | 1 | no |  | Wall-time budget in seconds. |
+| `--evidence-bytes` | 1 | no |  | Maximum retained evidence bytes. |
 | `--soffice` | 1 | no |  | LibreOffice executable (default: PATH). |
-| `--timeout` | 1 | no | 120.0 | Seconds per native call (default: 120). |
 | `--verapdf` | 1 | no |  | veraPDF executable (default: PATH). |
+| `--timeout` | 1 | no |  | Seconds per native call (default: 120). |
 | `--format` | 1 | no | text; choices: text, json | Output representation (default: text). |
+| `--private-validator-report` | 1 | no |  | Retain raw XML separately. |
 
 ## batch
 
@@ -108,12 +173,21 @@ Execute independent batch-file items and retain progress.
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | show this help message and exit |
 | `batch_file` | 1 | yes |  | Batch file listing document IDs, source paths and plans. |
-| `--output-dir` | 1 | yes |  | Evidence output directory. |
-| `--profile` | 1 | no | pdf; choices: source, pdf, production | Assurance profile (default: pdf): source: Inspect and remediate the OpenDocument source without native export.; pdf: Inspect source, native PDF export and fidelity without requiring veraPDF.; production: Require PDF/UA validation and reject warnings as well as errors. |
+| `--output-dir` | 1 | no |  | Evidence output directory. |
+| `--config` | 1 | no |  | Read a named workflow TOML file. |
+| `--profile` | 1 | no | choices: source, pdf, production | Workflow depth (default: pdf). source — Inspect and remediate the OpenDocument source without native export. pdf — Inspect source, native PDF export and fidelity without requiring veraPDF. production — Include independent PDF validation for publication evidence. |
+| `--warning-policy` | 1 | no | choices: review, strict | Advisory warning treatment. |
+| `--pdf-target` | 1 | no | choices: ua1, ua2, wt1a, wt1r | Requested PDF conformance target. |
+| `--quiet` | 0 | no | False | Suppress progress updates. |
+| `--wall-time` | 1 | no |  | Wall-time budget in seconds. |
+| `--evidence-bytes` | 1 | no |  | Maximum retained evidence bytes. |
 | `--soffice` | 1 | no |  | LibreOffice executable (default: PATH). |
-| `--timeout` | 1 | no | 120.0 | Seconds per native call (default: 120). |
 | `--verapdf` | 1 | no |  | veraPDF executable (default: PATH). |
+| `--timeout` | 1 | no |  | Seconds per native call (default: 120). |
 | `--format` | 1 | no | text; choices: text, json | Output representation (default: text). |
+| `--dry-run` | 0 | no | False | Preview without writing output. |
+| `--resume` | 0 | no | False | Resume a matching batch journal. |
+| `--generate-plans` | 0 | no | False | Prepare unanswered plans only. |
 
 ## verify-evidence
 
@@ -123,6 +197,8 @@ Check recorded-file integrity without asserting accessibility.
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | show this help message and exit |
 | `directory` | 1 | yes |  | Evidence bundle directory to verify. |
+| `--review` | 1 | no |  | Evaluate a detached publication review. |
+| `--external-validator` | 2 | no |  | Bind a detached external validator attachment without granting approval. |
 | `--format` | 1 | no | text; choices: text, json | Output representation (default: text). |
 
 ## doctor
@@ -135,6 +211,36 @@ Measure native tool identities and scoped capability experiments.
 | `--soffice` | 1 | no |  | LibreOffice executable (default: PATH). |
 | `--timeout` | 1 | no | 120.0 | Seconds per native call (default: 120). |
 | `--verapdf` | 1 | no |  | veraPDF executable (default: PATH). |
+| `--format` | 1 | no | text; choices: text, json | Output representation (default: text). |
+
+## config
+
+Show effective workflow settings.
+
+| Argument | Values | Required | Default / choices | Help |
+| --- | --- | --- | --- | --- |
+| `-h, --help` | 0 | no |  | show this help message and exit |
+| `operation` | 1 | yes | choices: show | Inspect resolved options and their origins. |
+| `--config` | 1 | no |  | Read a named workflow TOML file. |
+| `--profile` | 1 | no | choices: source, pdf, production | Workflow depth (default: pdf). source — Inspect and remediate the OpenDocument source without native export. pdf — Inspect source, native PDF export and fidelity without requiring veraPDF. production — Include independent PDF validation for publication evidence. |
+| `--warning-policy` | 1 | no | choices: review, strict | Advisory warning treatment. |
+| `--pdf-target` | 1 | no | choices: ua1, ua2, wt1a, wt1r | Requested PDF conformance target. |
+| `--quiet` | 0 | no | False | Suppress progress updates. |
+| `--wall-time` | 1 | no |  | Wall-time budget in seconds. |
+| `--evidence-bytes` | 1 | no |  | Maximum retained evidence bytes. |
+| `--soffice` | 1 | no |  | LibreOffice executable (default: PATH). |
+| `--verapdf` | 1 | no |  | veraPDF executable (default: PATH). |
+| `--timeout` | 1 | no |  | Seconds per native call (default: 120). |
+| `--format` | 1 | no | text; choices: text, json | Output representation (default: text). |
+
+## explain
+
+Explain a registered audit rule.
+
+| Argument | Values | Required | Default / choices | Help |
+| --- | --- | --- | --- | --- |
+| `-h, --help` | 0 | no |  | show this help message and exit |
+| `rule_id` | 1 | yes |  | Rule identifier from an audit report. |
 | `--format` | 1 | no | text; choices: text, json | Output representation (default: text). |
 
 ## Exit statuses

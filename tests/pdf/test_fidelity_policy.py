@@ -43,7 +43,9 @@ def test_nonfinite_policy_refuses_cli_before_publication(
         == 4
     )
     result = capsys.readouterr()
-    assert not result.out
+    invocation = json.loads(result.out)
+    assert invocation["kind"] == "invocation-failure"
+    assert invocation["error"]["outcome_kind"] == "usage-error"
     assert "fidelity.raster_tolerance" in result.err
     assert "finite" in result.err
     assert not output.exists()

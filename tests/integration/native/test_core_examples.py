@@ -23,7 +23,7 @@ def test_native_examples_surface_real_fidelity_pipeline_and_integrity_results(
     )
     assert comparison.error_count == 0, comparison.as_dict()
     assert record.passed, record.as_dict()
-    assert record.exit_status == 0
+    assert record.outcome_kind == "passed"
     assert problems == []
     assert (tmp_path / "work" / "publication.pdf").is_file()
     assert source.read_bytes() == before

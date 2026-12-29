@@ -7,6 +7,7 @@ from typing import TextIO
 
 def out(text: str, *, end: str = "\n") -> None:
     sys.stdout.write(text + end)
+    sys.stdout.flush()
 
 
 def err(text: str, *, end: str = "\n", stream: TextIO | None = None, flush: bool = False) -> None:

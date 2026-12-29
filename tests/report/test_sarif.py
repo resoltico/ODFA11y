@@ -8,11 +8,12 @@ lazy from pathlib import Path
 import pytest
 from jsonschema import Draft7Validator
 
-from odfa11y import SarifOptions, render_sarif
+from odfa11y import SarifOptions, audit, render_sarif
 from odfa11y.audit import audit_odf
 from odfa11y.concepts.metadata import DocumentMetadata
 from odfa11y.contracts import mapping_contract
 from odfa11y.errors import InvalidOption, IoFailure, PlanError
+from odfa11y.progress import Step, StepState
 from odfa11y.report import (
     Finding,
     Location,
@@ -25,7 +26,8 @@ from odfa11y.rules import registry as rules
 from tests.fixtures.documents import Variant, make_flat, make_package
 from tests.fixtures.native import check_pdfua
 from tests.fixtures.paths import TESTS
-from tests.pdf.test_verapdf import report_xml, stub
+from tests.fixtures.verapdf import report_for, report_xml
+from tests.pdf.test_verapdf import stub
 
 SCHEMA = TESTS / "data/sarif/sarif-schema-2.1.0.json"
 
@@ -193,9 +195,33 @@ def test_missing_source_is_private_and_empty_report_is_valid(tmp_path: Path) -> 
     assert _render([], tmp_path)["runs"][0]["results"] == []
 
 
+def test_sarif_uses_approved_paths_without_reopening_removed_input(tmp_path: Path) -> None:
+    source = make_flat(tmp_path, "text")
+    options = SarifOptions(tmp_path)
+    result = audit(source, sarif=options)
+    source.unlink()
+    (run,) = json.loads(json.dumps(result.as_sarif()))["runs"]
+    assert run["artifacts"] == [{"location": {"uri": source.name}}]
+
+
+def test_sarif_refuses_a_source_replaced_after_preflight(tmp_path: Path) -> None:
+    source = make_flat(tmp_path, "text")
+    archived = tmp_path / "original.fodt"
+
+    def replace_before_capture(event):
+        if (event.step, event.state) == (Step.AUDIT_DOCUMENT, StepState.RUNNING):
+            source.rename(archived)
+            source.write_bytes(archived.read_bytes())
+
+    result = audit(source, sarif=SarifOptions(tmp_path), observer=replace_before_capture)
+    assert result.outcome_kind == "usage-error"
+    with pytest.raises(InvalidOption, match="identity changed after preflight"):
+        result.as_sarif()
+
+
 def test_verapdf_report_keeps_pdf_identity_independent_of_display_subject(tmp_path: Path) -> None:
     source = _source(tmp_path, "actual.pdf")
-    executable = stub(tmp_path, report_xml(compliant=False), status=1)
+    executable = stub(tmp_path, report_for(report_xml(compliant=False), source), status=1)
     report, result = check_pdfua(source, subject="safe label", executable=executable)
     assert result is not None
     assert report.sources == (source,)

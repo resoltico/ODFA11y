@@ -25,6 +25,7 @@ from odfa11y.odf.styles import (
     generated_binding,
     generated_prefix,
     normalize_generated,
+    styles_of,
 )
 from odfa11y.report import Location
 from odfa11y.rules import registry as rules
@@ -47,9 +48,9 @@ class GraphicRole:
 class GraphicRoles:
     """Resolve common parents separately from content automatic styles."""
 
-    def __init__(self, document: OdfDocument) -> None:
+    def __init__(self, document: OdfDocument, *, resolver: StyleResolver | None = None) -> None:
         self.document = document
-        self.resolver = StyleResolver.for_document(document)
+        self.resolver = resolver if resolver is not None else StyleResolver.for_document(document)
         self.common = self.resolver._common
         self.automatic = self.resolver._automatic
         self.defaults = self.resolver._defaults
@@ -208,7 +209,7 @@ def audit_graphic_role(document: OdfDocument, shape: etree._Element, report: Rep
         Whether a safe decorative declaration removes the alternative requirement.
 
     """
-    role = effective_graphic_role(document, shape)
+    role = GraphicRoles(document, resolver=styles_of(document)).role(shape)
     problem = role.problem
     if shape.tag == xml_names.DRAW_G and role.declared:
         problem = problem or "Group graphic roles require individual leaf semantic review."
@@ -241,7 +242,9 @@ class RoleBinding:
     context: str
 
 
-def normalized_role_attributes(document: OdfDocument, shape: etree._Element) -> dict[str, str]:
+def normalized_role_attributes(
+    document: OdfDocument, shape: etree._Element, *, catalog: GraphicRoles | None = None
+) -> dict[str, str]:
     """Recover original references only after proving the generated style's derivation.
 
     Returns
@@ -257,13 +260,15 @@ def normalized_role_attributes(document: OdfDocument, shape: etree._Element) -> 
     if len(generated) != 1:
         return attrs
     try:
-        return _proven_role_attributes(document, shape, attrs, generated[0])
+        return _proven_role_attributes(
+            catalog or GraphicRoles(document), shape, attrs, generated[0]
+        )
     except DocumentRefusal, ValueError, KeyError, TypeError:
         return attrs
 
 
 def _proven_role_attributes(
-    document: OdfDocument, shape: etree._Element, attrs: dict[str, str], name: str
+    catalog: GraphicRoles, shape: etree._Element, attrs: dict[str, str], name: str
 ) -> dict[str, str]:
     binding = generated_binding(name, "graphic-role", RoleBinding)
     original = dict(binding.original)
@@ -271,7 +276,6 @@ def _proven_role_attributes(
     for attr in STYLE_ATTRIBUTES:
         shadow.attrib.pop(attr, None)
     shadow.attrib.update(original)
-    catalog = GraphicRoles(document)
     ns, family, names = catalog.context(shadow)
     base = catalog.resolve(family, names[-1]) if names else None
     expected = catalog.resolver.derive(family, base, purpose="graphic-role", binding=binding)
@@ -281,7 +285,7 @@ def _proven_role_attributes(
     properties = generated[0].findall("style:graphic-properties", NS)
     if len(properties) != 1 or properties[0].get(ROLE) not in {"true", "false"}:
         return attrs
-    if document.tree(Part.CONTENT).getroot().get(xml_names.OFFICE_VERSION) != "1.4":
+    if catalog.document.tree(Part.CONTENT).getroot().get(xml_names.OFFICE_VERSION) != "1.4":
         return attrs
     applied = dict(original)
     attribute = (
@@ -299,16 +303,20 @@ def _proven_role_attributes(
     return attrs
 
 
-def graphic_normalization(document: OdfDocument) -> StyleNormalization:
+def graphic_normalization(
+    document: OdfDocument, *, catalog: GraphicRoles | None = None
+) -> StyleNormalization:
     def restore(source: etree._Element, current: Mapping[str, str]) -> Mapping[str, str] | None:
         if any(source.get(attribute) is not None for attribute in STYLE_ATTRIBUTES):
-            return normalized_role_attributes(document, source)
+            return normalized_role_attributes(document, source, catalog=catalog)
         return None
 
     return StyleNormalization(STYLE_ATTRIBUTES, restore)
 
 
-def graphic_style_fingerprint(document: OdfDocument, shape: etree._Element) -> str:
+def graphic_style_fingerprint(
+    document: OdfDocument, shape: etree._Element, *, catalog: GraphicRoles | None = None
+) -> str:
     """Bind referenced style definitions and default visual properties.
 
     Returns
@@ -317,8 +325,8 @@ def graphic_style_fingerprint(document: OdfDocument, shape: etree._Element) -> s
         A digest that changes when authored style properties change.
 
     """
-    catalog = GraphicRoles(document)
-    shadow = normalize_generated(shape, graphic_normalization(document))
+    catalog = catalog or GraphicRoles(document)
+    shadow = normalize_generated(shape, graphic_normalization(document, catalog=catalog))
     return _style_facts(catalog, shadow)
 
 

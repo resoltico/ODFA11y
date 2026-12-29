@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The root use cases own continuation, effective policy and native tool selection."""
 
-import ast
 import importlib
 import json
 from dataclasses import replace
@@ -15,24 +14,9 @@ from odfa11y.errors import IoFailure, ToolFailure
 from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules
 from tests.fixtures.native import native_fakes
-from tests.fixtures.paths import REPOSITORY
 from tests.fixtures.pdf import text_pdf
 from tests.fixtures.schema import assert_record_schema
 from tests.fixtures.writer import make_minimal_odt
-
-
-def test_cli_imports_only_the_root_application_surface() -> None:
-    root = REPOSITORY / "src/odfa11y/cli"
-    for source in root.glob("*.py"):
-        for node in ast.walk(ast.parse(source.read_text())):
-            if (
-                isinstance(node, ast.ImportFrom)
-                and node.module
-                and node.module.startswith("odfa11y")
-            ):
-                assert node.module == "odfa11y", (source, node.module)
-            if isinstance(node, ast.Import):
-                assert all(not name.name.startswith("odfa11y.") for name in node.names)
 
 
 def test_multi_input_audit_retains_success_after_execution_failure(tmp_path: Path) -> None:
@@ -42,10 +26,10 @@ def test_multi_input_audit_retains_success_after_execution_failure(tmp_path: Pat
     assert len(result.inputs) == 2
     assert isinstance(result.inputs[0].error, IoFailure)
     assert result.inputs[1].error is None
-    assert result.exit_status == api.ExitStatus.EXECUTION_FAILURE
+    assert result.outcome_kind == api.OutcomeKind.EXECUTION_FAILURE
     assert len(result.reports) == 1
     serialized = assert_record_schema(result)
-    assert serialized["exit_status"] == 3
+    assert serialized["outcome_kind"] == "execution-failure"
     inputs = serialized["inputs"]
     assert isinstance(inputs, list)
     first = inputs[0]
@@ -82,16 +66,16 @@ def test_partial_input_reports_survive_later_failure_and_sarif_is_fail_closed(
     result = api.audit(source)
     assert len(result.reports) == 1
     assert result.failures[0].error is failure
-    assert result.exit_status == api.ExitStatus.EXECUTION_FAILURE
+    assert result.outcome_kind == api.OutcomeKind.EXECUTION_FAILURE
     assert api.render_json(result.as_dict()) is not None
     with pytest.raises(ToolFailure, match="Controlled validator failure"):
-        result.as_sarif(api.SarifOptions(tmp_path))
+        result.as_sarif()
 
 
 def test_source_profile_is_a_value_and_needs_no_native_tool(tmp_path: Path) -> None:
     source = make_minimal_odt(tmp_path / "source.odt")
     prepared = api.plan(source)
-    assert prepared.exit_status == api.ExitStatus.PASSED
+    assert prepared.outcome_kind == api.OutcomeKind.PASSED
     assert prepared.template is not None
     plan_path = tmp_path / "review.plan.toml"
     plan_path.write_text(prepared.template)
@@ -102,19 +86,19 @@ def test_source_profile_is_a_value_and_needs_no_native_tool(tmp_path: Path) -> N
         tools=api.Tools(soffice=tmp_path / "missing"),
         profile=api.Profile.SOURCE,
     )
-    assert result.exit_status == api.ExitStatus.PASSED
+    assert result.outcome_kind == api.OutcomeKind.PASSED
     assert result.profile is api.Profile.SOURCE
     assert result.toolchain.libreoffice is None
-    assert api.verify_evidence(tmp_path / "evidence").exit_status == api.ExitStatus.PASSED
+    assert api.verify_evidence(tmp_path / "evidence").outcome_kind == api.OutcomeKind.PASSED
 
 
 def test_compare_and_integrity_results_own_their_status(tmp_path: Path) -> None:
     source = text_pdf(tmp_path / "source.pdf", [["Example"]])
     result = api.compare(source, source)
-    assert result.exit_status == api.ExitStatus.PASSED
+    assert result.outcome_kind == api.OutcomeKind.PASSED
     assert result.report.error_count == 0
     integrity = api.verify_evidence(tmp_path / "missing")
-    assert integrity.exit_status == api.ExitStatus.ERRORS
+    assert integrity.outcome_kind == api.OutcomeKind.ERRORS
     assert integrity.problems
 
 
@@ -133,5 +117,5 @@ def test_doctor_retains_controlled_error_and_uses_shared_tools(
     result = api.doctor(tools=selected, native_tools=native)
     assert visited == ["office"]
     assert result.error is failure
-    assert result.exit_status == api.ExitStatus.EXECUTION_FAILURE
-    assert result.as_dict()["exit_status"] == 3
+    assert result.outcome_kind == api.OutcomeKind.EXECUTION_FAILURE
+    assert result.as_dict()["outcome_kind"] == "execution-failure"

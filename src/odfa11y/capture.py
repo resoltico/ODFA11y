@@ -9,7 +9,7 @@ import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-lazy from collections.abc import Generator
+lazy from collections.abc import Callable, Generator
 lazy from typing import IO
 
 from odfa11y.errors import PackageError
@@ -19,25 +19,29 @@ MAX_SOURCE_BYTES = 256 * 1024 * 1024
 COPY_CHUNK_BYTES = 64 * 1024
 
 
-def _require_input(info: os.stat_result) -> None:
+def _require_input(info: os.stat_result, limit: int) -> None:
     if not stat.S_ISREG(info.st_mode):
         msg = "Source capture requires a regular file, including an ordinary file symlink"
         raise PackageError(msg)
-    if info.st_size > MAX_SOURCE_BYTES:
-        msg = f"Input exceeds the {MAX_SOURCE_BYTES}-byte physical capture limit"
+    if info.st_size > limit:
+        msg = f"Input exceeds the {limit}-byte physical capture limit"
         raise PackageError(msg)
 
 
-def _copy_bounded(descriptor: int, destination: IO[bytes]) -> str:
-    remaining = MAX_SOURCE_BYTES
+def _copy_bounded(
+    descriptor: int, destination: IO[bytes], limit: int, checkpoint: Callable[[], None] | None
+) -> str:
+    remaining = limit
     digest = hashlib.sha256()
     while chunk := os.read(descriptor, min(COPY_CHUNK_BYTES, remaining + 1)):
         if len(chunk) > remaining:
-            msg = f"Input grew beyond the {MAX_SOURCE_BYTES}-byte physical capture limit"
+            msg = f"Input grew beyond the {limit}-byte physical capture limit"
             raise PackageError(msg)
         destination.write(chunk)
         digest.update(chunk)
         remaining -= len(chunk)
+        if checkpoint is not None:
+            checkpoint()
     return digest.hexdigest()
 
 
@@ -57,17 +61,26 @@ class CapturedSource:
 
 
 @contextmanager
-def capture_source(source: Path, *, directory: Path | None = None) -> Generator[CapturedSource]:
+def capture_source(
+    source: Path,
+    *,
+    directory: Path | None = None,
+    limit: int | None = None,
+    checkpoint: Callable[[], None] | None = None,
+) -> Generator[CapturedSource]:
     """Acquire a bounded regular file once into a private, caller-owned lifetime.
 
     Resolve deliberate aliases before selection, then verify the opened descriptor's
     identity. Nonblocking, no-follow open retains FIFO and replaced-leaf protections.
     Capture never writes beside the user's source or copies its rendering dependencies.
     """
+    if checkpoint is not None:
+        checkpoint()
+    limit = MAX_SOURCE_BYTES if limit is None else limit
     name = source.name
     source = source.resolve(strict=True)
     selected = source.stat()
-    _require_input(selected)
+    _require_input(selected, limit)
     flags = (
         os.O_RDONLY
         | getattr(os, "O_NONBLOCK", 0)
@@ -83,14 +96,14 @@ def capture_source(source: Path, *, directory: Path | None = None) -> Generator[
         raise
     try:
         opened = os.fstat(descriptor)
-        _require_input(opened)
+        _require_input(opened, limit)
         if not os.path.samestat(selected, opened):
             message = "Input identity changed after selection"
             raise PackageError(message)
         with tempfile.TemporaryDirectory(prefix="odfa11y-source-", dir=directory) as temporary:
             captured = Path(temporary) / source.name
             with captured.open("xb") as output:
-                digest = _copy_bounded(descriptor, output)
+                digest = _copy_bounded(descriptor, output, limit, checkpoint)
             finished = os.fstat(descriptor)
             if (opened.st_size, opened.st_mtime_ns) != (finished.st_size, finished.st_mtime_ns):
                 message = "Input changed during source capture"

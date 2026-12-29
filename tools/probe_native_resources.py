@@ -115,9 +115,8 @@ def _layouts(output: Path, soffice: str, port: int, requests: list[str]) -> list
         asset = original.parent / "assets" / "nested" / "image.png"
         asset.parent.mkdir(parents=True)
         asset.write_bytes(png_bytes())
-        positive = export_pdfua(
-            original, directory / "embedded.pdf", export_settings("writer_pdf_Export", soffice)
-        )
+        positive = directory / "embedded.pdf"
+        export_pdfua(original, positive, export_settings("writer_pdf_Export", soffice))
         images = decoded_images(positive)
         if ((4, 4), PIXELS) not in images:
             msg = "Embedded native positive did not retain intended decoded image pixels"
@@ -132,9 +131,8 @@ def _layouts(output: Path, soffice: str, port: int, requests: list[str]) -> list
             audit_odf(source)
             parser_requests = list(requests)
             requests.clear()
-            pdf = export_pdfua(
-                source, directory / f"{label}.pdf", export_settings("writer_pdf_Export", soffice)
-            )
+            pdf = directory / f"{label}.pdf"
+            export_pdfua(source, pdf, export_settings("writer_pdf_Export", soffice))
             actual = decoded_images(pdf)
             item: dict[str, object] = {
                 "layout": layout,
@@ -157,7 +155,7 @@ def _layouts(output: Path, soffice: str, port: int, requests: list[str]) -> list
                 RunSettings(tools=Tools(soffice=soffice), profile=Profile.PDF),
             )
             item["run"] = {
-                "exit_status": run.exit_status,
+                "outcome_kind": run.outcome_kind,
                 "failed_stage": run.failed_stage,
                 "requests": list(requests),
             }

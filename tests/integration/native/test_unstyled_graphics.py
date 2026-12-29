@@ -51,8 +51,10 @@ def test_unstyled_native_role_refusal_preserves_original_placement_and_publicati
     unchanged = document.save(tmp_path / "unchanged.fodt")
     assert unchanged.read_bytes() == original
     settings = export_settings("writer_pdf_Export", external_tool("soffice", "libreoffice"))
-    baseline = export_pdfua(source, tmp_path / "baseline.pdf", settings)
-    actual = export_pdfua(unchanged, tmp_path / "unchanged.pdf", settings)
+    baseline = tmp_path / "baseline.pdf"
+    export_pdfua(source, baseline, settings)
+    actual = tmp_path / "unchanged.pdf"
+    export_pdfua(unchanged, actual, settings)
     assert ((4, 4), PIXELS) in decoded_images(baseline)
     assert decoded_images(actual) == decoded_images(baseline)
     assert (

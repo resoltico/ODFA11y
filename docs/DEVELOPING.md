@@ -40,6 +40,69 @@ failure output before retrying. Do not weaken hostile-input controls or add timi
 Windows with both native applications. **CI gate** rejects failed, cancelled or skipped
 required jobs. Local macOS evidence does not establish the other platforms' behavior.
 
+## Architecture feedback
+
+Run the same boundary stage as CI from the repository root.
+
+```sh
+uv run --locked python -m tools.check boundaries
+uv run --locked python -m pytest -q tests/application/test_application_api.py
+```
+
+The locked Tach text check enforces exact production imports, including type-only
+and lazy imports. Its single `src` root ignores Git-ignore rules so that Git-ignored
+files cannot escape the production scan. Only generated Python caches are excluded.
+The boundary check requires the strict settings and an explicit dependency list for
+every owner. An empty list declares that the owner has no dependencies. Keep production
+policy in the root `tach.toml`. The shipped
+package uses checked inline typing with `py.typed`. Production `.pyi` files are refused
+by source and release inventory checks.
+
+Presentation, including `python -m odfa11y`, uses explicit imports. For qualified CLI
+calls such as `api.run`, bind the facade once at module scope and access exported members
+directly. Keep that module binding out of assignments and arguments. An unrelated local
+parameter can use the same name within its own function body. The spellings `run`, `audit`,
+`batch`, and `remediate` can collide with packages in Tach's named import resolution.
+The supplemental check refuses direct dynamic import entry points. Runtime import-order
+tests and installed-wheel checks exercise separate properties.
+
+The external check validates runtime manifest hygiene. The CLI package has only the
+`wcwidth` external allowance, and the standalone entry point has none. Keep nested CLI
+modules in the CLI owner. Global exclusions and import renames require an approved policy.
+A separate observed-import check requires a nonempty external report when runtime
+requirements exist. Local graph and report commands are useful when reviewing ownership changes.
+
+```sh
+uv run --locked tach show --mermaid -o /tmp/odfa11y-tach.mmd
+uv run --locked tach report src/odfa11y/odf/schema.py --dependencies --external
+uv run --locked tach map --direction dependents --closure src/odfa11y/odf/schema.py
+```
+
+Use text output for the verdict. Tach 0.35.3 JSON diagnostics omit unused-edge checks.
+Review ownership before editing dependencies. Keep graph and map output local. Use direct
+pytest selection for focused work and the full pytest suite for verification. The Tach
+pytest plugin, test selection and result cache are outside the supported check workflow.
+
+For an optional local hook, install pre-commit 4.4.0 or newer and run `pre-commit install`.
+The hook checks the whole checkout, including untracked sources, and runs on deletion-only
+commits. The full CI gate remains required.
+
+## Property tests
+
+The required unit check reports Hypothesis statistics for each property in the CI log.
+It uses the deterministic `required` profile, with 200 examples per property, all
+health checks enabled, and a reproduction blob on failure. Use the five-example
+`smoke` profile for iteration. To reproduce a property failure, use the locked
+Hypothesis version, replay the blob, and commit a minimal regression example for a
+confirmed defect.
+
+The [weekly exploratory workflow](../.github/workflows/hypothesis.yml) runs the same
+properties on Tuesdays at 05:31 UTC, with up to 1,000 non-deterministic examples each.
+It has a five-minute job limit and retains the statistics log and JUnit results for
+seven days, including on test failure. Its example database lives on the runner for
+that job. Inspect the weekly job for failing examples, health checks, discarded
+inputs, and missing expected outcome events. This job is outside the required PR gate.
+
 ## Generated references
 
 ```sh
@@ -83,13 +146,30 @@ The sdist contains build metadata, README, project/commercial/third-party notice
 runtime source/resources. Contributor tests, tools, CI files, locks and docs are checkout
 inputs and do not ship in it. For the exact release's full source and build inputs, use its
 tagged repository archive; see [source availability](../PROJECT-NOTICE.md#source-for-a-release).
-Stage intended additions/deletions before Git inventory checks. `[project].version` is authoritative; changing it is a separately
-authorized release action. See [Releasing](RELEASING.md).
+In a Git checkout, the index selects source paths and the working tree supplies their
+bytes. Build and release verification read only the inputs selected by the distribution
+include roots. Resolve and stage any unmerged selected path before qualifying. Stage
+intended additions and deletions or use a clean checkout of the intended release snapshot.
+Untracked files are excluded from the build inventory. Contributor documentation checks
+can still require the whole inventory. `[project].version` is authoritative. Changing it
+is a separately authorized release action. See [Releasing](RELEASING.md).
+
+When `tools.check release` requests notes, `CHANGELOG.md` is an additional resolved
+input. It stays outside the distributions. The release checker uses the selected
+changelog bytes and project version, then writes notes atomically after the rebuild
+and installed-wheel checks pass. Choose a separate notes path away from the inputs
+and artifacts, including the lockfile and installed-wheel example. Artifact-only checks
+do not read the changelog unless notes are requested. Use the dedicated `release` stage
+for `--notes-output` or `--draft-bundle`. Choose one output mode and complete other
+requested checks first. Qualification captures one regular wheel and source archive
+and uses those bytes for inventory, rebuild and installation. `--draft-bundle` publishes
+the pair, `release-notes.md`, `SHA256SUMS`, and the local `qualification.json` together.
+Preserve the printed identity for local preflight and the subsequent release checks.
 
 ## Audit hygiene
 
 ```sh
-actionlint .github/workflows/checks.yml .github/workflows/audit.yml
+actionlint
 uv run --no-sync zizmor --offline --persona pedantic --no-ignores --strict-collection .github/workflows
 uv run --no-sync python -m tools.check audit
 gitleaks git --redact --ignore-gitleaks-allow

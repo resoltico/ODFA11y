@@ -105,6 +105,39 @@ class ProgressEvent:
 
 
 ProgressObserver = Callable[[ProgressEvent], None]
+MAX_DELIVERY_FAILURES = 16
+
+
+@dataclass(frozen=True, slots=True)
+class ProgressDeliveryFailure:
+    event: ProgressEvent
+    exception_type: str
+
+
+class ProgressDelivery:
+    """Deliver best-effort notifications and retain bounded, path-free failures."""
+
+    def __init__(self, observer: ProgressObserver | None) -> None:
+        self.observer = observer
+        self.failures: list[ProgressDeliveryFailure] = []
+
+    def __call__(self, event: ProgressEvent) -> None:
+        if self.observer is None:
+            return
+        try:
+            self.observer(event)
+        except Exception as error:
+            if len(self.failures) < MAX_DELIVERY_FAILURES:
+                self.failures.append(ProgressDeliveryFailure(event, type(error).__name__[:128]))
+
+
+def _notify(observer: ProgressObserver | None, event: ProgressEvent) -> None:
+    if observer:
+        try:
+            observer(event)
+        except Exception:
+            # Delivery is observational. ProgressDelivery retains bounded details when selected.
+            return
 
 
 @dataclass(slots=True)
@@ -116,8 +149,7 @@ class StepProgress:
 def step(
     observer: ProgressObserver | None, kind: Step, *, item: str | None = None
 ) -> Generator[StepProgress]:
-    if observer:
-        observer(ProgressEvent(kind, StepState.RUNNING, item))
+    _notify(observer, ProgressEvent(kind, StepState.RUNNING, item))
     progress = StepProgress()
     try:
         yield progress
@@ -125,5 +157,4 @@ def step(
         progress.state = StepState.FAILED
         raise
     finally:
-        if observer:
-            observer(ProgressEvent(kind, progress.state, item))
+        _notify(observer, ProgressEvent(kind, progress.state, item))

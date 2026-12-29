@@ -13,6 +13,17 @@ CACHE_DIRECTORIES = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".
 ROOT_GENERATED_DIRECTORIES = frozenset({".git", ".venv", "build", "dist", "htmlcov"})
 
 
+class SourceInventoryError(ValueError):
+    """The selected release input inventory cannot be read from its source tree."""
+
+
+def production_stub_error(path: PurePosixPath) -> str | None:
+    """The shipped package uses checked inline typing without separate stubs."""
+    if path.suffix == ".pyi":
+        return f"Production type stubs are unsupported ({path}). Use inline typing."
+    return None
+
+
 def _extracted_names(root: Path) -> list[str]:
     names = []
     for directory, children, files in root.walk():
@@ -27,56 +38,98 @@ def _extracted_names(root: Path) -> list[str]:
     return names
 
 
+_CHECKOUT_REMEDY = (
+    " Resolve the working-tree change and stage the intended paths, or qualify in a clean checkout."
+)
+
+
+def _indexed_paths(root: Path, prefixes: tuple[str, ...] = ()) -> tuple[str, ...]:
+    """List literal index paths and refuse unresolved or nonregular selected entries."""
+    result = subprocess.run(  # noqa: S603  Arguments select local Git and literal paths.
+        [  # noqa: S607  Git is resolved through PATH.
+            "git",
+            "-C",
+            str(root),
+            "--literal-pathspecs",
+            "ls-files",
+            "--stage",
+            "-z",
+            "--",
+            *prefixes,
+        ],
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    paths = []
+    for entry in result.stdout.split(b"\0")[:-1]:
+        metadata, raw_path = entry.split(b"\t", 1)
+        mode, _, stage = metadata.split()
+        name = raw_path.decode("utf-8")
+        if stage != b"0":
+            message = f"Source inventory has an unmerged Git path: {name}." + _CHECKOUT_REMEDY
+            raise SourceInventoryError(message)
+        if mode not in {b"100644", b"100755"}:
+            message = f"Source inventory requires a regular Git entry: {name}." + _CHECKOUT_REMEDY
+            raise SourceInventoryError(message)
+        paths.append(name)
+    return tuple(paths)
+
+
+def _read_source(root: Path, name: str, *, checkout: bool) -> bytes:
+    path = root / name
+    if path.is_symlink() or not path.is_file():
+        message = f"Source inventory requires a regular file: {name}."
+        if checkout:
+            message += _CHECKOUT_REMEDY
+        raise SourceInventoryError(message)
+    return path.read_bytes()
+
+
 def source_files(root: Path) -> dict[str, bytes]:
-    """Derive tracked release inputs, or contributor files in an extracted archive.
+    """Read the whole contributor inventory from resolved index paths or an archive."""
+    checkout = (root / ".git").exists()
+    names = _indexed_paths(root) if checkout else _extracted_names(root)
+    return {name: _read_source(root, name, checkout=checkout) for name in names}
 
-    Returns
-    -------
-    dict[str, bytes]
-        Relative file names and exact bytes; no implicit dependency on a Git checkout.
 
-    Raises
-    ------
-    ValueError
-        Git inventory cannot be inspected or a tracked input is absent/unsafe.
-
-    """
-    if (root / ".git").exists():
-        result = subprocess.run(  # noqa: S603  Arguments select a local tool without a shell.
-            ["git", "-C", str(root), "ls-files", "-z"],  # noqa: S607  System tool is resolved through PATH.
-            capture_output=True,
-            check=True,
-            timeout=30,
-        )
-        names = result.stdout.decode("utf-8").split("\0")[:-1]
-    else:
-        names = _extracted_names(root)
-    files = {}
-    for name in names:
-        path = root / name
-        if path.is_symlink() or not path.is_file():
-            msg = f"Source inventory requires a regular file: {name}"
-            raise ValueError(msg)
-        files[name] = path.read_bytes()
-    return files
+def read_resolved_source(root: Path, name: str) -> bytes:
+    """Read one named input with the same Git resolution and file checks as a distribution."""
+    checkout = (root / ".git").exists()
+    if checkout and name not in _indexed_paths(root, (name,)):
+        message = f"Source inventory requires an indexed {name}." + _CHECKOUT_REMEDY
+        raise SourceInventoryError(message)
+    return _read_source(root, name, checkout=checkout)
 
 
 def distribution_sources(root: Path) -> dict[str, bytes]:
-    """Select distribution inputs from the authoritative explicit sdist include roots."""
-    files = source_files(root)
-    project = tomllib.loads((root / "pyproject.toml").read_text())
+    """Read only the resolved paths selected by the distribution include roots."""
+    checkout = (root / ".git").exists()
+    manifest = "pyproject.toml"
+    manifest_data = read_resolved_source(root, manifest)
+    project = tomllib.loads(manifest_data.decode("utf-8"))
     included = tuple(
         name.removeprefix("/")
         for name in project["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
     )
+    if checkout:
+        names = _indexed_paths(root, included) if included else ()
+    else:
+        names = [
+            name
+            for name in _extracted_names(root)
+            if any(name == prefix or name.startswith(prefix + "/") for prefix in included)
+        ]
+    if manifest not in names:
+        message = f"Distribution include roots must select {manifest}."
+        raise SourceInventoryError(message)
     return {
-        name: value
-        for name, value in files.items()
-        if any(name == prefix or name.startswith(prefix + "/") for prefix in included)
+        name: manifest_data if name == manifest else _read_source(root, name, checkout=checkout)
+        for name in names
     }
 
 
-def archive_errors(archive: tarfile.TarFile, root: Path, prefix: str) -> list[str]:
+def archive_errors(archive: tarfile.TarFile, expected: dict[str, bytes], prefix: str) -> list[str]:
     """Require exact names/types/bytes, allowing only root PKG-INFO and directories.
 
     Returns
@@ -112,7 +165,6 @@ def archive_errors(archive: tarfile.TarFile, root: Path, prefix: str) -> list[st
         stream = archive.extractfile(member)
         if stream is not None and relative != "PKG-INFO":
             shipped[relative] = stream.read()
-    expected = distribution_sources(root)
     errors.extend(
         f"Source archive file set differs from distribution inventory: {name}"
         for name in sorted(expected.keys() ^ shipped.keys())

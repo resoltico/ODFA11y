@@ -186,7 +186,7 @@ def test_base_source_assurance_and_pdf_boundary_are_explicit(tmp_path: Path) -> 
         RunSettings(profile=Profile.parse("source")),
         native_tools=native_fakes(),
     )
-    assert inspected.exit_status == 0
+    assert inspected.outcome_kind == "passed"
     production = execute(
         SOURCE,
         reviewed_plan(SOURCE, operations, Pagination.SAME()),
@@ -194,5 +194,5 @@ def test_base_source_assurance_and_pdf_boundary_are_explicit(tmp_path: Path) -> 
         RunSettings(profile=Profile.parse("production")),
         native_tools=native_fakes(),
     )
-    assert production.exit_status != 0
+    assert production.outcome_kind != "passed"
     assert not (tmp_path / "production/candidate.pdf").exists()

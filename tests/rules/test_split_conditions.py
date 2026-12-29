@@ -7,7 +7,8 @@ import pytest
 from lxml import etree
 
 from odfa11y.audit import audit_odf
-from odfa11y.audit.package import _part_of, audit_structure, audit_versions
+from odfa11y.audit.package import audit_structure, audit_versions
+from odfa11y.audit.schema import _part_of
 from odfa11y.families.text.lists import audit_lists
 from odfa11y.odf import OdfDocument, Part, qn, select_elements
 from odfa11y.odf.names import XML_ID

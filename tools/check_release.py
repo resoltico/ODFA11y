@@ -9,40 +9,127 @@ import sys
 import tarfile
 import tomllib
 import zipfile
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 lazy from email.message import Message
 
-from tools.source_inventory import archive_errors
+from odfa11y.errors import OdfA11yError
+from odfa11y.publish import publish_bytes, require_distinct, require_file_destination
+from tools.qualify_build import qualification_inputs, qualify
+from tools.release_artifacts import capture_distributions, distribution_pair
+from tools.source_inventory import (
+    archive_errors,
+    distribution_sources,
+    production_stub_error,
+    read_resolved_source,
+)
 
 
-def check_release(tag: str, directory: Path) -> list[str]:
-    """Verify the tag and the wheel/source archive selected for release.
+@dataclass(frozen=True, slots=True)
+class ReleaseCheck:
+    errors: list[str] = field(default_factory=list)
+    draft_identity: str | None = None
+
+
+def check_release(
+    tag: str | None,
+    directory: Path,
+    *,
+    notes_output: Path | None = None,
+    qualify_build: bool = False,
+    draft_bundle: Path | None = None,
+) -> ReleaseCheck:
+    """Verify distributions and optionally publish notes or a complete draft bundle.
 
     Returns
     -------
-    list[str]
-        Metadata or inventory failures; an empty list means consistency.
+    ReleaseCheck
+        Inspection errors or the identity of the qualified draft bundle, when requested.
 
     """
+    if draft_bundle is not None:
+        if notes_output is not None:
+            return ReleaseCheck(["Choose either a draft bundle or a standalone notes output."])
+        if not qualify_build:
+            return ReleaseCheck(["Publishing a draft bundle requires full qualification."])
     root = Path(__file__).resolve().parents[1]
-    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    inputs = distribution_sources(root)
+    manifest = inputs["pyproject.toml"]
+    project = tomllib.loads(manifest.decode("utf-8"))["project"]
     version = project["version"]
-    if tag != f"v{version}":
-        return [f"Tag {tag!r} must match package version v{version}"]
-    wheels = list(directory.glob("*.whl"))
-    archives = list(directory.glob("*.tar.gz"))
-    if len(wheels) != 1 or len(archives) != 1:
-        return ["Release requires exactly one wheel and one source archive"]
+    if tag is not None and tag != f"v{version}":
+        return ReleaseCheck([f"Tag {tag!r} must match package version v{version}"])
+    try:
+        wheel, archive = distribution_pair(directory)
+    except ValueError as error:
+        return ReleaseCheck([str(error)])
+    smoke_inputs = qualification_inputs(root, manifest) if qualify_build else {}
+    notes, target = _release_notes(
+        root,
+        version,
+        (wheel, archive),
+        inputs.keys() | smoke_inputs.keys(),
+        notes_output=notes_output,
+        draft_bundle=draft_bundle,
+    )
+    with capture_distributions(wheel, archive) as artifacts:
+        errors = _check_artifacts(artifacts.wheel.path, artifacts.archive.path, inputs, project)
+        if errors:
+            return ReleaseCheck(errors)
+        if qualify_build:
+            qualify(artifacts, project=project, inputs=smoke_inputs)
+        artifacts.require_originals()
+        if draft_bundle is not None:
+            identity = artifacts.publish_draft(
+                draft_bundle.parent.resolve() / draft_bundle.name, version=version, notes=notes
+            )
+            return ReleaseCheck(draft_identity=identity)
+        if target is not None:
+            publish_bytes(target, notes, replace=True)
+    return ReleaseCheck()
+
+
+def _release_notes(
+    root: Path,
+    version: str,
+    artifacts: tuple[Path, Path],
+    sources: set[str],
+    *,
+    notes_output: Path | None,
+    draft_bundle: Path | None,
+) -> tuple[bytes, Path | None]:
+    if notes_output is None and draft_bundle is None:
+        return b"", None
+    changelog = "CHANGELOG.md"
+    section = extract_release_notes(read_resolved_source(root, changelog).decode("utf-8"), version)
+    notes = (section + "\n").encode("utf-8")
+    if notes_output is None:
+        return notes, None
+    target = notes_output.parent.resolve() / notes_output.name
+    for source in (*artifacts, *(root / name for name in sorted(sources | {changelog}))):
+        require_distinct(source, target)
+    require_file_destination(target, replace=True)
+    return notes, target
+
+
+def _check_artifacts(
+    wheel_path: Path, archive_path: Path, inputs: dict[str, bytes], project: dict
+) -> list[str]:
+    package = {
+        name.removeprefix("src/"): data
+        for name, data in inputs.items()
+        if name.startswith("src/odfa11y/")
+    }
     errors: list[str] = []
-    with zipfile.ZipFile(wheels[0]) as wheel:
+    with zipfile.ZipFile(wheel_path) as wheel:
         names = [name for name in wheel.namelist() if name.endswith(".dist-info/METADATA")]
         if len(names) != 1:
             return ["Wheel must contain exactly one package metadata record"]
         metadata = email.message_from_bytes(wheel.read(names[0]))
         errors.extend(_metadata_errors(metadata, project))
-        errors.extend(_wheel_license_errors(wheel, root, project["license-files"]))
-        errors.extend(_wheel_inventory_errors(wheel, root, project["license-files"]))
-    with tarfile.open(archives[0]) as archive:
+        errors.extend(_wheel_license_errors(wheel, inputs, project["license-files"]))
+        errors.extend(_wheel_inventory_errors(wheel, package, project["license-files"]))
+    with tarfile.open(archive_path) as archive:
         names = [
             member
             for member in archive.getmembers()
@@ -55,31 +142,31 @@ def check_release(tag: str, directory: Path) -> list[str]:
             return [*errors, "Source archive metadata is not a regular file"]
         errors.extend(_metadata_errors(email.message_from_bytes(stream.read()), project))
         prefix = names[0].name.removesuffix("/PKG-INFO")
-        errors.extend(_sdist_inventory_errors(archive, root, prefix))
-        errors.extend(archive_errors(archive, root, prefix))
+        errors.extend(_sdist_inventory_errors(archive, package, prefix))
+        errors.extend(archive_errors(archive, inputs, prefix))
     return errors
 
 
 def _wheel_license_errors(
-    wheel: zipfile.ZipFile, root: Path, license_files: list[str]
+    wheel: zipfile.ZipFile, inputs: dict[str, bytes], license_files: list[str]
 ) -> list[str]:
     errors = []
     for relative in license_files:
         found = [name for name in wheel.namelist() if name.endswith(f"/licenses/{relative}")]
-        if len(found) != 1 or wheel.read(found[0]) != (root / relative).read_bytes():
+        if len(found) != 1 or wheel.read(found[0]) != inputs.get(relative):
             errors.append(f"Wheel {relative} does not match the repository file")
     return errors
 
 
 def _wheel_inventory_errors(
-    wheel: zipfile.ZipFile, root: Path, license_files: list[str]
+    wheel: zipfile.ZipFile, expected: dict[str, bytes], license_files: list[str]
 ) -> list[str]:
     shipped = {
         name: wheel.read(name)
         for name in wheel.namelist()
         if name.startswith("odfa11y/") and not name.endswith("/")
     }
-    errors = _package_errors(shipped, root, "Wheel")
+    errors = _package_errors(shipped, expected, "Wheel")
     seen = set()
     for name in wheel.namelist():
         canonical = name.rstrip("/")
@@ -109,7 +196,9 @@ def _wheel_metadata_name(name: str, license_files: list[str]) -> bool:
     return "/" not in prefix and relative in allowed
 
 
-def _sdist_inventory_errors(archive: tarfile.TarFile, root: Path, prefix: str) -> list[str]:
+def _sdist_inventory_errors(
+    archive: tarfile.TarFile, expected: dict[str, bytes], prefix: str
+) -> list[str]:
     package_prefix = f"{prefix}/src/"
     shipped: dict[str, bytes] = {}
     for member in archive.getmembers():
@@ -117,10 +206,10 @@ def _sdist_inventory_errors(archive: tarfile.TarFile, root: Path, prefix: str) -
             stream = archive.extractfile(member)
             if stream is not None:
                 shipped[member.name.removeprefix(package_prefix)] = stream.read()
-    return _package_errors(shipped, root, "Source archive")
+    return _package_errors(shipped, expected, "Source archive")
 
 
-def _package_errors(shipped: dict[str, bytes], root: Path, kind: str) -> list[str]:
+def _package_errors(shipped: dict[str, bytes], expected: dict[str, bytes], kind: str) -> list[str]:
     """Compare package bytes with source and normative schema digests.
 
     Returns
@@ -129,22 +218,24 @@ def _package_errors(shipped: dict[str, bytes], root: Path, kind: str) -> list[st
         Missing, unexpected, altered or unverified package files.
 
     """
-    package = root / "src"
-    expected = {
-        path.relative_to(package).as_posix(): path.read_bytes()
-        for path in (package / "odfa11y").rglob("*")
-        if path.is_file() and "__pycache__" not in path.parts
-    }
     errors = [
         f"{kind} file set differs from src/odfa11y: {name}"
         for name in sorted(expected.keys() ^ shipped.keys())
     ]
     errors.extend(
+        f"{kind}: {problem}"
+        for name in sorted(shipped)
+        if (problem := production_stub_error(PurePosixPath(name)))
+    )
+    errors.extend(
         f"{kind} package file differs from source: {name}"
         for name in sorted(expected.keys() & shipped.keys())
         if expected[name] != shipped[name]
     )
-    recorded = tomllib.loads((package / "odfa11y/odf/schemas/PROVENANCE.toml").read_text())
+    provenance = expected.get("odfa11y/odf/schemas/PROVENANCE.toml")
+    if provenance is None:
+        return [*errors, "Distribution snapshot lacks the normative schema provenance"]
+    recorded = tomllib.loads(provenance.decode("utf-8"))
     for name, entry in recorded.items():
         relative = f"odfa11y/odf/schemas/{name}"
         if relative in shipped and hashlib.sha256(shipped[relative]).hexdigest() != entry["sha256"]:
@@ -201,14 +292,6 @@ def _metadata_errors(metadata: Message, project: dict[str, object]) -> list[str]
     ]
 
 
-def _write_release_notes(output: Path) -> None:
-    root = Path(__file__).resolve().parents[1]
-    changelog = (root / "CHANGELOG.md").read_bytes().decode("utf-8")
-    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    notes = extract_release_notes(changelog, project["version"])
-    output.write_bytes((notes + "\n").encode("utf-8"))
-
-
 def main() -> int:
     """Report inconsistent release inputs and return their status.
 
@@ -219,27 +302,47 @@ def main() -> int:
 
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("tag")
+    parser.add_argument("tag", nargs="?", help="Expected version tag. Required without --qualify.")
     parser.add_argument("directory", type=Path)
     parser.add_argument(
+        "--qualify",
+        action="store_true",
+        help="Require reproducible rebuild and installed-wheel checks.",
+    )
+    outputs = parser.add_mutually_exclusive_group()
+    outputs.add_argument(
         "--notes-output", type=Path, help="Write the exact matching changelog section."
     )
+    outputs.add_argument(
+        "--draft-bundle",
+        type=Path,
+        help="Publish artifacts, notes and checksums in a fresh directory.",
+    )
     args = parser.parse_args()
+    if args.tag is None and not args.qualify:
+        parser.error("a release tag is required without --qualify")
     try:
-        errors = check_release(args.tag, args.directory)
-        if not errors and args.notes_output is not None:
-            _write_release_notes(args.notes_output)
+        result = check_release(
+            args.tag,
+            args.directory,
+            notes_output=args.notes_output,
+            qualify_build=args.qualify,
+            draft_bundle=args.draft_bundle,
+        )
     except (
         OSError,
         ValueError,
+        OdfA11yError,
         zipfile.BadZipFile,
         tarfile.TarError,
         subprocess.SubprocessError,
     ) as exc:
-        errors = [f"Cannot inspect release artifacts: {exc}"]
-    if errors:
-        sys.stderr.write("\n".join(errors) + "\n")
-    return int(bool(errors))
+        result = ReleaseCheck([f"Cannot inspect release artifacts: {exc}"])
+    if result.errors:
+        sys.stderr.write("\n".join(result.errors) + "\n")
+    if result.draft_identity is not None:
+        sys.stdout.write(f"identity={result.draft_identity}\n")
+    return int(bool(result.errors))
 
 
 if __name__ == "__main__":

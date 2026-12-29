@@ -143,7 +143,7 @@ def test_formula_configuration_is_explicit_and_strict(tmp_path: Path) -> None:
     assert decision.answer.alternative == "a plus b equals c"
     assert decision.target is not None
     assert decision.target.fingerprint == digest
-    plan.write_text(plan_header(SOURCE) + table)
+    plan.write_text(plan_header(SOURCE) + table + "unanswered = true\n")
     assert load_plan(plan).decisions == ()
     for answer in (
         'alternative = ""',

@@ -19,7 +19,7 @@ from odfa11y.report import Report
 from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules
 lazy from odfa11y.pdf.fidelity.snapshot import PdfSnapshot
-lazy from odfa11y.plans.fidelity import FidelityPolicy, SamePagination
+lazy from odfa11y.plans import FidelityPolicy, SamePagination
 
 MAX_RENDER_PIXELS = 20_000_000
 EXCERPT_CONTEXT = 40

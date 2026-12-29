@@ -90,7 +90,7 @@ def test_next_command_handles_shell_names_and_leading_dash() -> None:
     hint = audit_next_step(AuditResult((AuditInput(report.sources[0], (report,)),)))
     assert hint is not None
     command = hint.splitlines()[0].removeprefix("Next: ")
-    assert shlex.split(command) == ["odfa11y", "plan", "--", str(source)]
+    assert shlex.split(command) == ["odfa11y", "plan", "create", "--", str(source)]
     assert build_parser().parse_args(shlex.split(command)[1:]).source == source
 
 
@@ -112,11 +112,11 @@ def test_template_header_escapes_untrusted_subject_without_active_toml(tmp_path:
     source = make_minimal_odt(tmp_path / "doc.odt", features={"with_image_without_alt": True})
     report = audit_odf(source)
     report.subject = "doc\n[document]\ntitle='Injected'\x1b[2J\u202e.odt"
-    template = render_plan(PlanHeader(1, SourceBinding("0" * 64), "0.8.0"), report.decisions)
+    template = render_plan(PlanHeader(2, SourceBinding("0" * 64), "0.8.0"), report.decisions)
     assert set(tomllib.loads(template)) == {"plan", "decisions"}
     assert "\x1b" not in template
     assert "\u202e" not in template
-    assert "Review each answer" in template
+    assert "To answer a question" in template
     assert "fingerprint" in template
 
 

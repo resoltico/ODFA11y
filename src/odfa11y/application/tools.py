@@ -2,12 +2,14 @@
 """One immutable selection of native executables and execution timeout."""
 
 from dataclasses import dataclass
-lazy from pathlib import Path
+from pathlib import Path
 
 from odfa11y.application.native import NativeTools
-from odfa11y.errors import Remedy, RemedyAction, ToolUnavailable
+from odfa11y.budget import Budget
+from odfa11y.capture import source_digest
+from odfa11y.errors import PackageError, Remedy, RemedyAction, ToolUnavailable
 from odfa11y.native.libreoffice import require_supported_version
-from odfa11y.native.tools import LibreOffice, ResolvedTools, VeraPdf
+from odfa11y.native.tools import LibreOffice, NativeLocale, ResolvedTools, VeraPdf
 from odfa11y.tool_timeout import Timeout
 
 
@@ -29,23 +31,47 @@ class Tools:
         libreoffice: bool = False,
         verapdf: bool = False,
         native_tools: NativeTools | None = None,
+        budget: Budget | None = None,
+        locale: NativeLocale | None = None,
     ) -> ResolvedTools:
         """Resolve and identify only the tools required by the selected operation."""
         operations = native_tools or NativeTools()
+        active_budget = budget or Budget()
+        active_budget.check_time()
+        locale = locale or NativeLocale.capture()
         office = None
         validator = None
         if libreoffice:
             executable = operations.locate(self.soffice)
-            identity = operations.identify(executable, timeout=self.timeout)
+            identity = operations.identify(
+                executable,
+                timeout=active_budget.call_timeout(self.timeout),
+                env=locale.child_environment(),
+            )
+            active_budget.check_time()
             require_supported_version(identity)
-            office = LibreOffice(executable, identity)
+            office = LibreOffice(executable, identity, locale)
         if verapdf:
             executable = operations.validator(self.verapdf)
             identity = operations.identify_validator(
-                "veraPDF", executable, ("--version",), timeout=self.timeout
+                "veraPDF",
+                executable,
+                ("--version",),
+                timeout=active_budget.call_timeout(self.timeout),
+                env=locale.child_environment(),
             )
+            active_budget.check_time()
             if not identity.version or identity.version == "unknown":
                 message = "The selected veraPDF executable could not be identified."
                 raise ToolUnavailable(message, remedy=Remedy(RemedyAction.INSTALL_TOOL, "veraPDF"))
-            validator = VeraPdf(executable, identity)
+            validator = VeraPdf(executable, identity, locale)
         return ResolvedTools(Timeout(self.timeout), office, validator)
+
+
+def executable_digest(executable: str) -> str | None:
+    """Identify observable launcher bytes, independently from its reported version."""
+    try:
+        path = Path(executable).resolve(strict=True)
+        return source_digest(path) if path.is_file() else None
+    except OSError, PackageError:
+        return None

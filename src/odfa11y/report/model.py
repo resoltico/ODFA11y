@@ -13,10 +13,10 @@ from odfa11y.decisions.decision import QuestionContext
 from odfa11y.errors import InvalidOption, PackageError
 from odfa11y.rules.details import bounded_details
 from odfa11y.rules.registry import Severity
-from odfa11y.status import ExitStatus, combine_statuses, gate_outcome
+from odfa11y.status import OutcomeKind, combine_statuses, gate_outcome
 from odfa11y.targets import Location, TargetPath
 lazy from odfa11y.concepts.review import ReviewTopic
-lazy from odfa11y.contracts import JsonObject
+lazy from odfa11y.contracts import JsonObject, JsonValue
 lazy from odfa11y.decisions import OpenDecision
 lazy from odfa11y.rules.registry import Rule
 
@@ -48,7 +48,7 @@ class Finding:
     _rule: Rule
     message: str
     location: Location | None = None
-    details: Mapping[str, object] = field(default_factory=dict)
+    details: Mapping[str, JsonValue] = field(default_factory=dict)
     _decision: OpenDecision | None = field(default=None, repr=False)
 
     @JsonProperty
@@ -251,7 +251,7 @@ class Report[F = object]:
         self._sources = value
 
 
-def exit_status(reports: Iterable[Report], *, strict: bool = False) -> ExitStatus:
+def outcome_kind(reports: Iterable[Report], *, strict: bool = False) -> OutcomeKind:
     """Map findings to a command exit status: 2 for errors, 1 for strict warnings.
 
     Returns
@@ -261,5 +261,5 @@ def exit_status(reports: Iterable[Report], *, strict: bool = False) -> ExitStatu
 
     """
     return combine_statuses(
-        gate_outcome(report, strict=strict).exit_status(strict) for report in reports
+        gate_outcome(report, strict=strict).outcome_kind(strict) for report in reports
     )

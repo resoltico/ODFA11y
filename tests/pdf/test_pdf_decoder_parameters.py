@@ -60,7 +60,7 @@ def test_invalid_predictor_refuses_and_retains_mixed_audits(
     output = capsys.readouterr()
     assert not output.err
     payload = json.loads(output.out)
-    assert payload["exit_status"] == 2
+    assert payload["outcome_kind"] == "errors"
     reports = [report for item in payload["inputs"] for report in item["reports"]]
     assert len(reports) == 3
     assert all(
@@ -91,7 +91,8 @@ def test_bad_exported_predictor_keeps_batch_failure_evidence_and_continues(
     (tmp_path / "plan.toml").write_text(plan_header(source))
     manifest = tmp_path / "batch.toml"
     manifest.write_text(
-        "\n".join(
+        'schema_version = 2\ncontract = "serial-journal-1"\n'
+        + "\n".join(
             f'[[documents]]\nid = "{identity}"\nsource = "source.odt"\nplan = "plan.toml"\n'
             for identity in ("refused", "healthy")
         )
@@ -111,7 +112,7 @@ def test_bad_exported_predictor_keeps_batch_failure_evidence_and_continues(
     monkeypatch.setattr(probe_operations, "measure_probe", conclusive_probe)
     native_tools = replace(native_tools, export=export)
     result = run_batch(manifest, tmp_path / "out", RunSettings(), native_tools=native_tools)
-    assert [item.exit_status for item in result.items] == [3, 0]
+    assert [item.outcome_kind for item in result.items] == ["execution-failure", "passed"]
     assert result.items[0].failed_stage == "audit-pdf"
     assert result.items[1].status == "completed"
     bundle = tmp_path / "out" / "refused"
@@ -119,7 +120,7 @@ def test_bad_exported_predictor_keeps_batch_failure_evidence_and_continues(
     audit = next(stage for stage in record["stages"] if stage["name"] == "audit-pdf")
     assert [f["rule_id"] for f in audit["outcome"]["report"]["findings"]] == [rules.PDF001.id]
     fidelity = next(stage for stage in record["stages"] if stage["name"] == "fidelity")
-    assert fidelity["outcome"]["status"] == "crashed"
+    assert fidelity["outcome"]["kind"] == "crashed"
 
     assert (bundle / "remediated.pdf").read_bytes() == bad.read_bytes()
     assert all(check_bundle(tmp_path / "out" / item.id) == [] for item in result.items)

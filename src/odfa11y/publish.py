@@ -33,17 +33,23 @@ def publish_file(
     write: Callable[[BinaryIO], object],
     *,
     replace: bool = False,
+    private: bool = False,
 ) -> Path:
     destination = Path(destination)
     temporary = staging_sibling(destination)
+    original = None
     try:
         require_file_destination(destination, replace=replace)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        with temporary.open("x+b") as stream:
+
+        def opener(path: str, flags: int) -> int:
+            return os.open(path, flags, 0o600 if private else 0o666)
+
+        with open(temporary, "x+b", opener=opener) as stream:
+            original = os.fstat(stream.fileno())
             write(stream)
             stream.flush()
             os.fsync(stream.fileno())
-            original = os.fstat(stream.fileno())
         current = temporary.lstat()
         if not stat.S_ISREG(current.st_mode) or not os.path.samestat(original, current):
             message = "Publication staging identity changed during writing"
@@ -54,8 +60,35 @@ def publish_file(
     except OSError as error:
         raise IoFailure.from_oserror(error) from error
     finally:
-        temporary.unlink(missing_ok=True)
+        if original is not None:
+            _remove_stage(temporary, original)
     return destination
+
+
+def publish_bytes(
+    destination: Path,
+    payload: bytes,
+    *,
+    replace: bool = False,
+    private: bool = False,
+) -> Path:
+    """Commit a complete byte payload, refusing a short staging write."""
+
+    def write(stream: BinaryIO) -> None:
+        if stream.write(payload) != len(payload):
+            message = "Publication staging write was short."
+            raise OSError(message)
+
+    return publish_file(destination, write, replace=replace, private=private)
+
+
+def _remove_stage(temporary: Path, original: os.stat_result) -> None:
+    try:
+        current = temporary.lstat()
+    except FileNotFoundError:
+        return
+    if os.path.samestat(current, original):
+        temporary.unlink(missing_ok=True)
 
 
 def _commit_file(temporary: Path, destination: Path, *, replace: bool) -> None:

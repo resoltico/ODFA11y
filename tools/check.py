@@ -4,7 +4,6 @@
 import argparse
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +20,9 @@ STAGES = (
 )
 
 
-def commands(stage: str, *, notes_output: Path | None = None) -> tuple[list[str], ...]:
+def commands(
+    stage: str, *, notes_output: Path | None = None, draft_bundle: Path | None = None
+) -> tuple[list[str], ...]:
     """Return the commands owned by a check stage."""
     python = sys.executable
     match stage:
@@ -35,11 +36,27 @@ def commands(stage: str, *, notes_output: Path | None = None) -> tuple[list[str]
         case "types":
             return ([python, "-m", "ty", "check"],)
         case "boundaries":
-            return ([python, "-m", "tach", "check"], [python, "-m", "tach", "check-external"])
+            return (
+                [python, "-m", "tach", "check", "--dependencies", "--interfaces"],
+                [python, "-m", "tach", "check-external"],
+                [python, "-m", "tools.architecture"],
+            )
         case "reference":
             return ([python, "-m", "tools.generate_reference", "--check"],)
         case "unit":
-            return ([python, "-m", "pytest", "--ignore=tests/integration", "-n", "auto", "--cov"],)
+            return (
+                [
+                    python,
+                    "-m",
+                    "pytest",
+                    "--ignore=tests/integration",
+                    "-n",
+                    "auto",
+                    "--cov",
+                    "--hypothesis-profile=required",
+                    "--hypothesis-show-statistics",
+                ],
+            )
         case "integration":
             return (
                 [python, "-m", "pytest", "tests/integration", "-n", "2", "--max-worker-restart=0"],
@@ -47,19 +64,16 @@ def commands(stage: str, *, notes_output: Path | None = None) -> tuple[list[str]
         case "build":
             return ([python, "-m", "tools.build_distributions"],)
         case "release":
-            project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
-                "project"
-            ]
             return (
                 [
                     python,
                     "-m",
                     "tools.check_release",
-                    f"v{project['version']}",
+                    "--qualify",
                     "dist",
                     *(["--notes-output", str(notes_output)] if notes_output is not None else []),
+                    *(["--draft-bundle", str(draft_bundle)] if draft_bundle is not None else []),
                 ],
-                [python, "-m", "tools.qualify_build", "dist"],
             )
         case _:
             raise ValueError(stage)
@@ -71,13 +85,25 @@ def main() -> int:
     parser.add_argument(
         "stages", nargs="+", choices=(*STAGES, "all"), help="Checks to run, in order."
     )
-    parser.add_argument(
+    outputs = parser.add_mutually_exclusive_group()
+    outputs.add_argument(
         "--notes-output", type=Path, help="Write changelog notes during release qualification."
     )
+    outputs.add_argument(
+        "--draft-bundle",
+        type=Path,
+        help="Publish artifacts, notes and checksums in a fresh directory.",
+    )
     args = parser.parse_args()
+    if (args.notes_output is not None or args.draft_bundle is not None) and args.stages != [
+        "release"
+    ]:
+        parser.error("Release outputs require the dedicated release stage. Run other checks first.")
     stages = [stage for name in args.stages for stage in (STAGES if name == "all" else (name,))]
     for stage in stages:
-        for command in commands(stage, notes_output=args.notes_output):
+        for command in commands(
+            stage, notes_output=args.notes_output, draft_bundle=args.draft_bundle
+        ):
             sys.stderr.write(f"{stage}: {' '.join(command)}\n")
             try:
                 result = subprocess.run(command, cwd=ROOT, check=False, shell=False)  # noqa: S603  Trusted tool arguments.

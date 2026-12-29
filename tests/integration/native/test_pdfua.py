@@ -24,9 +24,10 @@ def test_libreoffice_pdfua_export_has_core_markers(
     tmp_path: Path, external_tool: Callable[..., str]
 ) -> None:
     soffice = external_tool("soffice", "libreoffice")
-    pdf = export_pdfua(
+    pdf = tmp_path / "doc.pdf"
+    export_pdfua(
         make_minimal_odt(tmp_path / "doc.odt"),
-        tmp_path / "doc.pdf",
+        pdf,
         export_settings(WRITER, soffice=soffice),
     )
     report = audit_pdfua(pdf)
@@ -49,7 +50,8 @@ def test_libreoffice_export_content_is_fully_tagged(
         package.read("content.xml").replace(b"<office:text>", b"<office:text>" + RICH_BODY, 1),
     )
     rich = package.save(tmp_path / "rich-doc.odt")
-    pdf = export_pdfua(rich, tmp_path / "rich.pdf", export_settings(WRITER, soffice=soffice))
+    pdf = tmp_path / "rich.pdf"
+    export_pdfua(rich, pdf, export_settings(WRITER, soffice=soffice))
     report = audit_pdfua(pdf)
     assert not {f.rule_id for f in report.findings} & {
         rules.PDF021.id,
@@ -66,9 +68,10 @@ def test_libreoffice_export_passes_real_verapdf_pdfua_validation(
 ) -> None:
     soffice = external_tool("soffice", "libreoffice")
     verapdf = external_tool("verapdf")
-    pdf = export_pdfua(
+    pdf = tmp_path / "doc.pdf"
+    export_pdfua(
         make_minimal_odt(tmp_path / "doc.odt"),
-        tmp_path / "doc.pdf",
+        pdf,
         export_settings(WRITER, soffice=soffice),
     )
     result = validate_pdfua(pdf, executable=verapdf)
@@ -92,7 +95,8 @@ def test_structural_checks_agree_with_verapdf_on_a_document_with_lists_tables_an
     )
     rich = tmp_path / "rich-doc.odt"
     package.save(rich)
-    pdf = export_pdfua(rich, tmp_path / "rich.pdf", export_settings(WRITER, soffice=soffice))
+    pdf = tmp_path / "rich.pdf"
+    export_pdfua(rich, pdf, export_settings(WRITER, soffice=soffice))
     report = audit_pdfua(pdf)
     assert not {f.rule_id for f in report.findings} & {
         rules.PDF013.id,
@@ -124,7 +128,8 @@ def test_a_hyperlink_wrapped_over_several_lines_is_one_correct_link(
         package.read("content.xml").replace(b"<office:text>", b"<office:text>" + body, 1),
     )
     wrapped = package.save(tmp_path / "wrapped.odt")
-    pdf = export_pdfua(wrapped, tmp_path / "wrapped.pdf", export_settings(WRITER, soffice=soffice))
+    pdf = tmp_path / "wrapped.pdf"
+    export_pdfua(wrapped, pdf, export_settings(WRITER, soffice=soffice))
     report = audit_pdfua(pdf)
     assert (
         measured(measurement(report, PdfLinkMeasurements).link_annotation_count) >= 2

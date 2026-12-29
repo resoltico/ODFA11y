@@ -1,15 +1,27 @@
 # Decision plans
 
-`odfa11y plan SOURCE` prints finding-driven human questions. Headers and target fingerprints
-are live; answer fields are commented. A block without answers is inert and appears as
-unanswered in previews. Supply only reviewed answers; blank alternative text is invalid.
-`--all` adds clearly marked optional overrides with no raised finding.
+`odfa11y plan create SOURCE --output PLAN` writes finding-driven questions to a
+new UTF-8 file. Omit `--output` to print the plan. With shell redirection, the
+shell opens the destination and can overwrite an existing file.
+`--all` adds optional overrides for decisions with no raised finding.
 
-Plans bind to source bytes. Use `plan NEW_SOURCE --from OLD_PLAN` after changes: matching
-kind/path/fingerprint answers carry live; nonmatching answers remain comments with reasons.
-Unsupported plan formats refuse with a regeneration remedy. Answered stale fingerprints are errors;
-stale unanswered blocks warn without editing anything. Independent load problems are
-reported together. Content answers remain bound to the reviewed target identity.
+A generated question has `unanswered = true`. Replace that line with explicitly
+reviewed fields to answer the question. Keep the generated source hash and any
+target fingerprint. Run `odfa11y plan check SOURCE PLAN` to validate and compile
+the answers before previewing their application.
+
+Plans bind to the exact source bytes. After a source changes, create a fresh plan
+and review the answers against it. Version 1 plans are refused. An answered stale
+fingerprint fails the check. Previews report stale unanswered blocks.
+
+Use `plan format reviewed.toml --output canonical.toml` for canonical rendering of
+an existing plan. Compare independently reviewed answer sets with
+`plan diff before.toml after.toml`. A diff does not propagate answers or prove source binding.
+
+Configure your TOML editor to use the [bundled plan-file schema](../src/odfa11y/schemas/plan-file.schema.json)
+from the same checkout or distribution. In an immutable release, use the schema from the
+matching repository tag. The [v0.9.0 schema](https://github.com/resoltico/ODFA11y/blob/v0.9.0/src/odfa11y/schemas/plan-file.schema.json)
+describes the retired version 1 grammar.
 
 `remediate --dry-run` returns an in-memory candidate preview, resolved/remaining findings,
 unanswered blocks, all outcomes and schema assurance. A requested edit can succeed while
@@ -25,11 +37,11 @@ remain required.
 
 
 The SHA-256 value must identify the exact reviewed source bytes. Generate it with
-the `plan` command; the value below is illustrative.
+the `plan create` command; the value below is illustrative.
 
 ```toml
 [plan]
-schema_version = 1
+schema_version = 2
 generator = "0.9.0"
 source.sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 

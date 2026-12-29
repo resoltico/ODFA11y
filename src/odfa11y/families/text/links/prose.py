@@ -24,6 +24,13 @@ def prose_slots(block: etree._Element) -> Iterator[tuple[etree._Element, str]]:
         The owner and ``"text"`` or ``"tail"``; the owner may be a comment for a tail.
 
     """
+    for owner, slot in prose_events(block):
+        if slot is not None:
+            yield owner, slot
+
+
+def prose_events(block: etree._Element) -> Iterator[tuple[etree._Element, str | None]]:
+    """Yield prose slots and mark the position of each omitted subtree."""
     if block.text:
         yield block, "text"
     stack = [(block, iter(block))]
@@ -40,8 +47,10 @@ def prose_slots(block: etree._Element) -> Iterator[tuple[etree._Element, str]]:
             yield child, "text"
         if descend:
             stack.append((child, iter(child)))
-        elif child.tail:
-            yield child, "tail"
+        else:
+            yield child, None
+            if child.tail:
+                yield child, "tail"
 
 
 def address_wrapper_scope(node: etree._Element) -> bool:

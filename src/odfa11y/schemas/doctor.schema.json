@@ -91,14 +91,39 @@
       },
       "type": "array"
     },
-    "exit_status": {
-      "enum": [
-        0,
-        1,
-        2,
-        3,
-        4
-      ]
+    "executables": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "launcher": {
+            "type": "string"
+          },
+          "launcher_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "path_shadowed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "launcher",
+          "launcher_sha256",
+          "path_shadowed"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "failure": {
       "anyOf": [
@@ -111,15 +136,15 @@
             "details": {
               "type": "string"
             },
-            "exit_status": {
-              "enum": [
-                2,
-                3,
-                4
-              ]
-            },
             "message": {
               "type": "string"
+            },
+            "outcome_kind": {
+              "enum": [
+                "errors",
+                "execution-failure",
+                "usage-error"
+              ]
             },
             "problems": {
               "items": {
@@ -179,10 +204,33 @@
           "required": [
             "code",
             "message",
-            "exit_status",
+            "outcome_kind",
             "remedy",
             "problems",
             "details"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "java": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "version"
           ],
           "type": "object"
         },
@@ -200,15 +248,40 @@
     "odfa11y": {
       "type": "string"
     },
+    "outcome_kind": {
+      "enum": [
+        "passed",
+        "strict-warnings",
+        "errors",
+        "execution-failure",
+        "usage-error"
+      ]
+    },
+    "package_version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "platform": {
       "type": "string"
     },
     "python": {
       "type": "string"
     },
+    "schema_provenance": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
     "schema_version": {
       "enum": [
-        1
+        2
       ]
     },
     "schema_versions": {
@@ -314,9 +387,13 @@
     "schema_versions",
     "toolchain",
     "capabilities",
+    "package_version",
+    "schema_provenance",
+    "executables",
+    "java",
     "schema_version",
     "unavailable",
-    "exit_status",
+    "outcome_kind",
     "failure"
   ],
   "type": "object"

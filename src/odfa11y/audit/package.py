@@ -13,7 +13,6 @@ from odfa11y.odf import (
     declared_version,
     is_office_element,
     select_elements,
-    validate,
 )
 from odfa11y.odf import names as xml_names
 from odfa11y.odf.storage import Layout
@@ -28,20 +27,29 @@ OFFICE_ROOT_PARTS = (Part.CONTENT, Part.STYLES, Part.META, Part.SETTINGS)
 
 
 @dataclass(frozen=True, slots=True)
-class PackageMeasurements:
-    """Measurements produced by odf-package analysis; None denotes unmeasured data."""
+class PackageFacts:
+    """Package identity facts independent of schema assurance."""
 
     producer: Literal["odf-package"] = field(default="odf-package", init=False)
     layout: Annotated[Layout | None, Description("Physical ODF representation.")] = None
     media_type: Annotated[str | None, Description("Declared source media type.")] = None
     kind: Annotated[str | None, Description("Detected ODF document kind.")] = None
     family: Annotated[str | None, Description("Detected ODF family.")] = None
+
+
+@dataclass(frozen=True, slots=True)
+class PackageMeasurements(PackageFacts):
+    """Live report projection with schema facts when requested."""
+
     version: Annotated[str | None, Description("Version of the selected bundled schema.")] = None
     violation_count: Annotated[int | None, Description("Reported schema violations.")] = None
     unlocated_violation_count: Annotated[
         int | None, Description("Violations without established element locations.")
     ] = None
     odf_version: Annotated[str | None, Description("Declared ODF version.")] = None
+
+    def package_facts(self) -> PackageFacts:
+        return PackageFacts(self.layout, self.media_type, self.kind, self.family)
 
 
 def storage_location(document: OdfDocument, part: Part) -> Location:
@@ -279,39 +287,3 @@ def _audit_manifest(document: OdfDocument, version: str | None, report: Report) 
             ),
             location=storage_location(document, Part.MANIFEST),
         )
-
-
-def audit_schema(document: OdfDocument, report: Report) -> None:
-    """Report members that violate the bundled ODF schema for the declared version."""
-    result = validate(document)
-    report.measure(PackageMeasurements(version=result.version))
-    if not result.available:
-        reason = (
-            f"No ODF schema is bundled for declared version {result.version!r}."
-            if result.version
-            else "The document declares no ODF version, so no schema applies."
-        )
-        report.raise_(rules.SCHEMA002, reason)
-        return
-    report.measure(PackageMeasurements(violation_count=result.count))
-    report.measure(PackageMeasurements(unlocated_violation_count=result.unlocated))
-    for member, messages in result.messages().items():
-        part = _part_of(document, member)
-        location = (
-            storage_location(document, part)
-            if part is not None
-            else Location("package", member=member)
-        )
-        report.raise_(
-            rules.SCHEMA001,
-            f"The {location.path} does not validate against the ODF {result.version} schema.",
-            location=location,
-            details={
-                "count": len(messages),
-                "violations": list(messages),
-            },
-        )
-
-
-def _part_of(document: OdfDocument, member: str) -> Part | None:
-    return next((part for part in Part if document.member_name(part) == member), None)

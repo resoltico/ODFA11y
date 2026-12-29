@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Validate and represent lossless RFC 5646 language-tag values without XML dependencies."""
 
+import json
 import re
+from functools import cache
+from importlib.resources import files
+from typing import Literal
 
 # RFC 5646 grandfathered tags have an explicitly enumerated syntax.
 _GRANDFATHERED: dict[str, str] = {
@@ -107,3 +111,58 @@ def language_parts(tag: str) -> tuple[str | None, ...]:
         (match["region"] or "")[1:] or None,
         None,
     )
+
+
+type RegistryStatus = Literal["registered", "deprecated", "unknown", "private-use", "extension"]
+
+
+@cache
+def _registry() -> dict[str, dict[str, bool]]:
+    resource = files("odfa11y").joinpath("iana-languages.json")
+    return json.loads(resource.read_text(encoding="utf-8"))["entries"]
+
+
+def registry_status(tag: str) -> RegistryStatus:
+    """Check IANA subtag membership independently of RFC 5646 syntax."""
+    normalized = normalize_language(tag).lower()
+    if normalized.startswith("x-"):
+        return "private-use"
+    registry = _registry()
+    for kind in ("grandfathered", "redundant"):
+        if normalized in registry[kind]:
+            return "deprecated" if registry[kind][normalized] else "registered"
+    match = _TAG.fullmatch(normalized)
+    if match is None:
+        return "unknown"
+    language, *extlangs = match["language"].split("-")
+    parts = [("language", language), *(("extlang", part) for part in extlangs)]
+    parts.extend((kind, match[kind][1:]) for kind in ("script", "region") if match[kind])
+    parts.extend(("variant", part) for part in match["variants"].split("-")[1:])
+    statuses = [_membership(kind, part) for kind, part in parts]
+    if "unknown" in statuses:
+        return "unknown"
+    if "deprecated" in statuses:
+        return "deprecated"
+    if match["private"] or "private-use" in statuses:
+        return "private-use"
+    if match["extensions"]:
+        return "extension"
+    return "registered"
+
+
+@cache
+def _ranges(kind: str) -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (entry.partition("..")[0], entry.partition("..")[2])
+        for entry in _registry()[kind]
+        if ".." in entry
+    )
+
+
+def _membership(kind: str, subtag: str) -> RegistryStatus:
+    values = _registry()[kind]
+    if subtag in values:
+        return "deprecated" if values[subtag] else "registered"
+    if any(len(low) == len(subtag) and low <= subtag <= high for low, high in _ranges(kind)):
+        return "private-use"
+    return "unknown"

@@ -7,20 +7,20 @@ from typing import ClassVar, Literal, Protocol
 
 from odfa11y.contracts import JsonProperty
 from odfa11y.errors import Failure, InvalidOption, OdfA11yError
-from odfa11y.exit_codes import EXIT_PRECEDENCE, ExitStatus, combine_statuses
+from odfa11y.outcomes import OUTCOME_PRECEDENCE, OutcomeKind, combine_statuses
 from odfa11y.progress import Stage
 
 
-def failure_status(error: BaseException) -> ExitStatus:
+def failure_status(error: BaseException) -> OutcomeKind:
     """Classify an expected input error separately from execution failure.
 
     Returns
     -------
-    ExitStatus
+    OutcomeKind
         Usage error for invalid arguments/plans, execution failure otherwise.
 
     """
-    return ExitStatus(getattr(error, "exit_status", ExitStatus.EXECUTION_FAILURE))
+    return OutcomeKind(getattr(error, "outcome_kind", OutcomeKind.EXECUTION_FAILURE))
 
 
 class Profile(StrEnum):
@@ -35,15 +35,11 @@ class Profile(StrEnum):
         return tuple(type(self)).index(self)
 
     @property
-    def strict(self) -> bool:
-        return self is Profile.PRODUCTION
-
-    @property
     def meaning(self) -> str:
         return {
             self.SOURCE: "Inspect and remediate the OpenDocument source without native export.",
             self.PDF: "Inspect source, native PDF export and fidelity without requiring veraPDF.",
-            self.PRODUCTION: "Require PDF/UA validation and reject warnings as well as errors.",
+            self.PRODUCTION: "Include independent PDF validation for publication evidence.",
         }[self]
 
     @classmethod
@@ -75,6 +71,24 @@ class Profile(StrEnum):
         return self.level >= other.level
 
 
+class WarningPolicy(StrEnum):
+    """The independently selected treatment of warning findings."""
+
+    REVIEW = "review"
+    STRICT = "strict"
+
+    @property
+    def meaning(self) -> str:
+        return {
+            self.REVIEW: "Keep warnings as advisory observations for human review.",
+            self.STRICT: "Reject warning findings as well as errors.",
+        }[self]
+
+    @property
+    def strict(self) -> bool:
+        return self is self.STRICT
+
+
 class GateReport(Protocol):
     """Measurements an outcome needs from its producer-owned report type."""
 
@@ -85,12 +99,12 @@ class GateReport(Protocol):
     def warning_count(self) -> int: ...
 
 
-def _gate_status(report: GateReport | None, strict: bool) -> ExitStatus:
-    if report is not None and report.error_count:
-        return ExitStatus.ERRORS
-    if report is not None and strict and report.warning_count:
-        return ExitStatus.STRICT_WARNINGS
-    return ExitStatus.PASSED
+def gate_status(report: GateReport, strict: bool) -> OutcomeKind:
+    if report.error_count:
+        return OutcomeKind.ERRORS
+    if strict and report.warning_count:
+        return OutcomeKind.STRICT_WARNINGS
+    return OutcomeKind.PASSED
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,8 +115,8 @@ class Passed[R: GateReport]:
     status: Literal["passed"] = field(default="passed", init=False)
     blocks_dependants: ClassVar[bool] = False
 
-    def exit_status(self, strict: bool = False) -> ExitStatus:
-        return ExitStatus.PASSED
+    def outcome_kind(self, strict: bool = False) -> OutcomeKind:
+        return OutcomeKind.PASSED
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,8 +127,8 @@ class GateFailed[R: GateReport]:
     status: Literal["gate-failed"] = field(default="gate-failed", init=False)
     blocks_dependants: ClassVar[bool] = False
 
-    def exit_status(self, strict: bool = False) -> ExitStatus:
-        return _gate_status(self.report, strict)
+    def outcome_kind(self, strict: bool = False) -> OutcomeKind:
+        return gate_status(self.report, strict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,8 +147,8 @@ class Refused:
     def failure(self) -> Failure:
         return self._error.as_record()
 
-    def exit_status(self, strict: bool = False) -> ExitStatus:
-        return self.error.exit_status
+    def outcome_kind(self, strict: bool = False) -> OutcomeKind:
+        return self.error.outcome_kind
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,8 +167,8 @@ class Crashed:
     def failure(self) -> Failure:
         return self._error.as_record()
 
-    def exit_status(self, strict: bool = False) -> ExitStatus:
-        return ExitStatus.EXECUTION_FAILURE
+    def outcome_kind(self, strict: bool = False) -> OutcomeKind:
+        return OutcomeKind.EXECUTION_FAILURE
 
 
 class SkipReason(StrEnum):
@@ -180,8 +194,8 @@ class Skipped:
     status: Literal["skipped"] = field(default="skipped", init=False)
     blocks_dependants: ClassVar[bool] = True
 
-    def exit_status(self, strict: bool = False) -> ExitStatus:
-        return ExitStatus.PASSED
+    def outcome_kind(self, strict: bool = False) -> OutcomeKind:
+        return OutcomeKind.PASSED
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,8 +206,8 @@ class NotApplicable:
     status: Literal["not-applicable"] = field(default="not-applicable", init=False)
     blocks_dependants: ClassVar[bool] = True
 
-    def exit_status(self, strict: bool = False) -> ExitStatus:
-        return ExitStatus.PASSED
+    def outcome_kind(self, strict: bool = False) -> OutcomeKind:
+        return OutcomeKind.PASSED
 
 
 type StageOutcome[R: GateReport] = (
@@ -201,11 +215,11 @@ type StageOutcome[R: GateReport] = (
 )
 
 __all__ = [
-    "EXIT_PRECEDENCE",
+    "OUTCOME_PRECEDENCE",
     "Crashed",
-    "ExitStatus",
     "GateFailed",
     "NotApplicable",
+    "OutcomeKind",
     "Passed",
     "Profile",
     "Refused",
@@ -220,4 +234,4 @@ __all__ = [
 
 def gate_outcome[R: GateReport](report: R, *, strict: bool) -> Passed[R] | GateFailed[R]:
     """Classify report findings under the selected acceptance policy."""
-    return GateFailed(report) if _gate_status(report, strict) else Passed(report)
+    return GateFailed(report) if gate_status(report, strict) else Passed(report)

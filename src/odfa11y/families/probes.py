@@ -5,13 +5,14 @@ import tempfile
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Protocol
 lazy from collections.abc import Callable
 
 from odfa11y.contracts import JsonProperty
 from odfa11y.errors import IoFailure, OdfA11yError
-from odfa11y.native.libreoffice import ExportSettings, export_pdfua
+from odfa11y.native.libreoffice import ExportSettings
 from odfa11y.native.tools import VeraPdf
-from odfa11y.native.verapdf import Validator, run_verapdf
+from odfa11y.pdf.validation import PdfTarget, VeraPdfResult
 from odfa11y.progress import Step, StepState, step
 from odfa11y.rules.registry import Rule
 from odfa11y.tool_identity import ToolIdentity
@@ -19,8 +20,16 @@ lazy from odfa11y.odf import Family
 lazy from odfa11y.progress import ProgressObserver
 
 SourceWriter = Callable[[Path], Path]
-Evaluation = Callable[[Path, VeraPdf | None, float, Validator | None], bool]
-Exporter = Callable[[Path, Path, ExportSettings], Path]
+
+
+class ProbeValidation(Protocol):
+    def __call__(
+        self, pdf: Path, *, tool: VeraPdf, timeout: float, target: PdfTarget
+    ) -> VeraPdfResult: ...
+
+
+Evaluation = Callable[[Path, VeraPdf | None, float, ProbeValidation | None], bool]
+ProbeExport = Callable[[Path, Path, ExportSettings], object]
 
 
 class ProbeId(StrEnum):
@@ -120,16 +129,14 @@ def measure_probe(
     identity: ToolIdentity,
     settings: ExportSettings,
     *,
+    export: ProbeExport,
     verapdf: VeraPdf | None = None,
     observer: ProgressObserver | None = None,
-    export: Exporter | None = None,
-    validate: Validator = run_verapdf,
+    validate: ProbeValidation | None = None,
 ) -> ProbeExecution:
     with step(observer, Step.PROBE_CAPABILITIES) as progress:
         try:
-            supported = _conduct(
-                probe, settings, verapdf, export or export_pdfua, validate=validate
-            )
+            supported = _conduct(probe, settings, verapdf, export, validate=validate)
         except OSError as error:
             progress.state = StepState.FAILED
             return _probe_failure(probe, identity, IoFailure.from_oserror(error))
@@ -155,9 +162,9 @@ def _conduct(
     probe: CapabilityProbe,
     settings: ExportSettings,
     verapdf: VeraPdf | None,
-    export: Exporter,
+    export: ProbeExport,
     *,
-    validate: Validator | None,
+    validate: ProbeValidation | None,
 ) -> bool:
     with tempfile.TemporaryDirectory(prefix=f"odfa11y-probe-{probe.id}-") as directory:
         work = Path(directory)
@@ -165,5 +172,6 @@ def _conduct(
         selected = ExportSettings(
             probe.export_filter, settings.office, settings.timeout, work / "profile"
         )
-        pdf = export(source, work / "probe.pdf", selected)
+        pdf = work / "probe.pdf"
+        export(source, pdf, selected)
         return probe.evaluate(pdf, verapdf, float(settings.timeout), validate)

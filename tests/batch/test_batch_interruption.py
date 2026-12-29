@@ -61,15 +61,16 @@ def test_real_process_interruption_keeps_completed_evidence_and_pending_ids(
     child.start()
     try:
         assert ready.wait(20), "batch did not reach second item"
-        running = json.loads((output / "batch.json").read_text())
-        assert [item["status"] for item in running["items"]] == ["completed", "running", "pending"]
+        assert (output / ".journal" / "first.terminal.json").is_file()
+        assert (output / ".journal" / "second.started.json").is_file()
+        assert not (output / ".journal" / "third.started.json").exists()
         assert child.pid is not None
         os.kill(child.pid, interrupt)
         child.join(20)
         assert child.exitcode == 3
         summary = json.loads((output / "batch.json").read_text())
         assert summary["status"] == "interrupted"
-        assert summary["exit_status"] == 3
+        assert summary["outcome_kind"] == "execution-failure"
         assert summary["pending_ids"] == ["third"]
         assert [item["status"] for item in summary["items"]] == [
             "completed",
@@ -140,12 +141,23 @@ def test_forced_kill_at_publication_preserves_completed_bundles(
         child.join(20)
         assert child.exitcode == -signal.SIGKILL
         assert check_bundle(output / "first") == []
-        summary = json.loads((output / "batch.json").read_text())
-        assert [item["status"] for item in summary["items"]] == ["completed", "running", "pending"]
-        assert (output / "second").exists() == (boundary == "after")
-        if boundary == "after":
-            assert check_bundle(output / "second") == []
+        assert (output / ".journal" / "first.terminal.json").is_file()
+        assert (output / ".journal" / "second.started.json").is_file()
+        assert (output / ".journal" / "second.work" / "bundle").exists() == (boundary == "after")
         assert not (output / "third").exists()
+        assert (
+            main([
+                "batch",
+                str(manifest),
+                "--output-dir",
+                str(output),
+                "--profile",
+                "source",
+                "--resume",
+            ])
+            == 0
+        )
+        assert all(check_bundle(output / name) == [] for name in ("first", "second", "third"))
     finally:
         if child.is_alive():
             child.kill()

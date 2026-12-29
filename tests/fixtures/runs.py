@@ -8,7 +8,7 @@ from odfa11y.application import run
 from odfa11y.application.tools import Tools
 from odfa11y.progress import ProgressObserver
 from odfa11y.run.stages import STAGES
-from odfa11y.status import Profile
+from odfa11y.status import Profile, WarningPolicy
 
 STAGE_NAMES = tuple(spec.name for spec in STAGES)
 
@@ -17,6 +17,7 @@ STAGE_NAMES = tuple(spec.name for spec in STAGES)
 class RunSettings:
     tools: Tools = field(default_factory=Tools)
     profile: Profile = Profile.PDF
+    warning_policy: WarningPolicy = WarningPolicy.REVIEW
     on_progress: ProgressObserver | None = field(default=None, repr=False, compare=False)
 
 
@@ -28,6 +29,7 @@ def execute(source, plan, target, options=None, *, native_tools=None):
         target,
         tools=selected.tools,
         profile=selected.profile,
+        warning_policy=selected.warning_policy,
         observer=selected.on_progress,
         native_tools=native_tools,
     )
@@ -40,6 +42,7 @@ def run_batch(manifest, target, options=None, *, on_progress=None, native_tools=
         target,
         tools=selected.tools,
         profile=selected.profile,
+        warning_policy=selected.warning_policy,
         observer=on_progress or selected.on_progress,
         native_tools=native_tools,
     )

@@ -1,7 +1,8 @@
 # Architecture
 
-Nine layers separate source meaning, transport, orchestration and presentation. Imports go
-down or through declared same-layer edges; [tach.toml](../tach.toml) is the enforced authority.
+Ten layers separate source meaning, transport, orchestration and presentation. Every
+production dependency between owners requires an explicit declaration in [tach.toml](../tach.toml).
+Dependencies point down or follow declared same-layer collaborations.
 
 | Layer | Owners | Responsibility |
 | --- | --- | --- |
@@ -13,11 +14,23 @@ down or through declared same-layer edges; [tach.toml](../tach.toml) is the enfo
 | L5 workflows | `audit`, `remediate` | Source questions, decision compilation and guarded in-memory candidates. |
 | L6 runs | `run`, `batch`, `evidence` | Artifact-dependent stages, immutable records/review and generic bundles. |
 | L7 application | One module per use case, `Tools`, `NativeTools` | Public preparation, required tools, captures and result contracts. |
-| L8 presentation | `cli` | Arguments, text, terminal escaping, progress display and one output writer. |
+| L8 facade | `odfa11y` | Explicit product API and typed outcomes. |
+| L9 presentation | `cli` | Arguments, exit codes, text, terminal escaping, progress display and one output writer. |
 
-The CLI imports only the root API, stdlib and itself. Families never import one another;
+The closed facade tier is the CLI's only route to product code. One presentation owner
+covers the entire CLI package, including nested modules. The standalone entry point is
+the other owner and delegates to the CLI. The CLI can import `wcwidth` for terminal
+layout. The entry point has no third-party imports. Families never import one another;
 concepts never import families. PDF and native packages never import each other. Lower
-layers never import application. The graph rejects dependency cycles and undeclared edges.
+layers never import application. Scoped denies protect these relationships independently
+of declared dependencies. The graph rejects cycles, undeclared imports and unused edges.
+
+Named Tach interfaces match literal `__all__` exports. Family facades expose their own
+measurement types and Writer exposes the table targets used by semantic tracing. The
+plans facade exposes source bindings, plan parsing and rendering, fidelity policy and
+the contracts consumed by schema generation. The run exchange layer assembles the
+portable measurement union. A separate static check verifies production file ownership
+and qualified root accesses. Fresh-interpreter tests verify import order.
 
 ## Source and decisions
 
@@ -47,11 +60,39 @@ Preparation loads/binds plans and resolves required tools before user output. A 
 establishes the readable-source artifact. Each field in `RunState` has one producer. The
 [stage table](../src/odfa11y/run/stages.py) declares minimum profiles and required artifacts;
 failed finding gates retain artifacts, while refusals supply none. Records are derived at
-the end. Batch preparation failures are summary errors, not fabricated runs.
+the end using the provenance captured during preparation. Batch item preparation
+failures appear in the summary as errors.
 
-Native runners receive resolved executable/identity values. veraPDF returns original report
-bytes and identity; PDF code parses them independently. Family experiments compose native
-and PDF observations, run only in doctor and never gate document runs or share a batch cache.
+Ordinary processing is invocation-scoped. The application opens no global
+database and runs no background service. Private captures and in-memory caches
+live for their owning operation. Plans, evidence, and detached reviews persist as
+explicit files. Batch resume is opt-in and reconciles the journal beside the chosen
+evidence. The journal binds the inputs, settings, launcher identities, captured
+provenance and run contract before earlier evidence can be reused.
+
+Native runners receive resolved executable/identity values. The veraPDF adapter requires
+EOF on validator stdout before forced cleanup and enforces the report byte limit. PDF code
+parses those complete XML bytes independently. Stderr supplies bounded diagnostic text.
+Version probes require complete capture of both streams. LibreOffice conversion writes
+to a private output slot and supplies bounded stdout and stderr diagnostics. The workflow
+captures that file and admits it only if the PDF reader finds readable structure and at
+least one page within its limits. Subsequent inspection uses the admitted bytes.
+Family experiments compose native and PDF observations, run only in doctor and never gate
+document runs or share a batch cache.
+
+Run and batch preparation capture the standard locale environment settings, including
+unset values, and apply them to both native version probes, LibreOffice export and
+veraPDF validation. Native commands use the same selected absolute launcher through
+discovery and execution. Version identification requires successful exit and complete
+output with one unambiguous product version. On Windows the LibreOffice probe reads
+the executable's ProductVersion metadata. veraPDF validation still checks the
+independent report model, version and job identity. Locale availability and fallback,
+loaded renderer libraries, operating system and Java configuration, and installed fonts
+remain host inputs. Doctor observes the Java candidate. Run records describe PDF fonts
+when inspection supports it. Neither observation establishes the complete loaded runtime.
+On POSIX, LibreOffice export uses a temporary XDG cache and preserves its regular
+font and configuration lookup. The operating system or native tools can use other
+host caches. These boundaries establish neither sandboxing nor cross-host byte determinism.
 
 All PDF stream access goes through the bounded reader. One Form walk and shared object
 helpers feed typed inspection results; fidelity retains immutable snapshots and declared
@@ -60,10 +101,11 @@ image artifacts. Incomplete or malformed inspection never becomes a clean measur
 ## Delivery
 
 `publish.py` owns staged writes, sync and explicit replacement/no-clobber policy. Generic
-evidence imports no run/family code and publishes only declared artifacts; its manifest
-owns hashes. Run-owned `REVIEW.md` starts with human work and observed topics, then facts.
-The nine frozen results use one Annotated-contract engine for validation, serialization and
-[schemas](SCHEMAS.md). The CLI renders those facts, with stdout/stderr confined to its writer.
+evidence publishes declared artifacts and its manifest owns their hashes. The run ledger
+records stage facts and artifact roles. The same review policy derives the obligations shown
+in `REVIEW.html` and used by offline verification. Supported records use the annotated
+contract engine for serialization and [schemas](SCHEMAS.md). The CLI renders projections
+of those records and maps typed outcomes to process exits.
 
 [Development](DEVELOPING.md) describes the one corpus, check entry point, clean minimal
 builds and installed-wheel qualification. [Accessibility](ACCESSIBILITY.md) owns guard and

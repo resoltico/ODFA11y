@@ -16,7 +16,7 @@ from odfa11y.report import (
     Location,
     Report,
     Severity,
-    exit_status,
+    outcome_kind,
 )
 from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules
@@ -74,29 +74,29 @@ def test_message_defaults_to_the_rule_title() -> None:
 @pytest.mark.parametrize(
     ("severity", "strict", "expected"),
     [
-        (Severity.INFO, True, 0),
-        (Severity.WARNING, False, 0),
-        (Severity.WARNING, True, 1),
-        (Severity.ERROR, False, 2),
-        (Severity.ERROR, True, 2),
+        (Severity.INFO, True, "passed"),
+        (Severity.WARNING, False, "passed"),
+        (Severity.WARNING, True, "strict-warnings"),
+        (Severity.ERROR, False, "errors"),
+        (Severity.ERROR, True, "errors"),
     ],
 )
 def test_exit_status_follows_highest_severity(
-    severity: Severity, *, strict: bool, expected: int
+    severity: Severity, *, strict: bool, expected: str
 ) -> None:
     report = Report(kind=ReportKind.ODF, subject="x")
     rule = next(r for r in RULES.values() if r.severity is severity)
     report.raise_(rule)
-    assert exit_status([report], strict=strict) == expected
+    assert outcome_kind([report], strict=strict) == expected
 
 
 def test_exit_status_takes_the_worst_report() -> None:
     clean, warned, failed = (Report(kind=ReportKind.ODF, subject=str(i)) for i in range(3))
     warned.raise_(rules.LINK001)
     failed.raise_(rules.META001)
-    assert exit_status([clean, warned], strict=True) == 1
-    assert exit_status([clean, warned, failed], strict=True) == 2
-    assert exit_status([], strict=True) == 0
+    assert outcome_kind([clean, warned], strict=True) == "strict-warnings"
+    assert outcome_kind([clean, warned, failed], strict=True) == "errors"
+    assert outcome_kind([], strict=True) == "passed"
 
 
 def test_registry_ids_severities_and_remedies_are_consistent() -> None:

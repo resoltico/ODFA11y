@@ -12,6 +12,18 @@ defaults:
   run:
     shell: bash
 jobs:
+  repository-policy:
+    name: Audit live public repository policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare live branch and release policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m tools.check_repository_drift --repository "$GITHUB_REPOSITORY" --public-fields
   vulnerabilities:
     name: Known vulnerabilities in locked dependencies
     timeout-minutes: 10

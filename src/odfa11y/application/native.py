@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The explicit native operations selected by an application use case."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from odfa11y.native.libreoffice import ExportSettings, export_pdfua, find_soffice, identify_soffice
+from odfa11y.audit.export import Exporter
+from odfa11y.native.libreoffice import export_pdfua, find_soffice, identify_soffice
 from odfa11y.native.process import identify as identify_tool
 from odfa11y.native.verapdf import Validator, find_verapdf, run_verapdf
 from odfa11y.pdf.fidelity.compare import Rasterizer, render_pages
@@ -25,6 +26,7 @@ class ValidatorIdentity(Protocol):
         /,
         *,
         timeout: float = Timeout.DEFAULT,
+        env: Mapping[str, str] | None = None,
     ) -> ToolIdentity:
         """Return the identity measured from the executable."""
         ...
@@ -33,12 +35,18 @@ class ValidatorIdentity(Protocol):
 class OfficeIdentity(Protocol):
     """Identify the selected LibreOffice within the requested native-call duration."""
 
-    def __call__(self, executable: str, /, *, timeout: float = Timeout.DEFAULT) -> ToolIdentity:
+    def __call__(
+        self,
+        executable: str,
+        /,
+        *,
+        timeout: float = Timeout.DEFAULT,
+        env: Mapping[str, str] | None = None,
+    ) -> ToolIdentity:
         """Return the executable's reported identity."""
         ...
 
 
-type Exporter = Callable[[Path, Path, ExportSettings], Path]
 type Locator = Callable[[str | Path | None], str]
 
 

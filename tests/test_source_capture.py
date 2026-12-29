@@ -11,6 +11,7 @@ lazy from pathlib import Path
 import pytest
 
 from odfa11y import capture
+from odfa11y.cli.exit_codes import command_exit
 from odfa11y.errors import PackageError
 from odfa11y.evidence import check_bundle
 from odfa11y.odf import OdfDocument
@@ -73,8 +74,8 @@ def _pipeline(source: str, output: str) -> None:
     try:
         result = execute(source, reviewed_plan(source), output, RunSettings(profile=Profile.SOURCE))
     except PackageError as error:
-        sys.exit(error.exit_status)
-    sys.exit(result.exit_status)
+        sys.exit(command_exit(error.outcome_kind))
+    sys.exit(command_exit(result.outcome_kind))
 
 
 def test_fifo_pipeline_refuses_without_waiting_for_a_writer(tmp_path: Path) -> None:
@@ -202,7 +203,7 @@ def test_batch_continues_after_physical_capture_refusal(tmp_path: Path) -> None:
     result = run_batch(
         manifest, tmp_path / "evidence", RunSettings(profile=Profile.parse("source"))
     )
-    assert [item.exit_status for item in result.items] == [2, 0]
+    assert [item.outcome_kind for item in result.items] == ["errors", "passed"]
     assert result.items[0].failed_stage is None
     assert result.items[0].error is not None
     assert not (tmp_path / "evidence" / "oversized").exists()
@@ -227,7 +228,7 @@ def test_readonly_source_directory_does_not_need_write_access(tmp_path: Path) ->
             RunSettings(profile=Profile.parse("source")),
         )
         assert result.failed_stage is None
-        assert result.exit_status == 0
+        assert result.outcome_kind == "passed"
         assert check_bundle(output) == []
         assert source.read_bytes() == original
         assert not list(directory.glob(".odfa11y-source-*"))

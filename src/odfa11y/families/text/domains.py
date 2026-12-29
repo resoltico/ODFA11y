@@ -28,7 +28,8 @@ def _heading_fingerprint(document: OdfDocument, node: etree._Element) -> Fingerp
     return heading_fingerprint(node, document)
 
 
-def _tables(document: OdfDocument) -> Iterator[tuple[TargetPath, etree._Element]]:
+def table_targets(document: OdfDocument) -> Iterator[tuple[TargetPath, etree._Element]]:
+    """Yield the stable Writer table targets and their source elements."""
     for index, node in enumerate(text_nodes(document.tree(Part.CONTENT), xml_names.TABLE_TABLE), 1):
         yield context_location(node, "table", index, node.get(xml_names.TABLE_NAME)).path, node
 
@@ -44,5 +45,5 @@ def _languages(document: OdfDocument) -> Iterator[tuple[TargetPath, etree._Eleme
 
 
 HEADINGS = TargetDomain(_headings, _heading_fingerprint)
-TABLES = TargetDomain(_tables, _table_fingerprint)
+TABLES = TargetDomain(table_targets, _table_fingerprint)
 LANGUAGES = TargetDomain(_languages, language_fingerprint)
