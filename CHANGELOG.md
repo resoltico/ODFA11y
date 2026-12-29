@@ -33,6 +33,7 @@
 
 ### Fixed
 
+- Stop and reap a native tool when the command is interrupted during output-reader startup.
 - Resolve explicitly relative native executable paths before probing or running the tool.
 - Require successful, complete native version probes with an unambiguous tool-specific version field.
 - Treat first and skipped source heading levels as review findings. Accept positive outline levels beyond the supported edit range.

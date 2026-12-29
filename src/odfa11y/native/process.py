@@ -81,6 +81,7 @@ def run_bounded(
         The exit status and the captured heads of stdout and stderr.
     """
     timeout = Timeout(timeout)
+    threads: list[threading.Thread] = []
     process = subprocess.Popen(  # noqa: S603  Arguments select a local tool without a shell.
         command,
         stdin=subprocess.DEVNULL,
@@ -90,22 +91,26 @@ def run_bounded(
         start_new_session=os.name != "nt",
         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
     )
-    captured = [_Capture(process.stdout, max_output), _Capture(process.stderr, max_output)]
-    threads = [threading.Thread(target=capture.drain, daemon=True) for capture in captured]
-    for thread in threads:
-        thread.start()
     try:
+        captured = [_Capture(process.stdout, max_output), _Capture(process.stderr, max_output)]
+        for capture in captured:
+            thread = threading.Thread(target=capture.drain, daemon=True)
+            threads.append(thread)
+            thread.start()
         process.wait(timeout=timeout)
+        joined = _join(threads)
+        stdout_eof, stderr_eof = (stream.eof for stream in captured)
+        if not joined:
+            _kill_tree(process)  # a descendant still holds the pipes open
+            _join(threads)
     except BaseException:
         _kill_tree(process)
         process.wait()
-        _join(threads)
+        if _join(threads):
+            for stream in (process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
         raise
-    joined = _join(threads)
-    stdout_eof, stderr_eof = (stream.eof for stream in captured)
-    if not joined:
-        _kill_tree(process)  # a descendant still holds the pipes open
-        _join(threads)
     return ToolRun(
         process.returncode,
         bytes(captured[0]._head),
@@ -120,7 +125,8 @@ def run_bounded(
 def _join(threads: list[threading.Thread]) -> bool:
     deadline = time.monotonic() + READER_JOIN_SECONDS
     for thread in threads:
-        thread.join(max(deadline - time.monotonic(), 0))
+        if thread.ident is not None:
+            thread.join(max(deadline - time.monotonic(), 0))
     return not any(thread.is_alive() for thread in threads)
 
 
