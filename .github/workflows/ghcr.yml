@@ -34,6 +34,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,9 +81,10 @@ jobs:
           installed="$(docker run --rm --network none --entrypoint cat "$image" /opt/odfa11y/wheel.sha256 | cut -d ' ' -f 1)"
           test "$expected" = "$installed"
           sha256sum image.tar > image.tar.sha256
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qualified-oci-image
+          name: qualified-oci-image-attempt-${{ github.run_attempt }}
           path: |
             image.tar
             image.tar.sha256
@@ -98,9 +101,13 @@ jobs:
     permissions:
       packages: write # Copy the qualified image to the package registry.
     steps:
+      - name: Require the verified artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.qualify.outputs.artifact-id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: qualified-oci-image
+          artifact-ids: ${{ needs.qualify.outputs.artifact-id }}
       - name: Copy the qualified OCI archive, including attestations
         env:
           GH_TOKEN: ${{ github.token }}

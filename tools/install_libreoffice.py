@@ -9,15 +9,24 @@ import tarfile
 import tomllib
 from pathlib import Path
 
-from tools.native_download import download
+from tools.native_download import download, verify_sha256
 
 PINS = Path(__file__).with_name("native_versions.toml")
 RELEASES = "https://download.documentfoundation.org/libreoffice/stable"
 
 
-def install(destination: Path) -> Path:
+def _download_macos_archive(destination: Path, pins: dict[str, str]) -> None:
+    version = pins["version"]
+    filename = f"LibreOffice_{version}_MacOS_aarch64.dmg"
+    download(f"{RELEASES}/{version}/mac/aarch64/{filename}", pins["macos_sha256"], destination)
+
+
+def install(destination: Path, *, macos_archive: Path | None = None) -> Path:
     pins = tomllib.loads(PINS.read_text())["libreoffice"]
     version = pins["version"]
+    if macos_archive is not None and sys.platform != "darwin":
+        message = "A prefetched macOS installer requires a macOS host."
+        raise ValueError(message)
     destination.mkdir(parents=True)
     if sys.platform == "linux":
         archive = destination / "libreoffice.tar.gz"
@@ -37,9 +46,12 @@ def install(destination: Path) -> Path:
         )
         return Path("/opt/libreoffice" + ".".join(version.split(".")[:2]) + "/program")
     if sys.platform == "darwin":
-        archive = destination / "libreoffice.dmg"
-        filename = f"LibreOffice_{version}_MacOS_aarch64.dmg"
-        download(f"{RELEASES}/{version}/mac/aarch64/{filename}", pins["macos_sha256"], archive)
+        if macos_archive is None:
+            archive = destination / "libreoffice.dmg"
+            _download_macos_archive(archive, pins)
+        else:
+            archive = macos_archive
+            verify_sha256(archive, pins["macos_sha256"])
         mount = destination / "mount"
         subprocess.run(  # noqa: S603  Fixed CI qualification commands; no shell or document-controlled executable.
             [  # noqa: S607  Fixed CI qualification commands; no shell or document-controlled executable.
@@ -82,8 +94,18 @@ def install(destination: Path) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--prefetch-macos", action="store_true", help="Download the pinned arm64 DMG to a file."
+    )
+    modes.add_argument("--macos-archive", type=Path, help="Verify and install a prefetched DMG.")
     args = parser.parse_args()
-    sys.stdout.write(str(install(args.destination.resolve())) + "\n")
+    destination = args.destination.resolve()
+    if args.prefetch_macos:
+        pins = tomllib.loads(PINS.read_text())["libreoffice"]
+        _download_macos_archive(destination, pins)
+    else:
+        sys.stdout.write(str(install(destination, macos_archive=args.macos_archive)) + "\n")
     return 0
 
 

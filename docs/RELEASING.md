@@ -72,11 +72,13 @@ The same [Checks workflow](../.github/workflows/checks.yml) qualifies and create
 
 1. Run static/security gates, per-platform tests and required real LibreOffice/veraPDF
    integration. **CI gate** requires all those job groups to succeed.
-2. Run `tools.check build release`: inspect the minimal source archive and wheel, rebuild
+2. Run `tools.check build release` once on Linux: inspect the minimal source archive and wheel, rebuild
    the extracted source byte-for-byte and verify an isolated installed wheel outside the
    checkout with locked/hashed runtime dependencies and the public API examples.
-3. Preserve the tested Linux distributions as a workflow artifact. The draft job uses
-   those exact assets as the reference for its reproducibility check.
+3. Preserve the tested Linux distributions by immutable artifact ID. Windows and
+   macOS use that pair for installed-wheel checks. The draft job uses the same ID
+   for its reproducibility check after the full gate. Failed-job reruns retain
+   successful producers within the same workflow run.
 4. Validate package metadata, resources, notices and exact minimal distribution inventory
    with the dedicated `tools.check release` stage and `--draft-bundle` in a clean release
    checkout. The gate checks for changes to the original paths and commits the captured
@@ -109,7 +111,8 @@ sha256sum --check SHA256SUMS
 ```
 
 Preserve the tested commit identity and successful workflow run. To recreate the draft
-bundle locally after the job ends, download its `release-distributions` workflow artifact
+bundle locally after the job ends, download the qualified `release-distributions-attempt-*` artifact
+from the successful producer attempt
 into `dist/` in a clean checkout of that commit. Run
 `tools.check release --draft-bundle DIRECTORY` in the locked environment and preserve
 the `identity=…` value it prints. Use that value to preflight and verify the bundle.

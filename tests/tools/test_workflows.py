@@ -43,3 +43,21 @@ def test_the_pinned_linux_runtime_meets_the_supported_minimum() -> None:
     readme = (workflow.parents[2] / "README.md").read_text()
     minimum = ".".join(str(part) for part in MINIMUM_LIBREOFFICE_VERSION)
     assert f"LibreOffice {minimum} or newer" in readme
+
+
+@pytest.mark.parametrize(
+    ("name", "producer", "artifact"),
+    [
+        ("pypi.yml", "verify", "verified-pypi-distributions"),
+        ("ghcr.yml", "qualify", "qualified-oci-image"),
+    ],
+)
+def test_registry_publication_uses_exact_successful_artifact_attempt(
+    name: str, producer: str, artifact: str
+) -> None:
+    workflow = next(path for path in WORKFLOWS if path.name == name).read_text(encoding="utf-8")
+    assert f"needs: {producer}" in workflow
+    assert "artifact-id: ${{ steps.upload.outputs.artifact-id }}" in workflow
+    assert f"name: {artifact}-attempt-${{{{ github.run_attempt }}}}" in workflow
+    assert f"artifact-ids: ${{{{ needs.{producer}.outputs.artifact-id }}}}" in workflow
+    assert '[[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]' in workflow
