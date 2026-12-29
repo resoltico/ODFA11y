@@ -214,7 +214,8 @@ def test_unmerged_shipped_path_refuses_build_and_release_even_without_conflict_m
     _git(root, "merge", "--no-edit", "alternate", expected=1)
     stages = _git(root, "ls-files", "--unmerged", "--", "README.md")
     assert len(stages.splitlines()) == 3
-    readme.write_text("Resolved text that has not been staged\n")
+    resolved = b"Resolved text that has not been staged\r\n"
+    readme.write_bytes(resolved)
     artifacts = root / "artifacts"
     artifacts.mkdir()
     (artifacts / "existing.whl").write_bytes(b"not opened")
@@ -227,4 +228,4 @@ def test_unmerged_shipped_path_refuses_build_and_release_even_without_conflict_m
     assert _git(root, "ls-files", "--unmerged", "--", "README.md") == stages
     assert sorted(path.name for path in artifacts.iterdir()) == ["existing.tar.gz", "existing.whl"]
     _git(root, "add", "--", "README.md")
-    assert distribution_sources(root)["README.md"] == b"Resolved text that has not been staged\n"
+    assert distribution_sources(root)["README.md"] == resolved
