@@ -5,6 +5,7 @@ import multiprocessing
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import cast
@@ -47,6 +48,37 @@ def test_a_program_that_outlives_its_time_limit_is_killed() -> None:
     with pytest.raises(subprocess.TimeoutExpired):
         run_bounded([PYTHON, "-c", "import time; time.sleep(60)"], timeout=0.5)
     assert time.monotonic() - started < 30
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="checks interruption of a POSIX tool")
+def test_interruption_during_reader_setup_reaps_the_tool(monkeypatch) -> None:
+    launch = subprocess.Popen
+    children = []
+
+    def remember(*args, **kwargs):
+        child = launch(*args, **kwargs)
+        children.append(child)
+        return child
+
+    def interrupt(_thread):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess, "Popen", remember)
+    monkeypatch.setattr(threading.Thread, "start", interrupt)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            run_bounded([PYTHON, "-c", "import time; time.sleep(60)"], timeout=30)
+        [child] = children
+        assert child.returncode is not None
+        assert child.stdout is not None
+        assert child.stdout.closed
+        assert child.stderr is not None
+        assert child.stderr.closed
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="checks the POSIX process group")
