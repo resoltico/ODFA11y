@@ -375,7 +375,10 @@ raise SystemExit(console_main())
 
         # POLLHUP while the buffer is still full proves that no output
         # descriptor remains open. Reading only afterward forbids late bytes.
-        assert output_polls.poll(3000) == [(read, select.POLLHUP)]
+        deadline = monotonic() + 3
+        while not output_polls.poll(0) and monotonic() < deadline:
+            sleep(0.01)
+        assert output_polls.poll(0) == [(read, select.POLLHUP)]
         helper_pid = None
         with io.FileIO(read, "rb", closefd=False) as sink:
             assert sink.readall() == b"x" * filled

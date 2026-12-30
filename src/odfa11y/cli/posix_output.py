@@ -10,6 +10,7 @@ from collections.abc import Buffer, Callable
 from contextlib import ExitStack, suppress
 from pathlib import Path
 from time import monotonic
+lazy import fcntl
 
 from .posix_output_worker import ACK, LENGTH_BYTES, READY, WRITE_REQUEST
 
@@ -17,6 +18,7 @@ _WAIT_SECONDS = 0.05
 _EXIT_SECONDS = 0.15
 _REAP_SECONDS = 1.0
 _START_SECONDS = 5.0
+_FIRST_PRIVATE_FD = 3
 _WORKER = Path(__file__).with_name("posix_output_worker.py")
 
 
@@ -29,14 +31,40 @@ def _retry[R](operation: Callable[[], R], check: Callable[[], None]) -> R:
             continue
 
 
+def _private_descriptor(descriptor: int) -> int:
+    """Keep live control descriptors out of a vacant standard stream slot."""
+    if descriptor >= _FIRST_PRIVATE_FD:
+        return descriptor
+    try:
+        return fcntl.fcntl(descriptor, fcntl.F_DUPFD_CLOEXEC, _FIRST_PRIVATE_FD)
+    finally:
+        os.close(descriptor)
+
+
+def _private_socket(channel: socket.socket) -> socket.socket:
+    if channel.fileno() >= _FIRST_PRIVATE_FD:
+        return channel
+    return socket.socket(fileno=_private_descriptor(channel.detach()))
+
+
 class _Worker:
     def __init__(self) -> None:
         with ExitStack() as preparing:
             channel, worker_channel = socket.socketpair()
             preparing.callback(channel.close)
             preparing.callback(worker_channel.close)
+            channel = _private_socket(channel)
+            preparing.callback(channel.close)
+            worker_channel = _private_socket(worker_channel)
+            preparing.callback(worker_channel.close)
             watch, lifetime = os.pipe()
+            try:
+                watch = _private_descriptor(watch)
+            except OSError:
+                os.close(lifetime)
+                raise
             preparing.callback(os.close, watch)
+            lifetime = _private_descriptor(lifetime)
             preparing.callback(os.close, lifetime)
             channel.settimeout(_WAIT_SECONDS)
             child = subprocess.Popen(  # noqa: S603 Fixed interpreter and packaged worker.
