@@ -38,7 +38,7 @@ from odfa11y.application.verify_evidence import (
     VerificationResult,
     verify_evidence,
 )
-from odfa11y.batch import BatchRecord
+from odfa11y.batch import BatchRecord, BatchSummary
 from odfa11y.batch.record import BATCH_RESULT_VERSION
 from odfa11y.decisions import Decision, DecisionKind, DecisionScope, OpenDecision, decode_answer
 from odfa11y.errors import (
@@ -107,6 +107,7 @@ __all__ = [
     "AuditResult",
     "BatchPreview",
     "BatchRecord",
+    "BatchSummary",
     "BulkPlan",
     "CommitObservation",
     "ComparisonResult",

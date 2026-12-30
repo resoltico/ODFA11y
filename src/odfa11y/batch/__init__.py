@@ -2,6 +2,6 @@
 """Explicit batch-file document workflows with durable progress evidence."""
 
 from odfa11y.batch.batch_file import BatchItem, load_batch_file
-from odfa11y.batch.record import BatchRecord
+from odfa11y.batch.record import BatchRecord, BatchSummary
 
-__all__ = ["BatchItem", "BatchRecord", "load_batch_file"]
+__all__ = ["BatchItem", "BatchRecord", "BatchSummary", "load_batch_file"]
