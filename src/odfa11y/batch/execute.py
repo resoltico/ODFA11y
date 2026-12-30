@@ -242,7 +242,7 @@ def execute(
     except (OSError, OdfA11yError, KeyboardInterrupt) as error:
         if result is None:
             raise
-        return _after_batch_cleanup(result, output, error)
+        return _after_batch_cleanup(result, output, error, checkpoint=budget.checkpoint)
     return result
 
 
@@ -310,9 +310,13 @@ def _initialize(
 
 
 def _after_batch_cleanup(
-    result: BatchRecord, output: Path, error: OSError | OdfA11yError | KeyboardInterrupt
+    result: BatchRecord,
+    output: Path,
+    error: OSError | OdfA11yError | KeyboardInterrupt,
+    *,
+    checkpoint: Callable[[], None] | None = None,
 ) -> BatchRecord:
-    stop = _observe_stop(error, output)
+    stop = _observe_stop(error, output, checkpoint=checkpoint)
     cleanup_failure = replace(
         stop.failure, message=f"Batch cleanup failed. {stop.failure.message}", remedy=None
     )
@@ -497,7 +501,7 @@ def _finish_stopped(
     error: OSError | OdfA11yError | KeyboardInterrupt,
     write_summary: bool,
 ) -> BatchRecord:
-    stop = _observe_stop(error, run.output)
+    stop = _observe_stop(error, run.output, checkpoint=run.budget.checkpoint)
     failure = stop.failure
     conflict = scan.blocker
     if conflict is not None and conflict != failure:
@@ -507,7 +511,9 @@ def _finish_stopped(
             else conflict.outcome_kind
         )
         failure = replace(
-            conflict, outcome_kind=strongest, problems=(*conflict.problems, failure.message)
+            conflict,
+            outcome_kind=strongest,
+            problems=(*conflict.problems, failure.message, *failure.problems),
         )
     observed = (*completed, *(checkpoint.result for checkpoint in scan.items))
     record = replace(record, _unmeasured_ids=scan.unmeasured_ids)
@@ -606,7 +612,7 @@ def _stopped_summary(
         phase.commit,
         initial=phase.initial,
         write=phase.write,
-        stop=_observe_stop(error, run.output),
+        stop=_observe_stop(error, run.output, checkpoint=run.budget.checkpoint),
     )
 
 
@@ -637,7 +643,12 @@ def _summary_result(
     )
 
 
-def _observe_stop(error: KeyboardInterrupt | OSError | OdfA11yError, output: Path) -> _BatchStop:
+def _observe_stop(
+    error: KeyboardInterrupt | OSError | OdfA11yError,
+    output: Path,
+    *,
+    checkpoint: Callable[[], None] | None = None,
+) -> _BatchStop:
     if isinstance(error, Cancelled):
         failure = RecordedFailure.observe(error.as_record())
     elif isinstance(error, KeyboardInterrupt):
@@ -651,11 +662,14 @@ def _observe_stop(error: KeyboardInterrupt | OSError | OdfA11yError, output: Pat
         failure = _redact_failure(
             diagnostic.as_record(), Redactor.for_locations({"output": output})
         )
-    return _BatchStop(
-        failure,
-        interrupted=isinstance(error, KeyboardInterrupt | BudgetExceeded),
-        blocked=isinstance(error, OutputOccupied),
-    )
+    interrupted = isinstance(error, KeyboardInterrupt | BudgetExceeded)
+    if checkpoint is not None and not isinstance(error, KeyboardInterrupt):
+        try:
+            checkpoint()
+        except Cancelled as stop:
+            interrupted = True
+            failure = replace(failure, problems=(*failure.problems, stop.as_record().message))
+    return _BatchStop(failure, interrupted, blocked=isinstance(error, OutputOccupied))
 
 
 def _project_remaining(
