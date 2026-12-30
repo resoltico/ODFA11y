@@ -3,6 +3,7 @@
 
 import json
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Literal
 lazy from pathlib import Path
 
@@ -15,6 +16,20 @@ from odfa11y.run.record import RunRecord, StageResult
 from odfa11y.status import CommitObservation, OutcomeKind, Profile, WarningPolicy, combine_statuses
 lazy from odfa11y.contracts import JsonObject
 lazy from odfa11y.progress import ProgressDeliveryFailure, Stage
+
+
+class JournalWork(StrEnum):
+    """Unfinished journal work for a verified item."""
+
+    TERMINAL = "write-terminal"
+    RETIRE = "retire-workspace"
+
+    @property
+    def meaning(self) -> str:
+        return {
+            self.TERMINAL: "Published evidence still needs its terminal journal entry.",
+            self.RETIRE: "A finalized item still has an authenticated workspace to retire.",
+        }[self]
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +99,9 @@ class BatchRecord:
 
     _root_commit: CommitObservation = field(default=CommitObservation.NOT_REQUESTED, compare=False)
     _blocked: bool = field(default=False, compare=False)
+    _journal_work: tuple[tuple[str, JournalWork], ...] = field(default=(), compare=False)
+    _summary_pending: bool = field(default=False, compare=False)
+    _minimum_evidence_bytes: int | None = field(default=None, compare=False)
     _summary_commit: CommitObservation = field(default=CommitObservation.UNKNOWN, compare=False)
     _initial_summary_commit: CommitObservation = field(
         default=CommitObservation.NOT_REQUESTED, compare=False
@@ -147,15 +165,22 @@ class BatchRecord:
 
     @JsonProperty
     def recovery(self) -> RecordedRemedy | None:
-        if (
-            self._root_commit is CommitObservation.COMMITTED
-            and not self._blocked
-            and (
-                self.summary_failure is not None
-                or (self.failure is not None and self.remaining_ids)
+        if self._root_commit is not CommitObservation.COMMITTED or self._blocked:
+            return None
+        if self._minimum_evidence_bytes is not None:
+            minimum = self._minimum_evidence_bytes
+            detail = f"Set the evidence byte limit to at least {minimum} bytes."
+            return RecordedRemedy(RemedyAction.RESUME_BATCH, detail=detail)
+        if self._journal_work:
+            detail = " ".join(
+                work.meaning for work in dict.fromkeys(kind for _, kind in self._journal_work)
             )
-        ):
+            return RecordedRemedy(RemedyAction.RESUME_BATCH, detail=detail)
+        if self.failure is not None and self.remaining_ids:
             return RecordedRemedy(RemedyAction.RESUME_BATCH)
+        if self._summary_pending or self.summary_failure is not None:
+            detail = "Refresh the final batch summary." if not self.remaining_ids else None
+            return RecordedRemedy(RemedyAction.RESUME_BATCH, detail=detail)
         return None
 
     def as_dict(self) -> JsonObject:

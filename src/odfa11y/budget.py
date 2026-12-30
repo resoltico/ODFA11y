@@ -28,6 +28,14 @@ class BudgetExceeded(ToolFailure):
     code = "budget-exceeded"
 
 
+class EvidenceBudgetExceeded(BudgetExceeded):
+    """The evidence byte limit cannot admit the requested total."""
+
+    def __init__(self, required_bytes: int) -> None:
+        super().__init__("The invocation evidence byte limit would be exceeded.")
+        self.required_bytes = required_bytes
+
+
 @dataclass(slots=True)
 class Budget:
     """One invocation's budgets, shared by serial item runs when batching."""
@@ -61,9 +69,9 @@ class Budget:
 
     def check_bytes(self, staged: int) -> None:
         self.check_time()
-        if self.evidence_bytes is not None and self._used + staged > self.evidence_bytes:
-            message = "The invocation evidence byte limit would be exceeded."
-            raise BudgetExceeded(message)
+        total = self._used + staged
+        if self.evidence_bytes is not None and total > self.evidence_bytes:
+            raise EvidenceBudgetExceeded(total)
 
     def retain(self, value: int) -> None:
         self.check_bytes(value)

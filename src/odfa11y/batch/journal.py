@@ -10,7 +10,7 @@ from typing import Literal
 from odfa11y.contracts import JsonObject, decode, record_dict
 from odfa11y.errors import IoFailure, OutputOccupied, PackageError
 from odfa11y.evidence.failure import RecordedFailure
-from odfa11y.evidence.manifest import inspect_bundle, read_evidence_json
+from odfa11y.evidence.manifest import BundleWitness, inspect_bundle, read_evidence_json
 from odfa11y.progress import Stage
 from odfa11y.publish import publish_bytes
 from odfa11y.run.verification import check_run_artifacts, read_run
@@ -26,6 +26,22 @@ class CompletedRun:
     digest: str
     outcome_kind: OutcomeKind
     failed_stage: Stage | None
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedEvidence:
+    """Verified retained evidence and its invocation-local namespace witness."""
+
+    completed: CompletedRun
+    witness: BundleWitness
+
+    @property
+    def byte_count(self) -> int:
+        return self.witness.byte_count
+
+    def unchanged(self, directory: Path) -> bool:
+        """Check reuse without reading evidence bodies again."""
+        return self.witness.unchanged(directory)
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,9 +87,9 @@ def verified_run(
     *,
     binding: str,
     source_sha256: str | None,
-) -> CompletedRun:
-    manifest, problems = inspect_bundle(directory)
-    if manifest is None or problems:
+) -> VerifiedEvidence:
+    manifest, problems = inspect_bundle(directory, track_identity=True)
+    if manifest is None or manifest.witness is None or problems:
         message = "An occupied batch item does not contain intact published evidence."
         raise OutputOccupied(message)
     run = read_run(directory, manifest)
@@ -81,8 +97,10 @@ def verified_run(
         run.batch_binding != binding
         or run.source_sha256 != source_sha256
         or check_run_artifacts(directory, run, manifest)
+        or not manifest.witness.unchanged(directory)
     ):
         message = "An occupied batch item does not match the journaled run."
         raise OutputOccupied(message)
     failed = run.failed_stage
-    return CompletedRun(manifest.sha256, run.outcome_kind, Stage(failed) if failed else None)
+    completed = CompletedRun(manifest.sha256, run.outcome_kind, Stage(failed) if failed else None)
+    return VerifiedEvidence(completed, manifest.witness)
