@@ -15,6 +15,8 @@ from jsonschema import Draft202012Validator
 from jsonschema.protocols import Validator
 from referencing import Registry, Resource
 
+from odfa11y import api
+
 EXECUTABLE = Path(sys.executable).with_name("odfa11y.exe" if os.name == "nt" else "odfa11y")
 CLI_CONTRACT = "odfa11y-cli/4"
 DISCOVERY_VERSION = 1
@@ -174,6 +176,9 @@ def _check_batch(source: str) -> None:
     _require(summary["journal_sha256"] == journal_sha256, summary)
     _require(live["unmeasured_ids"] == [] and live["cleanup_failure"] is None, live)
     _require(live["items"] == summary["items"], result)
+    resumed = api.batch("batch.toml", root, profile=api.Profile.SOURCE, resume=True)
+    checkpoint = resumed.summary
+    _require(checkpoint is not None and checkpoint.as_dict() == summary, resumed.as_dict())
 
 
 def _check_native_target_policy() -> None:

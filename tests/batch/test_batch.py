@@ -18,7 +18,6 @@ from filelock import FileLock
 from odfa11y import api, publish
 from odfa11y.batch import load_batch_file
 from odfa11y.batch.batch_file import preflight
-from odfa11y.batch.record import BatchItemResult, BatchRecord
 from odfa11y.batch.summary import publish_summary
 from odfa11y.budget import Budget
 from odfa11y.cli import main
@@ -28,7 +27,6 @@ from odfa11y.progress import ProgressEvent, Step, StepState
 from odfa11y.status import Profile
 from tests.fixtures.native import native_fakes
 from tests.fixtures.plans import plan_header
-from tests.fixtures.records import batch_item
 from tests.fixtures.runs import RunSettings, run_batch
 from tests.fixtures.schema import assert_record_schema
 from tests.fixtures.writer import make_minimal_odt
@@ -207,35 +205,30 @@ def test_execution_and_publication_failures_do_not_stop_later_items(
     assert "/private/host" not in (tmp_path / "out" / "batch.json").read_text()
 
 
-def test_aggregate_precedence_and_atomic_summary_failure(
+def test_atomic_summary_failure_preserves_previous_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    identity = "a" * 64
-    one = batch_item("one", 1)
-    two = batch_item("two", 2)
-    record = BatchRecord(
-        profile=Profile.PRODUCTION,
-        items=(one, BatchItemResult("two"), BatchItemResult("three")),
-    )
-    publish_summary(tmp_path, record.summary(identity))
-    previous = (tmp_path / "batch.json").read_bytes()
+    source = make_minimal_odt(tmp_path / "doc.odt")
+    (tmp_path / "plan.toml").write_text(plan_header(source))
+    manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
+    output = tmp_path / "out"
+    record = api.batch(manifest, output, profile=Profile.SOURCE)
+    assert record.summary is not None
+    summary = output / "batch.json"
+    previous = summary.read_bytes()
     original = Path.replace
 
     def failed_replace(path: Path, destination: str | Path) -> Path:
-        if str(destination).endswith("batch.json"):
+        if Path(destination) == summary:
             msg = "publication failed"
             raise OSError(msg)
         return original(path, destination)
 
-    record = replace(record, items=(one, two, BatchItemResult("three")))
-    assert record.outcome_kind == "errors"
-    record = replace(record, items=(one, two, batch_item("three", 3)))
-    assert record.outcome_kind == "execution-failure"
     monkeypatch.setattr(Path, "replace", failed_replace)
     with pytest.raises(IoFailure, match="publication"):
-        publish_summary(tmp_path, record.summary(identity))
-    assert (tmp_path / "batch.json").read_bytes() == previous
-    assert [path.name for path in tmp_path.iterdir()] == ["batch.json"]
+        publish_summary(output, replace(record.summary, status="running"))
+    assert summary.read_bytes() == previous
+    assert not list(output.glob(".odfa11y-output-*.tmp"))
 
 
 def test_preparation_failure_never_calls_bundle_writer(

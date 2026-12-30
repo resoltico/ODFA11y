@@ -102,6 +102,7 @@ def test_no_advance_interrupt_preserves_existing_summary_and_its_obligations(
         fault.setattr(runner, "_process_item", interrupt_before_item)
         stopped = api.batch(manifest, output, profile=api.Profile.SOURCE, resume=True)
     assert stopped.status == "interrupted"
+    assert stopped.summary is None
     assert stopped.publications["batch-summary"] == "not-requested"
     assert stopped.remaining_ids == stopped.unmeasured_ids == ()
     assert [item.evidence for item in stopped.items] == ["first", "second"]

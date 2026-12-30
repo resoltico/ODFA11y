@@ -60,5 +60,8 @@ an installed wheel outside the checkout. Low-level model/native calls leave guar
 publication and native isolation to their caller.
 
 `BatchRecord.schema_version` and `BatchRecord.as_dict()` both identify the live
-version 4 result. The persisted [batch summary](BATCH.md#current-batch-manifest-and-recovery)
-is a separate journal-bound projection.
+version 4 result. Read `BatchRecord.summary` for the typed
+[batch summary](BATCH.md#current-batch-manifest-and-recovery) that the invocation
+committed or confirmed current. Its identity comes from the established journal.
+The property is `None` if no such summary was established, including blocked
+resumes and incomplete checkpoint scans.
