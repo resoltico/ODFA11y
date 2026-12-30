@@ -555,14 +555,17 @@ def _publish_summary(run: _Execution, record: BatchRecord, *, initial: bool = Fa
     summary = run.project_summary(record)
     failure = None
     blocked = False
+    interrupted = record._interrupted
     try:
         publish_summary(run.output, summary)
     except (CommittedOutputFailure, PublicationInterruption) as error:
         commit = CommitObservation.COMMITTED
         failure = _stop_failure(error, run.output)
+        interrupted = interrupted or isinstance(error, PublicationInterruption)
     except KeyboardInterrupt as error:
         commit = CommitObservation.UNKNOWN
         failure = _stop_failure(error, run.output)
+        interrupted = True
     except (OSError, OdfA11yError) as error:
         commit = CommitObservation.UNPUBLISHED
         failure = _stop_failure(error, run.output)
@@ -578,6 +581,7 @@ def _publish_summary(run: _Execution, record: BatchRecord, *, initial: bool = Fa
         summary_failure=failure,
         _summary=summary if exposed else None,
         _blocked=blocked,
+        _interrupted=interrupted,
         _initial_summary_commit=commit if initial else record._initial_summary_commit,
         _summary_commit=CommitObservation.NOT_REQUESTED if initial else commit,
     )

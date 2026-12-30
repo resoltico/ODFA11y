@@ -64,8 +64,9 @@ def test_public_summary_agrees_with_published_checkpoint(tmp_path: Path) -> None
 
 @pytest.mark.parametrize("phase", ["running", "completed"])
 @pytest.mark.parametrize("committed", [False, True])
+@pytest.mark.parametrize("interrupted", [False, True])
 def test_summary_failure_retains_the_projection_of_its_own_phase(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str, committed: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str, committed: bool, interrupted: bool
 ) -> None:
     manifest = _inputs(tmp_path, "item")
     target = tmp_path / "output"
@@ -73,16 +74,16 @@ def test_summary_failure_retains_the_projection_of_its_own_phase(
     initial = phase == "running"
     save = _runner.publish_summary
 
+    failure = KeyboardInterrupt() if interrupted else OSError(errno.EIO, "Controlled fault.")
+
     def fail_sync(directory: Path) -> None:
         assert directory == target
         assert json.loads(path.read_bytes())["status"] == phase
-        message = "Controlled summary sync failure."
-        raise OSError(errno.EIO, message)
+        raise failure
 
     def fail_replace(_staged: Path, destination: Path) -> Path:
         assert destination == path
-        message = "Controlled summary replacement failure."
-        raise OSError(errno.ENOSPC, message)
+        raise failure
 
     def publish_with_fault(directory: Path, summary: api.BatchSummary) -> None:
         if summary.status != phase:
@@ -99,11 +100,27 @@ def test_summary_failure_retains_the_projection_of_its_own_phase(
         stopped = api.batch(manifest, target, profile=api.Profile.SOURCE)
 
     assert stopped.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
+    assert stopped.status == ("interrupted" if interrupted else "failed")
     assert stopped.summary_failure is not None
-    assert stopped.summary_failure.code == (
-        "publication-sync-failed" if committed else "io-failure"
+    commit, code = {
+        (False, False): (api.CommitObservation.UNPUBLISHED, "io-failure"),
+        (False, True): (api.CommitObservation.UNKNOWN, "batch-interrupted"),
+        (True, False): (api.CommitObservation.COMMITTED, "publication-sync-failed"),
+        (True, True): (api.CommitObservation.COMMITTED, "batch-interrupted"),
+    }[committed, interrupted]
+    assert stopped.summary_failure.code == code
+    assert stopped.recovery is not None
+    assert stopped.recovery.action is (
+        api.RemedyAction.VERIFY_OUTPUT
+        if committed and not initial
+        else api.RemedyAction.RESUME_BATCH
     )
-    commit = api.CommitObservation.COMMITTED if committed else api.CommitObservation.UNPUBLISHED
+    if not committed and not initial:
+        assert stopped.recovery.detail == (
+            "Check whether the final batch summary committed."
+            if interrupted
+            else "Refresh the final batch summary."
+        )
     assert stopped.publications["batch-initial-summary"] is (
         commit if initial else api.CommitObservation.COMMITTED
     )
@@ -132,6 +149,9 @@ def test_summary_failure_retains_the_projection_of_its_own_phase(
     assert all(
         after[name] == value for name, value in retained.items() if name != Path("batch.json")
     )
+    if committed and not initial:
+        assert resumed.publications["batch-summary"] is api.CommitObservation.NOT_REQUESTED
+        assert after == retained
 
 
 def test_cancelled_checkpoint_scan_has_no_public_summary(
