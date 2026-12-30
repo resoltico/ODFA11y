@@ -319,6 +319,7 @@ def test_sarif_tool_failure_omits_private_diagnostics_and_details_requires_human
 ) -> None:
     source = make_minimal_odt(tmp_path / "source.odt")
     candidate = make_minimal_odt(tmp_path / "candidate.odt")
+    monkeypatch.setenv("COLUMNS", "240")
     diagnostic = f"{tmp_path}/private credentials=unpublishable"
 
     def exporter(_input: Path, _destination: Path, _settings: ExportSettings) -> Path:
@@ -343,7 +344,7 @@ def test_sarif_tool_failure_omits_private_diagnostics_and_details_requires_human
     assert main(arguments, native_tools=native_tools) == 3
     assert "unpublishable" not in capsys.readouterr().err
     assert main([*arguments, "--details"], native_tools=native_tools) == 3
-    assert diagnostic in capsys.readouterr().err.replace("\n", "")
+    assert diagnostic in capsys.readouterr().err
 
 
 def test_named_sarif_is_a_receipt_and_keeps_findings_on_a_gate_failure(tmp_path, capsys) -> None:

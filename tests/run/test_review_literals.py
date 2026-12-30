@@ -6,6 +6,7 @@ from dataclasses import replace
 from html import escape
 from importlib import import_module
 from importlib.resources import files
+from os import sep
 from urllib.parse import unquote, urlsplit
 
 import pytest
@@ -150,7 +151,7 @@ def test_review_does_not_rewrite_escaped_markup_during_sealing(tmp_path) -> None
     document = html.parse(str(bundle / "REVIEW.html"))
     assert not document.xpath("//path")
     text = document.xpath('string(//*[@id="source.title-context"]/bdi)')
-    assert "<source>/nested/example.txt" in text
+    assert f"<source>{sep}nested{sep}example.txt" in text
     assert str(tmp_path) not in text
     assert verify_evidence(bundle).integrity == "passed"
 
