@@ -149,7 +149,7 @@ def test_full_response_pipe_cancellation_does_not_replay(pending: bool) -> None:
     child_script = """
 import json
 import os
-import select
+import subprocess
 import signal
 import sys
 from time import monotonic, sleep
@@ -171,20 +171,14 @@ if prepare:
     os.write(ready, b'ready')
     assert os.read(gate, 1) == b'x'
 else:
-    poll = select.poll
-    class ObservedPoll:
-        def __init__(self):
-            self.poller = poll()
-            self.marked = False
-        def register(self, *args):
-            self.poller.register(*args)
-        def poll(self, timeout):
-            assert os.get_blocking(1)
-            if not self.marked:
-                self.marked = True
-                os.write(ready, b'ready')
-            return self.poller.poll(timeout)
-    select.poll = ObservedPoll
+    from odfa11y.cli import posix_output
+    popen = subprocess.Popen
+    def observed_writer(*args, **kwargs):
+        process = popen(*args, **kwargs)
+        if kwargs["stdout"] == 1:
+            os.write(ready, b'ready')
+        return process
+    posix_output.subprocess.Popen = observed_writer
 with writer.delivery(process_owned=True, cancel=cancel):
     response = transport.Response(api.OutcomeKind.PASSED, lambda: {},
                                   publications={'output': api.CommitObservation.COMMITTED})
@@ -219,6 +213,7 @@ raise SystemExit(code)
                 assert select.select([ready], [], [], 10)[0]
                 assert os.read(ready, 5) == b"ready"
                 sleep(0.1)
+                assert os.get_blocking(write)
                 process.send_signal(signal.SIGTERM)
                 if pending:
                     os.write(release, b"x")
@@ -246,6 +241,91 @@ raise SystemExit(code)
     finally:
         for descriptor in (read, write, ready, mark, gate, release):
             os.close(descriptor)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX inherited pipe ownership")
+def test_active_standalone_write_preserves_a_blocking_peer() -> None:
+    script = """
+import os
+import subprocess
+import sys
+from odfa11y.cli import console_main, posix_output
+
+popen = subprocess.Popen
+ready = int(sys.argv[1])
+def observe(*args, **kwargs):
+    child = popen(*args, **kwargs)
+    if kwargs.get("stdout") == 1:
+        os.write(ready, b"!")
+    return child
+posix_output.subprocess.Popen = observe
+del sys.argv[1:]
+sys.argv += ["--json", "--version"]
+raise SystemExit(console_main())
+"""
+    read, write = os.pipe()
+    watched, ready = os.pipe()
+    peer_started, peer_mark = os.pipe()
+    prefix = bytearray()
+    try:
+        os.set_blocking(write, False)
+        with suppress(BlockingIOError):
+            while True:
+                count = os.write(write, b"x" * 4096)
+                prefix.extend(b"x" * count)
+        os.set_blocking(write, True)
+        with subprocess.Popen(  # noqa: S603 Fixed interpreter and synthetic test arguments.
+            [sys.executable, "-c", script, str(ready)],
+            stdout=write,
+            pass_fds=(ready,),
+        ) as process:
+            try:
+                assert select.select([watched], [], [], 10)[0]
+                assert os.read(watched, 1) == b"!"
+                assert os.get_blocking(write)
+                with subprocess.Popen(  # noqa: S603 Fixed interpreter and synthetic arguments.
+                    [
+                        sys.executable,
+                        "-c",
+                        "import os,sys; os.write(int(sys.argv[1]), b'!'); os.write(1, b'~')",
+                        str(peer_mark),
+                    ],
+                    stdout=write,
+                    pass_fds=(peer_mark,),
+                ) as peer:
+                    try:
+                        assert select.select([peer_started], [], [], 10)[0]
+                        assert os.read(peer_started, 1) == b"!"
+                        with pytest.raises(subprocess.TimeoutExpired):
+                            peer.wait(timeout=0.1)
+                        assert process.poll() is None
+                        received = bytearray()
+                        while len(received) < len(prefix):
+                            assert select.select([read], [], [], 5)[0]
+                            received.extend(os.read(read, len(prefix) - len(received)))
+                        assert received == prefix
+                        assert peer.wait(timeout=5) == process.wait(timeout=5) == 0
+                    finally:
+                        if peer.poll() is None:
+                            peer.kill()
+                            peer.wait(timeout=5)
+                assert os.get_blocking(write)
+                os.set_blocking(read, False)
+                result = bytearray()
+                with suppress(BlockingIOError):
+                    while True:
+                        result.extend(os.read(read, 4096))
+                assert result.count(b"~") == 1
+                assert (
+                    assert_discovery_schema(result.replace(b"~", b"").decode())["kind"] == "version"
+                )
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
+    finally:
+        for fd in (read, write, watched, ready, peer_started, peer_mark):
+            os.close(fd)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX timer inherited through exec")
