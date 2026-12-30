@@ -6,31 +6,97 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal
 
 from odfa11y.application.io_errors import translate_io
 from odfa11y.application.tools import Tools
+from odfa11y.budget import MAX_EVIDENCE_BYTES, evidence_byte_limit
 from odfa11y.capture import capture_source
-from odfa11y.contracts import JsonObject, record_dict
+from odfa11y.contracts import JsonObject, JsonProperty, record_dict
 from odfa11y.errors import InvalidOption, PackageError
 from odfa11y.pdf.validation import PdfTarget
 from odfa11y.status import Profile, WarningPolicy
 from odfa11y.tool_timeout import Timeout
 
 MAX_CONFIG_BYTES = 64 * 1024
-MAX_BYTE_LIMIT_DIGITS = 16
-type Origin = Literal["default", "config", "environment", "command-line"]
-DEFAULTS = {
-    "profile": Profile.PDF.value,
-    "pdf_target": PdfTarget.UA1.value,
-    "warning_policy": WarningPolicy.REVIEW.value,
-    "timeout": Timeout.DEFAULT,
-    "soffice": None,
-    "verapdf": None,
-    "wall_time": None,
-    "evidence_bytes": None,
-}
-ENV_SETTINGS = {"profile", "pdf_target", "warning_policy", "timeout", "wall_time", "evidence_bytes"}
+type Origin = Literal["default", "config", "environment", "command-line", "python"]
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowOption:
+    """Declared workflow meaning and inputs shared by each boundary."""
+
+    id: str
+    description: str
+    default: object
+    metavar: str | None = None
+    choices: tuple[str, ...] = ()
+    minimum_profile: Profile | None = None
+    environment: bool = True
+
+    @property
+    def flag(self) -> str:
+        """Return the conventional command-line spelling."""
+        return "--" + self.id.replace("_", "-")
+
+
+WORKFLOW_OPTIONS = (
+    WorkflowOption("profile", "Assurance profile.", Profile.PDF, choices=tuple(Profile)),
+    WorkflowOption(
+        "pdf_target",
+        "Native PDF target.",
+        PdfTarget.UA1,
+        choices=tuple(PdfTarget),
+        minimum_profile=Profile.PDF,
+    ),
+    WorkflowOption(
+        "warning_policy",
+        "Treatment of candidate warning findings.",
+        WarningPolicy.REVIEW,
+        choices=tuple(WarningPolicy),
+    ),
+    WorkflowOption(
+        "timeout",
+        "Timeout per native call.",
+        Timeout.DEFAULT,
+        "SECONDS",
+        minimum_profile=Profile.PDF,
+    ),
+    WorkflowOption(
+        "soffice",
+        "LibreOffice executable.",
+        None,
+        "PROGRAM",
+        minimum_profile=Profile.PDF,
+        environment=False,
+    ),
+    WorkflowOption(
+        "verapdf",
+        "veraPDF executable.",
+        None,
+        "PROGRAM",
+        minimum_profile=Profile.PRODUCTION,
+        environment=False,
+    ),
+    WorkflowOption("wall_time", "Time budget for the operation.", None, "SECONDS"),
+    WorkflowOption(
+        "evidence_bytes",
+        f"Byte budget for staged evidence, from 1 to {MAX_EVIDENCE_BYTES}.",
+        None,
+        "BYTES",
+    ),
+)
+_DEFAULTS = {option.id: option.default for option in WORKFLOW_OPTIONS}
+_ENV_SETTINGS = {option.id for option in WORKFLOW_OPTIONS if option.environment}
+
+
+@dataclass(frozen=True, slots=True)
+class SettingApplicability:
+    """Whether a resolved setting is used in the selected workflow profile."""
+
+    active: bool
+    reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,13 +111,54 @@ class WorkflowSettings:
     verapdf: str | None
     wall_time: float | None
     evidence_bytes: int | None
-    origins: dict[str, Origin]
-    schema_version: Literal[1] = field(default=1, init=False)
+    origins: Mapping[str, Origin]
+    schema_version: Literal[2] = field(default=2, init=False)
+
+    def __post_init__(self) -> None:
+        """Keep manually constructed settings subject to the same execution contract."""
+        if not (
+            isinstance(self.profile, Profile)
+            and isinstance(self.pdf_target, PdfTarget)
+            and isinstance(self.warning_policy, WarningPolicy)
+        ):
+            message = "Select supported workflow profile, PDF target and warning policy values."
+            raise InvalidOption(message)
+        if (
+            not isinstance(self.origins, Mapping)
+            or self.origins.keys() != _DEFAULTS.keys()
+            or any(
+                origin not in ("default", "config", "environment", "command-line", "python")
+                for origin in self.origins.values()
+            )
+        ):
+            message = "Workflow setting origins must cover exactly the declared options."
+            raise InvalidOption(message)
+        object.__setattr__(self, "origins", MappingProxyType(dict(self.origins)))
+        object.__setattr__(self, "timeout", _duration(self.timeout, "timeout"))
+        if self.wall_time is not None:
+            object.__setattr__(self, "wall_time", _duration(self.wall_time, "wall_time"))
+        object.__setattr__(self, "soffice", _path(self.soffice, None))
+        object.__setattr__(self, "verapdf", _path(self.verapdf, None))
+        evidence_byte_limit(self.evidence_bytes)
+
+    @JsonProperty
+    def applicability(self) -> dict[str, SettingApplicability]:
+        """Qualify each inherited value independently of where it came from."""
+        return {option.id: _applicability(option, self.profile) for option in WORKFLOW_OPTIONS}
+
+    @property
+    def execution_pdf_target(self) -> PdfTarget:
+        """Source-only evidence has no selected native target."""
+        return PdfTarget.UA1 if self.profile is Profile.SOURCE else self.pdf_target
 
     @property
     def tools(self) -> Tools:
         """Return the effective tool selection."""
-        return Tools(self.soffice, self.verapdf, self.timeout)
+        return Tools(
+            self.soffice if self.profile >= Profile.PDF else None,
+            self.verapdf if self.profile is Profile.PRODUCTION else None,
+            self.timeout if self.profile >= Profile.PDF else None,
+        )
 
     def as_dict(self) -> JsonObject:
         """Serialize effective workflow options without reading ambient state."""
@@ -64,33 +171,92 @@ def workflow_settings(
     config: Path | None = None,
     environment: Mapping[str, str] | None = None,
     flags: Mapping[str, object] | None = None,
+    overrides: Mapping[str, object] | None = None,
 ) -> WorkflowSettings:
-    """Resolve flags, supplied environment, named config file and built-in defaults."""
+    """Resolve explicit flags or Python overrides, environment, config and defaults."""
+    if flags is not None and overrides is not None:
+        message = "Select command-line flags or Python overrides for this request."
+        raise InvalidOption(message)
     file_values = _read_config(config) if config is not None else {}
     ambient = environment or {}
     variables = {
         key: ambient[name]
-        for key in sorted(ENV_SETTINGS)
+        for key in sorted(_ENV_SETTINGS)
         if (name := "ODFA11Y_" + key.upper()) in ambient
     }
-    settings = _validated(DEFAULTS)
-    origins: dict[str, Origin] = dict.fromkeys(DEFAULTS, "default")
+    settings = _validated(_DEFAULTS)
+    origins: dict[str, Origin] = dict.fromkeys(_DEFAULTS, "default")
     for source, values in (
         ("config", file_values),
         ("environment", variables),
         ("command-line", flags or {}),
+        ("python", overrides or {}),
     ):
-        unknown = values.keys() - DEFAULTS.keys()
+        unknown = values.keys() - _DEFAULTS.keys()
         if unknown:
             message = f"Unknown workflow setting {min(unknown)!r}."
             raise InvalidOption(message)
         supplied = {key: value for key, value in values.items() if value is not None}
         if source == "config":
             _check_config_types(supplied)
-        validated = _validated({**DEFAULTS, **supplied}, config if source == "config" else None)
+        validated = _validated({**_DEFAULTS, **supplied}, config if source == "config" else None)
         settings = replace(settings, **{key: getattr(validated, key) for key in supplied})
         origins.update(dict.fromkeys(supplied, source))
     return replace(settings, origins=origins)
+
+
+def _applicability(option: WorkflowOption, profile: Profile) -> SettingApplicability:
+    if option.minimum_profile is not None and profile < option.minimum_profile:
+        label = option.minimum_profile.value
+        return SettingApplicability(False, f"This setting applies from the {label} profile.")
+    return SettingApplicability(True)
+
+
+def execution_settings(
+    settings: WorkflowSettings | None,
+    *,
+    profile: Profile | None,
+    warning_policy: WarningPolicy | None,
+    pdf_target: PdfTarget | None,
+    tools: Tools | None,
+    wall_time: float | None,
+    evidence_bytes: int | None,
+) -> WorkflowSettings:
+    """Validate execution applicability once for both run and batch."""
+    overrides = {
+        "profile": profile,
+        "warning_policy": warning_policy,
+        "pdf_target": pdf_target,
+        "soffice": tools.soffice if tools is not None else None,
+        "verapdf": tools.verapdf if tools is not None else None,
+        "timeout": tools.timeout if tools is not None and tools.timeout_supplied else None,
+        "wall_time": wall_time,
+        "evidence_bytes": evidence_bytes,
+    }
+    if settings is not None and not isinstance(settings, WorkflowSettings):
+        message = "Select resolved WorkflowSettings for this request."
+        raise InvalidOption(message)
+    if settings is not None and any(value is not None for value in overrides.values()):
+        message = "Select resolved workflow settings or explicit overrides for this request."
+        raise InvalidOption(message)
+    selected = settings if settings is not None else workflow_settings(overrides=overrides)
+    for option in WORKFLOW_OPTIONS:
+        applicability = _applicability(option, selected.profile)
+        if not applicability.active and selected.origins[option.id] in {"command-line", "python"}:
+            message = f"Workflow {option.id} is inactive for the {selected.profile.value} profile."
+            raise InvalidOption(message)
+    if selected.profile >= Profile.PDF and selected.pdf_target not in {
+        PdfTarget.UA1,
+        PdfTarget.UA2,
+    }:
+        message = (
+            f"Native export is unqualified for {selected.pdf_target.value}. Audit an existing PDF."
+        )
+        raise InvalidOption(message)
+    if selected.profile is Profile.PDF and selected.pdf_target is PdfTarget.UA2:
+        message = "Native PDF/UA-2 requires the production profile."
+        raise InvalidOption(message)
+    return selected
 
 
 def _validated(values: Mapping[str, object], config: Path | None = None) -> WorkflowSettings:
@@ -103,7 +269,7 @@ def _validated(values: Mapping[str, object], config: Path | None = None) -> Work
         _path(values["verapdf"], config),
         _duration(values["wall_time"], "wall_time") if values["wall_time"] is not None else None,
         _byte_limit(values["evidence_bytes"]),
-        {},
+        dict.fromkeys(_DEFAULTS, "default"),
     )
 
 
@@ -140,7 +306,7 @@ def _choice[T: StrEnum](kind: type[T], value: object, key: str) -> T:
 
 
 def _duration(value: object, setting: str) -> float:
-    message = f"Workflow {setting} requires positive finite seconds within the portable range."
+    message = f"Workflow {setting} requires positive finite seconds, at most {Timeout.MAX_SECONDS}."
     if not isinstance(value, (str, int, float)) or isinstance(value, bool):
         raise InvalidOption(message)
     try:
@@ -150,19 +316,12 @@ def _duration(value: object, setting: str) -> float:
 
 
 def _byte_limit(value: object) -> int | None:
-    if value is None:
-        return None
-    if (
-        isinstance(value, str)
-        and value.isascii()
-        and value.isdecimal()
-        and len(value) <= MAX_BYTE_LIMIT_DIGITS
-    ):
-        value = int(value)
-    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-        message = "Workflow evidence_bytes requires a positive integer."
-        raise InvalidOption(message)
-    return value
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        digits = value.lstrip("0") or "0"
+        if len(digits) > len(str(MAX_EVIDENCE_BYTES)):
+            return evidence_byte_limit(MAX_EVIDENCE_BYTES + 1)
+        value = int(digits)
+    return evidence_byte_limit(value)
 
 
 def _path(value: object, config: Path | None) -> str | None:

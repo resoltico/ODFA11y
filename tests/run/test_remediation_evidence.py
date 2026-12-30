@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-import odfa11y as api
+from odfa11y import api
 from odfa11y.cli import main
 from odfa11y.errors import PackageError
 from odfa11y.odf import NS, OdfDocument, Part
@@ -57,7 +57,6 @@ def test_source_run_records_edit_and_unanswered_facts(tmp_path: Path, capsys, mo
             str(bundle),
             "--profile",
             "source",
-            "--quiet",
         ])
         == 0
     )
@@ -92,7 +91,8 @@ def test_source_run_records_edit_and_unanswered_facts(tmp_path: Path, capsys, mo
             "attempted": True,
         }
         assert observed["outcomes"][0]["status"] == mode
-        assert f"<bdi>document.metadata</bdi> at <bdi>title</bdi> · {mode}" in review
+        assert "<h3>Remediation outcomes</h3><ul>" in review
+        assert f"<bdi>document.metadata</bdi> at <bdi>title</bdi> · {mode.title()}" in review
     assert api.verify_evidence(bundle).completeness == "passed"
     if mode == "applied":
         path = bundle / "run.json"
@@ -311,7 +311,9 @@ def test_run_and_standalone_schema_passes_are_scoped(tmp_path: Path, monkeypatch
     assert api.audit(source, schema=True).outcome_kind == api.OutcomeKind.PASSED
     assert len(checks) == 1
     checks.clear()
-    assert api.remediate(source, tmp_path / "standalone.odt", plan).published
+    assert api.publish_remediation(
+        source, plan, output=api.FileTarget(tmp_path / "standalone.odt")
+    ).published
     assert len(checks) == 2
 
 

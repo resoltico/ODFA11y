@@ -8,7 +8,7 @@ from typing import cast
 import pytest
 from pypdf.generic import DictionaryObject, NameObject
 
-from odfa11y import audit
+from odfa11y.api import audit
 from odfa11y.contrast import ContrastMeasurements, MeasuredContrast
 from odfa11y.pdf.audit import inspect_pdf
 from odfa11y.pdf.structure.checks import PdfStructureMeasurements

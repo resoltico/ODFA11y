@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-import odfa11y as api
+from odfa11y import api
 from odfa11y.decisions import OpenDecision
 from odfa11y.families.text.headings.audit import TextContentMeasurements
 from odfa11y.odf.styles import StyleResolver

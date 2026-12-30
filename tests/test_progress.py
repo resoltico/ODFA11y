@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from odfa11y import audit
-from odfa11y import batch as execute_batch
+from odfa11y.api import audit
+from odfa11y.api import batch as execute_batch
 from odfa11y.progress import Step, StepState, step
 from odfa11y.status import Profile
 from tests.batch.test_batch import write_batch_file
@@ -21,7 +21,7 @@ def test_step_emits_running_and_terminal_state_with_item_identity() -> None:
         pass
     assert [(event.state, event.item) for event in events] == [
         (StepState.RUNNING, "one"),
-        (StepState.PASSED, "one"),
+        (StepState.COMPLETED, "one"),
     ]
 
 
@@ -31,7 +31,7 @@ def test_interruption_is_observed_and_propagated() -> None:
         raise KeyboardInterrupt
     assert [(event.state, event.item) for event in events] == [
         (StepState.RUNNING, "two"),
-        (StepState.FAILED, "two"),
+        (StepState.INTERRUPTED, "two"),
     ]
 
 

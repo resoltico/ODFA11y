@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from odfa11y import audit
+from odfa11y.api import audit
 from odfa11y.audit import plan_blockers, prepare_plan
 from odfa11y.audit.package import PackageMeasurements
 from odfa11y.families import REGISTRY

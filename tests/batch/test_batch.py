@@ -15,8 +15,7 @@ from threading import Barrier
 import pytest
 from filelock import FileLock
 
-import odfa11y as api
-from odfa11y import publish
+from odfa11y import api, publish
 from odfa11y.batch import load_batch_file
 from odfa11y.batch.batch_file import preflight
 from odfa11y.batch.record import BatchRecord
@@ -442,6 +441,7 @@ def test_resume_fails_with_the_same_held_journal_lock(tmp_path: Path) -> None:
                 "odfa11y",
                 "--json",
                 "batch",
+                "run",
                 str(manifest),
                 "--output-dir",
                 str(output),
@@ -461,7 +461,7 @@ def test_resume_fails_with_the_same_held_journal_lock(tmp_path: Path) -> None:
     assert check_bundle(output / "one") == []
 
 
-def test_batch_dry_run_checks_source_and_shows_answers_without_output(
+def test_batch_preview_checks_source_and_shows_answers_without_output(
     tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def unexpected_native(_path: str | Path | None) -> str:
@@ -475,7 +475,7 @@ def test_batch_dry_run_checks_source_and_shows_answers_without_output(
     manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
     assert (
         main(
-            ["--json", "batch", str(manifest), "--dry-run"],
+            ["--json", "batch", "preview", str(manifest)],
             native_tools=api.NativeTools(locate=unexpected_native),
         )
         == 0

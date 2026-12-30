@@ -6,6 +6,7 @@ import json
 import platform
 import sys
 from dataclasses import dataclass, field
+from enum import StrEnum
 from importlib import metadata
 from typing import Annotated, Literal, get_args
 
@@ -17,10 +18,16 @@ from odfa11y.odf import Detection, provenance
 from odfa11y.pdf.validation import PdfTarget
 from odfa11y.plans import SOURCE_SHA256_PATTERN, Plan
 from odfa11y.status import (
+    Crashed,
     GateFailed,
+    NotApplicable,
     OutcomeKind,
     Passed,
     Profile,
+    Refused,
+    Skipped,
+    StageCompletion,
+    StageGate,
     StageOutcome,
     WarningPolicy,
 )
@@ -35,6 +42,7 @@ lazy from odfa11y.report import Report
 lazy from odfa11y.targets import Fingerprint
 
 RECORD_SCHEMA_VERSION = 2
+RESULT_SCHEMA_VERSION = 3
 MAX_RUN_BYTES = 32 * 1024 * 1024
 CANDIDATE_PDF_NAME = "remediated.pdf"
 VALIDATOR_REPORT_NAME = "verapdf.xml"
@@ -78,8 +86,88 @@ class StageResult:
     def report(self) -> Report | None:
         return self.outcome.report if isinstance(self.outcome, Passed | GateFailed) else None
 
+    @JsonProperty
+    def completion(self) -> StageCompletion:
+        if self.remediation is not None and self.remediation.violations:
+            return StageCompletion.COMPLETED
+        match self.outcome:
+            case Refused():
+                return StageCompletion.REFUSED
+            case Crashed():
+                return StageCompletion.CRASHED
+            case Skipped():
+                return StageCompletion.SKIPPED
+            case NotApplicable():
+                return StageCompletion.NOT_APPLICABLE
+            case _:
+                return StageCompletion.COMPLETED
+
+    @JsonProperty
+    def gate(self) -> StageGate:
+        return StageGate.for_stage(
+            self.name, self.completion, blocked=not isinstance(self.outcome, Passed)
+        )
+
     def as_dict(self) -> JsonObject:
         return record_dict(self)
+
+
+class QuestionArtifact(StrEnum):
+    SOURCE = "source"
+    CANDIDATE = "candidate"
+    PDF = "pdf"
+
+    @property
+    def meaning(self) -> str:
+        return {
+            self.SOURCE: "Review the original OpenDocument.",
+            self.CANDIDATE: "Review the guarded candidate OpenDocument.",
+            self.PDF: "Review the exact candidate PDF.",
+        }[self]
+
+    @property
+    def label(self) -> str:
+        return {
+            self.SOURCE: "Source document",
+            self.CANDIDATE: "Guarded candidate document",
+            self.PDF: "Candidate PDF",
+        }[self]
+
+    @property
+    def producer(self) -> Stage:
+        return {
+            self.SOURCE: Stage.AUDIT_SOURCE,
+            self.CANDIDATE: Stage.AUDIT_REMEDIATED,
+            self.PDF: Stage.AUDIT_PDF,
+        }[self]
+
+
+@dataclass(frozen=True, slots=True)
+class FindingReference:
+    """The stable identity of a particular occurrence in a stage report."""
+
+    stage: Stage
+    position: int
+    rule_id: str
+
+    @property
+    def id(self) -> str:
+        return f"{self.stage}.{self.position}.{self.rule_id}"
+
+    @property
+    def anchor(self) -> str:
+        return f"finding-{self.id}"
+
+
+@dataclass(frozen=True, slots=True)
+class TraceReference:
+    """Position of a trace in the ledger's ordered semantic observations."""
+
+    position: int
+
+    @property
+    def anchor(self) -> str:
+        return f"trace-{self.position}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,11 +176,16 @@ class ReviewQuestion:
 
     key: str
     text: str
-    artifact: Literal["source", "candidate", "pdf"] = "source"
+    artifact: QuestionArtifact = QuestionArtifact.SOURCE
+    reference: FindingReference | TraceReference | None = None
 
     @JsonProperty
     def id(self) -> str:
         return f"{self.artifact}.{self.key}"
+
+    @JsonProperty
+    def producer(self) -> Stage:
+        return self.artifact.producer
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +228,15 @@ class Trace:
         if self.reviewed and self.source_values != self.candidate_values:
             return "reviewed-change-survived"
         return "observed-preserved"
+
+    @property
+    def label(self) -> str:
+        return {
+            "reviewed-change-survived": "Reviewed change survived",
+            "observed-preserved": "Preserved in the observed PDF",
+            "review-needed": "Review needed",
+            "blocking-mismatch": "Blocking mismatch",
+        }[self.assessment]
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,9 +327,9 @@ class RunRecord:
         return record_dict(self)
 
     @JsonProperty
-    def schema_version(self) -> Literal[2]:
-        """The run record's schema version."""
-        return RECORD_SCHEMA_VERSION
+    def schema_version(self) -> Literal[3]:
+        """The invocation result format, independent of the sealed record."""
+        return RESULT_SCHEMA_VERSION
 
     @JsonProperty
     def odfa11y(self) -> str:
@@ -265,9 +367,18 @@ class RunRecord:
         return pdf_export_options(pdf2=self.pdf_target is PdfTarget.UA2)
 
     @JsonProperty
-    def status(self) -> Literal["passed", "failed"]:
-        """Whether all required assurance gates passed."""
-        return "passed" if self.passed else "failed"
+    def recorded_gate(self) -> StageGate:
+        """The run's aggregate gate is separate from application or transport failures."""
+        return StageGate.ACCEPTED if self.passed else StageGate.BLOCKED
+
+
+type RunOutputPhase = Literal[
+    "private-unavailable",
+    "private-write",
+    "private-after-commit",
+    "evidence-sync",
+    "evidence-cleanup",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,21 +388,36 @@ class RunOutputFailure:
     evidence_directory: str
     evidence_outcome: OutcomeKind
     failure: Failure
-    output_phase: Literal[
-        "private-unavailable", "private-write", "private-after-commit", "evidence-sync"
-    ]
+    output_phase: RunOutputPhase
     evidence_status: Literal["sealed"] = field(default="sealed", init=False)
     outcome_kind: Literal[OutcomeKind.EXECUTION_FAILURE] = field(
         default=OutcomeKind.EXECUTION_FAILURE, init=False
     )
     kind: Literal["run-output-failure"] = field(default="run-output-failure", init=False)
-    schema_version: Literal[2] = field(default=2, init=False)
+    schema_version: Literal[3] = field(default=3, init=False)
 
     def as_dict(self) -> JsonObject:
         return record_dict(self)
 
 
-class PrivateValidatorReportError(IoFailure):
+class SealedRunOutputError(IoFailure):
+    """Report a secondary failure alongside committed primary evidence."""
+
+    def __init__(
+        self,
+        record: RunRecord,
+        directory: str,
+        message: str,
+        phase: RunOutputPhase,
+        *,
+        remedy: Remedy | None = None,
+    ) -> None:
+        super().__init__(message, remedy=remedy)
+        self.record = record
+        self.outcome = RunOutputFailure(directory, record.outcome_kind, self.as_record(), phase)
+
+
+class PrivateValidatorReportError(SealedRunOutputError):
     """The primary run committed before the requested private report failed."""
 
     code = "private-validator-output-failed"
@@ -305,28 +431,34 @@ class PrivateValidatorReportError(IoFailure):
         unavailable: bool = False,
         committed: bool = False,
     ) -> None:
-        super().__init__(message, remedy=Remedy(RemedyAction.VERIFY_OUTPUT) if committed else None)
-        self.record = record
-        phase = (
+        phase: RunOutputPhase = (
             "private-unavailable"
             if unavailable
             else ("private-after-commit" if committed else "private-write")
         )
-        self.outcome = RunOutputFailure(directory, record.outcome_kind, self.as_record(), phase)
+        remedy = Remedy(RemedyAction.VERIFY_OUTPUT) if committed else None
+        super().__init__(record, directory, message, phase, remedy=remedy)
 
 
-class SealedRunSyncFailure(IoFailure):
+class SealedRunSyncFailure(SealedRunOutputError):
     """The run primary evidence was committed with unconfirmed durability."""
 
     code = "evidence-sync-failed"
     default_remedy = Remedy(RemedyAction.VERIFY_OUTPUT)
 
     def __init__(self, record: RunRecord, directory: str, message: str) -> None:
-        super().__init__(message)
-        self.record = record
-        self.outcome = RunOutputFailure(
-            directory, record.outcome_kind, self.as_record(), "evidence-sync"
-        )
+        super().__init__(record, directory, message, "evidence-sync")
+
+
+class SealedRunCleanupFailure(SealedRunOutputError):
+    """Private staging could not be cleaned up after publication."""
+
+    code = "evidence-cleanup-failed"
+    default_remedy = Remedy(RemedyAction.VERIFY_OUTPUT)
+
+    def __init__(self, record: RunRecord, directory: str) -> None:
+        message = "Primary evidence was sealed, but private staging could not be cleaned up."
+        super().__init__(record, directory, message, "evidence-cleanup")
 
 
 class SealedRunInterruption(KeyboardInterrupt):

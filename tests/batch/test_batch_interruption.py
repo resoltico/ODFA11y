@@ -38,7 +38,7 @@ def _blocked_batch(manifest: str, output: str, ready: Event) -> None:
 
     patch = pytest.MonkeyPatch()
     patch.setattr(runner, "load_plan", block_second)
-    sys.exit(main(["batch", manifest, "--output-dir", output, "--profile", "source"]))
+    sys.exit(main(["batch", "run", manifest, "--output-dir", output, "--profile", "source"]))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows terminate forcibly kills the process")
@@ -86,6 +86,7 @@ def test_real_process_interruption_keeps_completed_evidence_and_pending_ids(
         assert (
             main([
                 "batch",
+                "run",
                 str(manifest),
                 "--output-dir",
                 str(output),
@@ -165,6 +166,7 @@ def test_forced_kill_at_publication_preserves_completed_bundles(
         assert (
             main([
                 "batch",
+                "run",
                 str(manifest),
                 "--output-dir",
                 str(output),

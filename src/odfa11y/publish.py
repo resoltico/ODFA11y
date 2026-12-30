@@ -82,7 +82,9 @@ def staging_sibling(destination: Path) -> Path:
     return destination.with_name(f".odfa11y-output-{uuid.uuid4().hex}.tmp")
 
 
-def require_file_destination(destination: Path, *, replace: bool = False) -> None:
+def require_file_destination(
+    destination: Path, *, replace: bool = False, allow_replacement: bool = False
+) -> None:
     require_usable_destination(destination)
     try:
         info = destination.lstat()
@@ -92,8 +94,11 @@ def require_file_destination(destination: Path, *, replace: bool = False) -> Non
         message = f"Destination must be a regular file, never a symlink: {destination.name}"
         raise OutputOccupied(message)
     if not replace:
-        message = f"Destination already exists: {destination.name}; select replacement explicitly."
-        raise OutputOccupied(message)
+        message = f"Destination already exists: {destination.name}"
+        action = (
+            RemedyAction.REPLACE_REGULAR_FILE if allow_replacement else RemedyAction.CHOOSE_OUTPUT
+        )
+        raise OutputOccupied(message, remedy=Remedy(action, destination.name))
 
 
 def publish_file(
@@ -102,6 +107,7 @@ def publish_file(
     *,
     replace: bool = False,
     private: bool = False,
+    recheck: Callable[[], None] | None = None,
 ) -> Path:
     destination = Path(destination)
     temporary = staging_sibling(destination)
@@ -122,6 +128,8 @@ def publish_file(
         if not stat.S_ISREG(current.st_mode) or not os.path.samestat(original, current):
             message = "Publication staging identity changed during writing"
             raise OutputOccupied(message)
+        if recheck is not None:
+            recheck()
         require_file_destination(destination, replace=replace)
         try:
             _commit_file(temporary, destination, replace=replace)
@@ -151,6 +159,7 @@ def publish_bytes(
     *,
     replace: bool = False,
     private: bool = False,
+    recheck: Callable[[], None] | None = None,
 ) -> Path:
     """Commit a complete byte payload, refusing a short staging write."""
 
@@ -159,7 +168,7 @@ def publish_bytes(
             message = "Publication staging write was short."
             raise OSError(message)
 
-    return publish_file(destination, write, replace=replace, private=private)
+    return publish_file(destination, write, replace=replace, private=private, recheck=recheck)
 
 
 def _remove_stage(temporary: Path, original: os.stat_result) -> None:
@@ -197,7 +206,9 @@ def require_empty_directory(directory: Path) -> None:
         directory.exists() and (not directory.is_dir() or any(directory.iterdir()))
     ):
         message = f"Output directory must not exist or must be empty: {directory.name}"
-        raise OutputOccupied(message)
+        raise OutputOccupied(
+            message, remedy=Remedy(RemedyAction.CHOOSE_EMPTY_DIRECTORY, directory.name)
+        )
 
 
 def publish_directory(staged: Path, destination: Path) -> None:
@@ -245,4 +256,6 @@ def require_distinct(source: Path, destination: Path) -> None:
         source.exists() and destination.exists() and source.samefile(destination)
     ):
         message = f"Destination must differ from the source: {destination.name}"
-        raise OutputOccupied(message)
+        raise OutputOccupied(
+            message, remedy=Remedy(RemedyAction.CHOOSE_DISTINCT_FILE, destination.name)
+        )

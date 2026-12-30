@@ -2,17 +2,24 @@
 """Load verified run evidence and independently assess requested detached records."""
 
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
 from odfa11y.application.io_errors import translate_io
 from odfa11y.contracts import JsonObject, JsonProperty, record_dict
-from odfa11y.errors import PackageError
+from odfa11y.errors import PackageError, Remedy, RemedyAction
 from odfa11y.evidence.manifest import CheckedManifest, inspect_bundle
 from odfa11y.run.ledger import ArtifactRole, RunLedger
 from odfa11y.run.questions import ReviewGroup
 from odfa11y.run.record import ReviewQuestion
-from odfa11y.run.review_plan import Advisory, ReviewReadiness, RunReview, project_review
+from odfa11y.run.review_plan import (
+    Advisory,
+    ReadinessReason,
+    ReviewReadiness,
+    RunReview,
+    project_review,
+)
 from odfa11y.run.verification import (
     REVIEW_POLICY,
     DetachedProblem,
@@ -35,21 +42,47 @@ type Disposition = Literal["eligible", "blocked", "incomplete"]
 type SelectedReview = ReviewVerdict | DetachedRecordProblem | None
 type SelectedAttachment = ExternalValidatorAttachment | DetachedRecordProblem | None
 
-REJECTED = "The reviewer rejected distribution of the candidate."
+
+class DistributionReason(StrEnum):
+    """Reasons determined by current verification and selected detached records."""
+
+    EVIDENCE_INVALID = "evidence-invalid"
+    REVIEW_REJECTED = "review-rejected"
+    REVIEW_INVALID = "review-invalid"
+    ATTACHMENT_INVALID = "attachment-invalid"
+    APPROVED = "approved"
+
+    @property
+    def meaning(self) -> str:
+        """Explain the cause of the current disposition."""
+        return {
+            self.EVIDENCE_INVALID: "Complete verified run evidence is required.",
+            self.REVIEW_REJECTED: "The reviewer rejected distribution of the candidate.",
+            self.REVIEW_INVALID: "The selected detached review failed verification.",
+            self.ATTACHMENT_INVALID: "The selected validator attachment failed verification.",
+            self.APPROVED: (
+                "Production gates and the bound review approved distribution of the candidate."
+            ),
+        }[self]
 
 
 @dataclass(frozen=True, slots=True)
 class _Distribution:
     state: Disposition
+    code: DistributionReason | ReadinessReason
     reason: str
-    action: str | None = None
+    remedy: Remedy | None = None
+
+    @classmethod
+    def recorded(cls, state: Disposition, readiness: ReviewReadiness) -> _Distribution:
+        return cls(state, readiness.code, readiness.reason, readiness.remedy)
 
 
 @dataclass(frozen=True, slots=True)
 class VerificationResult:
     """Independent integrity, stage completeness and human decision evidence."""
 
-    schema_version: Literal[5] = field(default=5, init=False)
+    schema_version: Literal[6] = field(default=6, init=False)
     problems: tuple[str, ...]
     integrity: CheckState
     run_format: CheckState = "unmeasured"
@@ -60,8 +93,10 @@ class VerificationResult:
     detached_problems: tuple[DetachedProblem, ...] = ()
     reviewer_identity: Literal["absent", "declared"] = "absent"
     disposition: Disposition = "incomplete"
-    reason: str = "Complete verified run evidence is required."
-    action: str | None = None
+    reason_code: DistributionReason | ReadinessReason = DistributionReason.EVIDENCE_INVALID
+    reason: str = DistributionReason.EVIDENCE_INVALID.meaning
+    remedy: Remedy | None = field(default_factory=lambda: Remedy(RemedyAction.REGENERATE_EVIDENCE))
+    recorded_readiness: ReviewReadiness | None = None
     manifest_sha256: str | None = None
     artifact_sha256: str | None = None
     review_policy: str | None = None
@@ -69,6 +104,7 @@ class VerificationResult:
     review_questions: tuple[ReviewQuestion, ...] = ()
     review_groups: tuple[ReviewGroup, ...] = ()
     advisories: tuple[Advisory, ...] = ()
+    required_advisories: tuple[str, ...] = ()
     external_validator: ExternalValidatorAttachment | None = None
 
     @JsonProperty
@@ -114,10 +150,12 @@ def inspect_evidence(root: Path) -> VerificationResult | VerifiedEvidence:
             completeness="passed",
             artifact_sha256=manifest.files.get(candidate or ""),
             review_policy=REVIEW_POLICY,
+            recorded_readiness=projection.readiness,
             questions=projection.question_ids,
             review_questions=projection.items,
             review_groups=projection.groups,
             advisories=projection.advisories,
+            required_advisories=tuple(sorted(projection.admissible_advisories)),
         ),
         projection,
     )
@@ -153,10 +191,11 @@ def verify_evidence(
         external_validator=attached if isinstance(attached, ExternalValidatorAttachment) else None,
         detached_problems=detached_problems,
         problems=tuple(problem.message for problem in detached_problems)
-        + ((REJECTED,) if reviewed == "reject" else ()),
+        + ((DistributionReason.REVIEW_REJECTED.meaning,) if reviewed == "reject" else ()),
         disposition=decision.state,
+        reason_code=decision.code,
         reason=decision.reason,
-        action=decision.action,
+        remedy=decision.remedy,
     )
 
 
@@ -209,28 +248,34 @@ def _distribution(
     attached: SelectedAttachment,
 ) -> _Distribution:
     if readiness.state == "blocked":
-        return _Distribution("blocked", readiness.reason, readiness.action)
+        return _Distribution.recorded("blocked", readiness)
     if reviewed == "reject":
         return _Distribution(
-            "blocked", REJECTED, "Resolve the recorded review blocker before another decision."
+            "blocked",
+            DistributionReason.REVIEW_REJECTED,
+            DistributionReason.REVIEW_REJECTED.meaning,
+            Remedy(RemedyAction.RESOLVE_REJECTED_REVIEW),
         )
     if readiness.state == "incomplete":
-        return _Distribution("incomplete", readiness.reason, readiness.action)
+        return _Distribution.recorded("incomplete", readiness)
     if isinstance(reviewed, DetachedRecordProblem):
         return _Distribution(
             "incomplete",
+            DistributionReason.REVIEW_INVALID,
             reviewed.message,
-            reviewed.problem.action or "Prepare and finalize a review for the verified bundle.",
+            Remedy(RemedyAction.REPAIR_REVIEW, detail=reviewed.problem.action),
         )
     if isinstance(attached, DetachedRecordProblem):
         return _Distribution(
             "incomplete",
+            DistributionReason.ATTACHMENT_INVALID,
             attached.message,
-            attached.problem.action or "Check the attachment declaration and report. Verify again.",
+            Remedy(RemedyAction.REPAIR_ATTACHMENT, detail=attached.problem.action),
         )
     if reviewed == "approve":
         return _Distribution(
             "eligible",
-            "Production gates and the bound review approved distribution of the candidate.",
+            DistributionReason.APPROVED,
+            DistributionReason.APPROVED.meaning,
         )
-    return _Distribution("incomplete", readiness.reason, readiness.action)
+    return _Distribution.recorded("incomplete", readiness)

@@ -2,6 +2,8 @@
 
 Generated from the CLI parser and core outcome vocabulary.
 Use `odfa11y COMMAND --help` for executable examples.
+Use `odfa11y --json COMMAND --help` for the command descriptor.
+The descriptor gives operand and flag IDs, arity, requiredness, choices, output modes and the payload schema reference.
 Only the first token may select `--json`. Use `--` before literal option-like paths.
 Machine stdout is one UTF-8 envelope. A closed or failed stream can prevent delivery.
 Human audit and compare `--width` applies to results, usage and help once parsed.
@@ -19,6 +21,8 @@ Values: 0 means a flag, 1 one value, + one or more, ? optional, * zero or more.
 ## audit
 
 Inspect ODF or PDF inputs without changing them.
+
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-audit`.
 
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
@@ -54,6 +58,8 @@ Create or check a source-bound plan.
 
 Prepare source-bound questions with explicit unanswered states.
 
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-plan-create`.
+
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
@@ -67,6 +73,8 @@ Prepare source-bound questions with explicit unanswered states.
 
 Compile reviewed answers without editing the source.
 
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-plan-check`.
+
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
@@ -77,6 +85,8 @@ Compile reviewed answers without editing the source.
 ### plan diff
 
 Compare two sets of explicit plan answers.
+
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-plan-diff`.
 
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
@@ -89,6 +99,8 @@ Compare two sets of explicit plan answers.
 
 Render a current-format plan canonically.
 
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-plan-format`.
+
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
@@ -99,21 +111,46 @@ Render a current-format plan canonically.
 
 ## remediate
 
-Apply reviewed answers under preservation and schema guards.
+Preview or publish changes under preservation and schema guards.
+
+| Argument | Values | Required | Default / choices | Help |
+| --- | --- | --- | --- | --- |
+| `-h, --help` | 0 | no |  | Show this help and exit. |
+| `--version` | 0 | no |  | Show version and CLI contract. |
+
+### remediate preview
+
+Preview the effect of reviewed answers.
+
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-remediate-preview`.
 
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
 | `--version` | 0 | no |  | Show version and CLI contract. |
 | `source` | 1 | yes |  | Input document. |
-| `destination` | 1 | yes |  | Output file, distinct from the source. |
 | `--plan` | 1 | yes |  | TOML plan with reviewed answers and a fidelity policy. |
-| `--dry-run` | 0 | no | False | Preview without writing output. |
+
+### remediate publish
+
+Publish a guarded remediation candidate.
+
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-remediate-publish`.
+
+| Argument | Values | Required | Default / choices | Help |
+| --- | --- | --- | --- | --- |
+| `-h, --help` | 0 | no |  | Show this help and exit. |
+| `--version` | 0 | no |  | Show version and CLI contract. |
+| `source` | 1 | yes |  | Input document. |
+| `--plan` | 1 | yes |  | TOML plan with reviewed answers and a fidelity policy. |
+| `--output` | 1 | yes |  | Output file, distinct from the source. |
 | `--replace` | 0 | no | False | Atomically replace an existing regular output file. |
 
 ## export
 
 Publish a guarded native PDF export.
+
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-export`.
 
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
@@ -128,6 +165,8 @@ Publish a guarded native PDF export.
 ## compare
 
 Compare source and candidate fidelity under an explicit policy.
+
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-compare`.
 
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
@@ -155,6 +194,8 @@ Compare source and candidate fidelity under an explicit policy.
 
 Prepare, remediate and retain selected assurance evidence.
 
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-run`.
+
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
@@ -163,40 +204,74 @@ Prepare, remediate and retain selected assurance evidence.
 | `--plan` | 1 | yes |  | TOML plan with reviewed answers and a fidelity policy. |
 | `--output-dir` | 1 | yes |  | Evidence output directory. |
 | `--config` | 1 | no |  | Read a named workflow TOML file. |
-| `--profile` | 1 | no | choices: source, pdf, production | Workflow depth (default: pdf). source — Inspect and remediate the OpenDocument source without native export. pdf — Inspect source, native PDF export and fidelity without requiring veraPDF. production — Include independent PDF validation for publication evidence. |
-| `--warning-policy` | 1 | no | choices: review, strict | Advisory warning treatment. |
-| `--pdf-target` | 1 | no | choices: ua1, ua2, wt1a, wt1r | Requested PDF conformance target. |
+| `--profile` | 1 | no | pdf; choices: source, pdf, production | Assurance profile. Default: pdf. source: Inspect and remediate the OpenDocument source without native export. pdf: Inspect source, native PDF export and fidelity without requiring veraPDF. production: Include independent PDF validation for publication evidence. |
+| `--pdf-target` | 1 | no | ua1; choices: ua1, ua2, wt1a, wt1r | Native PDF target. Default: ua1. ua1: Validate against PDF/UA-1 (ISO 14289-1). ua2: Validate against PDF/UA-2 (ISO 14289-2). wt1a: Validate against WTPDF 1.0 at the accessibility level. wt1r: Validate against WTPDF 1.0 at the reuse level. |
+| `--warning-policy` | 1 | no | review; choices: review, strict | Treatment of candidate warning findings. Default: review. review: Keep warnings as advisory observations for human review. strict: Reject warning findings as well as errors. |
+| `--timeout` | 1 | no | 120 | Timeout per native call. Default: 120. |
+| `--soffice` | 1 | no |  | LibreOffice executable. |
+| `--verapdf` | 1 | no |  | veraPDF executable. |
+| `--wall-time` | 1 | no |  | Time budget for the operation. |
+| `--evidence-bytes` | 1 | no |  | Byte budget for staged evidence, from 1 to 9007199254740991. |
 | `--quiet` | 0 | no | False | Suppress progress updates. |
-| `--wall-time` | 1 | no |  | Wall-time budget in seconds. |
-| `--evidence-bytes` | 1 | no |  | Maximum retained evidence bytes. |
-| `--soffice` | 1 | no |  | LibreOffice executable (default: PATH). |
-| `--verapdf` | 1 | no |  | veraPDF executable (default: PATH). |
-| `--timeout` | 1 | no |  | Seconds per native call (default: 120). |
 | `--private-validator-report` | 1 | no |  | Retain raw XML separately. |
 
 ## batch
 
-Execute batch items, preview answers or generate plans. Workflow settings and resume apply only to batch execution.
+Execute batch items, preview answers or generate plans.
+
+| Argument | Values | Required | Default / choices | Help |
+| --- | --- | --- | --- | --- |
+| `-h, --help` | 0 | no |  | Show this help and exit. |
+| `--version` | 0 | no |  | Show version and CLI contract. |
+
+### batch run
+
+Execute batch items and retain a resumable journal.
+
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-batch-run`.
 
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
 | `--version` | 0 | no |  | Show version and CLI contract. |
 | `batch_file` | 1 | yes |  | Batch file listing document IDs, source paths and plans. |
-| `--output-dir` | 1 | no |  | Evidence output directory. |
-| `--dry-run` | 0 | no | False | Preview without writing output. |
-| `--generate-plans` | 0 | no | False | Prepare unanswered plans only. |
+| `--output-dir` | 1 | yes |  | Evidence output directory. |
 | `--config` | 1 | no |  | Read a named workflow TOML file. |
-| `--profile` | 1 | no | choices: source, pdf, production | Workflow depth (default: pdf). source — Inspect and remediate the OpenDocument source without native export. pdf — Inspect source, native PDF export and fidelity without requiring veraPDF. production — Include independent PDF validation for publication evidence. |
-| `--warning-policy` | 1 | no | choices: review, strict | Advisory warning treatment. |
-| `--pdf-target` | 1 | no | choices: ua1, ua2, wt1a, wt1r | Requested PDF conformance target. |
-| `--quiet` | 0 | no |  | Suppress progress updates. |
-| `--wall-time` | 1 | no |  | Wall-time budget in seconds. |
-| `--evidence-bytes` | 1 | no |  | Maximum retained evidence bytes. |
-| `--soffice` | 1 | no |  | LibreOffice executable (default: PATH). |
-| `--verapdf` | 1 | no |  | veraPDF executable (default: PATH). |
-| `--timeout` | 1 | no |  | Seconds per native call (default: 120). |
-| `--resume` | 0 | no |  | Resume a matching batch journal. |
+| `--profile` | 1 | no | pdf; choices: source, pdf, production | Assurance profile. Default: pdf. source: Inspect and remediate the OpenDocument source without native export. pdf: Inspect source, native PDF export and fidelity without requiring veraPDF. production: Include independent PDF validation for publication evidence. |
+| `--pdf-target` | 1 | no | ua1; choices: ua1, ua2, wt1a, wt1r | Native PDF target. Default: ua1. ua1: Validate against PDF/UA-1 (ISO 14289-1). ua2: Validate against PDF/UA-2 (ISO 14289-2). wt1a: Validate against WTPDF 1.0 at the accessibility level. wt1r: Validate against WTPDF 1.0 at the reuse level. |
+| `--warning-policy` | 1 | no | review; choices: review, strict | Treatment of candidate warning findings. Default: review. review: Keep warnings as advisory observations for human review. strict: Reject warning findings as well as errors. |
+| `--timeout` | 1 | no | 120 | Timeout per native call. Default: 120. |
+| `--soffice` | 1 | no |  | LibreOffice executable. |
+| `--verapdf` | 1 | no |  | veraPDF executable. |
+| `--wall-time` | 1 | no |  | Time budget for the operation. |
+| `--evidence-bytes` | 1 | no |  | Byte budget for staged evidence, from 1 to 9007199254740991. |
+| `--quiet` | 0 | no | False | Suppress progress updates. |
+| `--resume` | 0 | no | False | Resume a matching batch journal. |
+
+### batch preview
+
+Preview batch answers without tool discovery or output.
+
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-batch-preview`.
+
+| Argument | Values | Required | Default / choices | Help |
+| --- | --- | --- | --- | --- |
+| `-h, --help` | 0 | no |  | Show this help and exit. |
+| `--version` | 0 | no |  | Show version and CLI contract. |
+| `batch_file` | 1 | yes |  | Batch file listing document IDs, source paths and plans. |
+
+### batch generate-plans
+
+Write unanswered plans without executing the batch.
+
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-batch-generate-plans`.
+
+| Argument | Values | Required | Default / choices | Help |
+| --- | --- | --- | --- | --- |
+| `-h, --help` | 0 | no |  | Show this help and exit. |
+| `--version` | 0 | no |  | Show version and CLI contract. |
+| `batch_file` | 1 | yes |  | Batch file listing document IDs, source paths and plans. |
+| `--output-dir` | 1 | yes |  | Fresh plan output directory. |
 
 ## evidence
 
@@ -211,6 +286,8 @@ Verify and review a sealed evidence bundle.
 
 Inspect bundle integrity, review and distribution disposition.
 
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-evidence-verify`.
+
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
@@ -223,39 +300,45 @@ Inspect bundle integrity, review and distribution disposition.
 
 Prepare an unanswered review draft.
 
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-evidence-prepare-review`.
+
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
 | `--version` | 0 | no |  | Show version and CLI contract. |
-| `directory` | 1 | yes |  |  |
-| `--output` | 1 | yes |  |  |
+| `directory` | 1 | yes |  | Sealed evidence bundle directory. |
+| `--output` | 1 | yes |  | Fresh detached output file. |
 
 ### evidence finalize-review
 
 Validate a draft and write a detached final decision.
 
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-evidence-finalize-review`.
+
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
 | `--version` | 0 | no |  | Show version and CLI contract. |
-| `directory` | 1 | yes |  |  |
-| `draft` | 1 | yes |  |  |
-| `--output` | 1 | yes |  |  |
+| `directory` | 1 | yes |  | Sealed evidence bundle directory. |
+| `draft` | 1 | yes |  | Completed detached review draft. |
+| `--output` | 1 | yes |  | Fresh detached output file. |
 
 ### evidence prepare-attachment
 
 Bind an external report to an exact candidate PDF.
 
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-evidence-prepare-attachment`.
+
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
 | `--version` | 0 | no |  | Show version and CLI contract. |
-| `directory` | 1 | yes |  |  |
-| `report` | 1 | yes |  |  |
-| `--tool` | 1 | yes |  |  |
-| `--scope` | 1 | yes |  |  |
-| `--privacy` | 1 | yes |  |  |
-| `--output` | 1 | yes |  |  |
+| `directory` | 1 | yes |  | Sealed evidence bundle directory. |
+| `report` | 1 | yes |  | External validator report to bind. |
+| `--tool` | 1 | yes |  | Declared validation tool. |
+| `--scope` | 1 | yes |  | Declared scope of inspection. |
+| `--privacy` | 1 | yes |  | Declare how report privacy was reviewed. |
+| `--output` | 1 | yes |  | Fresh detached output file. |
 
 ## example
 
@@ -270,15 +353,19 @@ Use the bundled first-run source.
 
 Copy the bundled Writer example to a fresh file.
 
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-example-copy`.
+
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
 | `--version` | 0 | no |  | Show version and CLI contract. |
-| `destination` | 1 | yes |  |  |
+| `destination` | 1 | yes |  | Fresh Writer example output file. |
 
 ## doctor
 
 Measure native tool identities and scoped capability experiments.
+
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-doctor`.
 
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
@@ -301,24 +388,27 @@ Inspect workflow configuration.
 
 Show effective workflow settings and their origins.
 
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-config-show`.
+
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
 | `--version` | 0 | no |  | Show version and CLI contract. |
 | `--config` | 1 | no |  | Read a named workflow TOML file. |
-| `--profile` | 1 | no | choices: source, pdf, production | Workflow depth (default: pdf). source — Inspect and remediate the OpenDocument source without native export. pdf — Inspect source, native PDF export and fidelity without requiring veraPDF. production — Include independent PDF validation for publication evidence. |
-| `--warning-policy` | 1 | no | choices: review, strict | Advisory warning treatment. |
-| `--pdf-target` | 1 | no | choices: ua1, ua2, wt1a, wt1r | Requested PDF conformance target. |
-| `--quiet` | 0 | no | False | Suppress progress updates. |
-| `--wall-time` | 1 | no |  | Wall-time budget in seconds. |
-| `--evidence-bytes` | 1 | no |  | Maximum retained evidence bytes. |
-| `--soffice` | 1 | no |  | LibreOffice executable (default: PATH). |
-| `--verapdf` | 1 | no |  | veraPDF executable (default: PATH). |
-| `--timeout` | 1 | no |  | Seconds per native call (default: 120). |
+| `--profile` | 1 | no | pdf; choices: source, pdf, production | Assurance profile. Default: pdf. source: Inspect and remediate the OpenDocument source without native export. pdf: Inspect source, native PDF export and fidelity without requiring veraPDF. production: Include independent PDF validation for publication evidence. |
+| `--pdf-target` | 1 | no | ua1; choices: ua1, ua2, wt1a, wt1r | Native PDF target. Default: ua1. ua1: Validate against PDF/UA-1 (ISO 14289-1). ua2: Validate against PDF/UA-2 (ISO 14289-2). wt1a: Validate against WTPDF 1.0 at the accessibility level. wt1r: Validate against WTPDF 1.0 at the reuse level. |
+| `--warning-policy` | 1 | no | review; choices: review, strict | Treatment of candidate warning findings. Default: review. review: Keep warnings as advisory observations for human review. strict: Reject warning findings as well as errors. |
+| `--timeout` | 1 | no | 120 | Timeout per native call. Default: 120. |
+| `--soffice` | 1 | no |  | LibreOffice executable. |
+| `--verapdf` | 1 | no |  | veraPDF executable. |
+| `--wall-time` | 1 | no |  | Time budget for the operation. |
+| `--evidence-bytes` | 1 | no |  | Byte budget for staged evidence, from 1 to 9007199254740991. |
 
 ## explain
 
 Explain a registered audit rule.
+
+Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-explain`.
 
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
@@ -328,15 +418,15 @@ Explain a registered audit rule.
 
 ## Exit statuses
 
-| Code | Outcome |
-| --- | --- |
-| 0 | Passed |
-| 1 | Strict Warnings |
-| 2 | Errors |
-| 3 | Execution Failure |
-| 4 | Usage Error |
+| Code | Outcome | Meaning |
+| --- | --- | --- |
+| 0 | `passed` | The requested checks completed without findings rejected by the selected policy. |
+| 1 | `strict-warnings` | Warnings prevent acceptance under the strict policy. |
+| 2 | `errors` | Errors or a document refusal prevent acceptance. |
+| 3 | `execution-failure` | A tool or operating-system failure prevented completion. |
+| 4 | `usage-error` | The options, plan or output destination prevent the requested invocation. |
 
 Aggregation precedence: **3 > 4 > 2 > 1 > 0**.
 
-A passing dry run can have `publication="preview"`; a refused candidate exits 2.
+A successful remediation preview reports `publication="preview"`. A guard refusal exits 2.
 Execution errors retain status 3; invalid arguments/plans use 4.

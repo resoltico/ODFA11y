@@ -13,13 +13,14 @@
 - Add the version 2 batch manifest header before creating new batch journals. Resume requires the original manifest, input bytes and effective settings.
 - Start batches in a fresh output directory when their journal predates the typed sealed ledger. Resume requires the original locale and run context.
 - Accept the `env` keyword in injected `NativeTools` version probes to receive the same locale as execution.
-- Read `outcome_kind` in the API. Select CLI JSON with a leading `--json` and handle the version 1 envelope. Numeric process exits belong to the CLI.
+- Import `odfa11y.api` for typed Python operations. Select CLI JSON with a leading `--json` and read the single effective outcome in the version 2 envelope.
 - Use `evidence verify` for recorded evidence and a fresh detached review under the current review contract. Check disposition separately from exit status.
-- Read version 5 verification results and version 3 invocation failures for the lead blocker, all assessor field problems and exact review IDs. The CLI envelope remains version 1.
-- Request `--sarif FILE` or `--sarif -` with `--source-root ROOT`. Redirect stdout for human or JSON reports.
+- Read version 6 verification results for recorded readiness, current disposition, exact review IDs and permitted recovery.
+- Request `--sarif FILE` or `--sarif -` with `--source-root ROOT`. Accept the recorded inspection exit on successful SARIF 2.1.0 invocations too.
 - Select a destination with `plan create --output` and `plan format --output`. Use `--output -` for raw TOML on human stdout.
 - Read version 3 batch summaries for lifecycle, per-item outcomes and remaining work. Resume with the exact original manifest and inputs.
-- Supply execution options only when running a batch. Batch preview and plan generation refuse them before accessing inputs or writing outputs.
+- Use `batch run`, `batch preview` or `batch generate-plans`. Give native tools and execution limits only to `batch run`.
+- Use `remediate preview` for guarded in-memory edits and `remediate publish --output FILE` to write the candidate.
 - Have injected exporters write the supplied private destination and return `NativeConversion`. The workflow admits the resulting PDF before use.
 - Select strict warning enforcement with `--warning-policy strict`. Workflow depth now selects stages independently of the warning policy.
 - Produce separate evidence bundles from smaller source documents when `run.json` would exceed the 32 MiB verification limit.
@@ -31,7 +32,8 @@
 - Read sealed evidence and optional private validator output failures separately. The CLI reports a committed bundle even when the private write fails.
 - Request standalone veraPDF checks for PDF/UA-2 or WTPDF accessibility and reuse with `audit --pdf-target`.
 - Copy the bundled source with `example copy` for the installed-wheel walkthrough.
-- Prepare an unanswered detached review, finalize an explicit approval or early rejection, and bind an external validator report without replacing production checks.
+- Prepare an indented detached review, finalize an explicit approval or early rejection, and bind an external validator report without replacing production checks.
+- Find each required warning exception alongside the questions in the offline checklist. The recorded report links each exception to its exact finding.
 - Resume interrupted batches without repeating a matching sealed item, including one awaiting promotion. Optional invocation budgets limit elapsed work and staged evidence bytes.
 - Review generic Writer graphic alternatives and link labels with nearby prose. Read and print all grouped wording and contrast observations in the offline review sheet.
 - Measure registered language membership and bounded text contrast. Supply a versioned standards coverage map and profile-specific publication review.

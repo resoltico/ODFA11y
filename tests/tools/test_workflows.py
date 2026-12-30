@@ -121,8 +121,8 @@ exit "$AUDIT_EXIT"
 
     def invoke(reply, *, status=0, format="json", version_status=0, matching=True):
         version.write_text(
-            '{"schema_version":1,"kind":"version","cli_contract":"odfa11y-cli/1",'
-            '"capabilities":{"sarif":"sarif-stdout/1"}}'
+            '{"schema_version":2,"kind":"version","cli_contract":"odfa11y-cli/2",'
+            '"capabilities":{"sarif":"sarif-stdout/2"}}'
             if matching
             else "odfa11y 0.9.0",
             encoding="utf-8",
@@ -186,7 +186,7 @@ def test_audit_workflow_refuses_an_old_image_before_auditing(audit_workflow_step
         (
             "json",
             2,
-            '{"schema_version":1,"kind":"result","command":"audit",'
+            '{"schema_version":2,"kind":"result","command":"audit",'
             '"outcome_kind":"errors","payload":{"inputs":[]}}\n',
             2,
             True,
@@ -194,7 +194,8 @@ def test_audit_workflow_refuses_an_old_image_before_auditing(audit_workflow_step
         (
             "sarif",
             1,
-            '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"ODFA11y"}},"results":[{"ruleId":"META001"}]}]}\n',
+            '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"ODFA11y"}},"results":[{"ruleId":"META001"}],"invocations":'
+            '[{"executionSuccessful":true,"exitCode":1}]}]}\n',
             1,
             True,
         ),
@@ -205,6 +206,22 @@ def test_audit_workflow_refuses_an_old_image_before_auditing(audit_workflow_step
             '[{"executionSuccessful":false,"exitCode":3}]}]}\n',
             3,
             True,
+        ),
+        (
+            "json",
+            3,
+            '{"schema_version":2,"kind":"internal-failure","command":"audit",'
+            '"outcome_kind":"execution-failure","primary_output":"unknown"}\n',
+            3,
+            True,
+        ),
+        (
+            "sarif",
+            0,
+            '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"ODFA11y"}},"results":[],'
+            '"invocations":[{"executionSuccessful":true,"exitCode":1}]}]}\n',
+            3,
+            False,
         ),
         ("sarif", 125, "", 125, False),
         ("json", 0, "{}\n{}", 3, False),

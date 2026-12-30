@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-import odfa11y as api
+from odfa11y import api
 from tests.fixtures.schema import assert_record_schema
 from tests.fixtures.writer import make_minimal_odt
 
@@ -15,15 +15,20 @@ def test_named_plan_output_and_check_preserve_source(tmp_path: Path) -> None:
     source = make_minimal_odt(tmp_path / "source.odt", title="")
     original = source.read_bytes()
     target = tmp_path / "reviewed.toml"
-    result = api.plan(source, destination=target)
-    assert result.template == target.read_text(encoding="utf-8")
+    result = api.plan(source, output=api.FileTarget(target))
+    assert result.representation is not None
+    assert result.representation.output is not None
+    assert result.representation.output.published
+    in_memory = api.plan(source).representation
+    assert in_memory is not None
+    assert target.read_bytes() == in_memory.payload
     initial = api.check_plan(source, target)
     assert initial.answered == 0
     assert initial.unanswered >= 1
     assert_record_schema(initial)
-    assert result.template is not None
+    assert in_memory.payload is not None
     marker = '[decisions."document.metadata"]'
-    before, _, metadata = result.template.partition(marker)
+    before, _, metadata = in_memory.payload.decode("utf-8").partition(marker)
     assert metadata
     target.write_text(
         before + marker + metadata.replace("unanswered = true", 'title = "Reviewed document"', 1),
@@ -33,10 +38,10 @@ def test_named_plan_output_and_check_preserve_source(tmp_path: Path) -> None:
     assert source.read_bytes() == original
     assert not (tmp_path / "reviewed.odt").exists()
     with pytest.raises(api.OutputOccupied):
-        api.plan(source, destination=target)
+        api.plan(source, output=api.FileTarget(target))
     assert api.check_plan(source, target).answered == 1
     with pytest.raises(api.OutputOccupied):
-        api.plan(source, destination=source)
+        api.plan(source, output=api.FileTarget(source))
     assert source.read_bytes() == original
 
 
@@ -56,7 +61,7 @@ def test_released_plan_grammar_is_visibly_refused(tmp_path: Path) -> None:
 def test_current_unanswered_marker_and_answer_cannot_be_combined(tmp_path: Path) -> None:
     source = make_minimal_odt(tmp_path / "source.odt", title="")
     target = tmp_path / "reviewed.toml"
-    result = api.plan(source, destination=target)
+    result = api.plan(source)
     assert result.template is not None
     target.write_text(result.template + '\ntitle = "Copied into unanswered block"\n')
     with pytest.raises(api.PlanError):
@@ -66,10 +71,12 @@ def test_current_unanswered_marker_and_answer_cannot_be_combined(tmp_path: Path)
 def test_plan_format_and_diff_do_not_infer_or_carry_answers(tmp_path: Path) -> None:
     source = make_minimal_odt(tmp_path / "source.odt", title="")
     initial = tmp_path / "initial.toml"
-    api.plan(source, destination=initial)
+    api.plan(source, output=api.FileTarget(initial))
     parsed = api.load_plan(initial)
     canonical = tmp_path / "canonical.toml"
-    assert api.format_plan(initial, destination=canonical)
+    formatted = api.format_plan(initial, output=api.FileTarget(canonical))
+    assert formatted.representation.output is not None
+    assert formatted.representation.output.published
     assert api.load_plan(canonical) == parsed
     assert api.diff_plans(initial, canonical).answer_diff == ""
 
@@ -96,6 +103,6 @@ def test_declined_answer_remains_explicit_without_compiling_an_edit(tmp_path: Pa
     assert result.declined == 1
     assert result.answered == 0
     destination = tmp_path / "candidate.odt"
-    guarded = api.remediate(source, destination, target, dry_run=True)
+    guarded = api.preview_remediation(source, target)
     assert any(question.declined for question in guarded.unanswered)
     assert not destination.exists()

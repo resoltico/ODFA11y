@@ -7,7 +7,7 @@ lazy from pathlib import Path
 
 import pytest
 
-from odfa11y import audit
+from odfa11y.api import audit
 from odfa11y.application.export import export_document
 from odfa11y.application.native import NativeTools
 from odfa11y.audit import audit_odf, prepare_plan

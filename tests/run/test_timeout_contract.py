@@ -95,7 +95,9 @@ def test_selected_validator_timeout_terminates_actual_invocation(tmp_path: Path)
             audit_document(
                 pdf,
                 pdf_target=PdfTarget.UA1,
-                tools=ResolvedTools(Timeout(0.1), verapdf=validator_tool(executable)),
+                resolve_validator=lambda: ResolvedTools(
+                    Timeout(0.1), verapdf=validator_tool(executable)
+                ),
                 native_tools=NativeTools(),
             )
         )

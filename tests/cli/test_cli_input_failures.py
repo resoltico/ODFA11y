@@ -17,7 +17,7 @@ from odfa11y.cli import main
 from odfa11y.rules import registry as rules
 from tests.fixtures.native import refusing
 from tests.fixtures.pdf import register, tagged_writer, text_pdf
-from tests.fixtures.schema import cli_payload
+from tests.fixtures.schema import assert_cli_schema, cli_payload
 from tests.fixtures.writer import make_minimal_odt
 
 
@@ -85,7 +85,7 @@ def test_fifo_refuses_before_deadline(tmp_path: Path, operand: str) -> None:
     if operand == "audit":
         assert "Audit found errors or refused input (exit 2" in result.stdout
     else:
-        assert not result.stdout
+        assert "comparison" in result.stdout.lower()
     assert not diff.exists()
     assert regular.read_bytes() == before
 
@@ -112,7 +112,7 @@ def test_audit_retains_before_and_after_results_with_strongest_status(
     if output_format == "json":
         assert not output.err
         payload = cli_payload(output.out)
-        assert payload["outcome_kind"] == "execution-failure"
+        assert payload["inspection_outcome"] == "execution-failure"
         assert payload["inputs"][1]["failure"]["code"] == "io-failure"
         reports = [report for item in payload["inputs"] for report in item["reports"]]
         assert [report["subject"] for report in reports] == [str(first), str(last)]
@@ -150,7 +150,8 @@ def test_strict_gate_is_separate_from_json_report(
     output = capsys.readouterr()
     payload = cli_payload(output.out)
     assert payload["inputs"][0]["reports"][0]["summary"]["errors"] == 0
-    assert payload["outcome_kind"] == "strict-warnings"
+    assert payload["inspection_outcome"] == "strict-warnings"
+    assert assert_cli_schema(output.out)["outcome_kind"] == "strict-warnings"
     assert not output.err
 
 
@@ -173,7 +174,7 @@ def test_real_unsupported_stream_is_a_structured_audit_and_controlled_compare_fa
     assert not output.err
     assert main(["compare", str(source), str(source)]) == 3
     output = capsys.readouterr()
-    assert not output.out
+    assert "comparison" in output.out.lower()
     assert "Unsupported PDF stream decoding" in output.err
     assert "Traceback" not in output.err
     assert source.read_bytes() == before
@@ -210,12 +211,12 @@ def test_unreadable_input_continues_to_next_audit(
     assert cli_payload(output.out)["inputs"][1]["reports"][0]["subject"] == str(good)
 
 
-@pytest.mark.parametrize("command", ["run", "batch"])
+@pytest.mark.parametrize("command", [("run",), ("batch", "run")])
 def test_help_explains_profiles_and_timeout(
-    capsys: pytest.CaptureFixture[str], command: str
+    capsys: pytest.CaptureFixture[str], command: tuple[str, ...]
 ) -> None:
-    assert main([command, "--help"]) == 0
+    assert main([*command, "--help"]) == 0
     output = " ".join(capsys.readouterr().out.split())
-    assert "default: pdf" in output
+    assert "Default: pdf" in output
     assert "Include independent PDF validation for publication evidence." in output
-    assert "Seconds per native call (default: 120)" in output
+    assert "Timeout per native call. Default: 120" in output

@@ -28,6 +28,7 @@ def execute(
                 stage,
                 remediation=replace(
                     stage.remediation,
+                    intent="evidence",
                     publication=PublicationState.SEALED_CANDIDATE,
                     _destination=target / state.candidate_path.name,
                 ),

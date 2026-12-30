@@ -15,8 +15,13 @@ unused_external_dependencies = "error"
 
 [[modules]]
 path = "odfa11y"
+layer = "foundation"
+depends_on = ["odfa11y.version"]
+
+[[modules]]
+path = "odfa11y.api"
 layer = "facade"
-depends_on = ["odfa11y.application", "odfa11y.application.native", "odfa11y.application.tools", "odfa11y.batch", "odfa11y.decisions", "odfa11y.errors", "odfa11y.pdf", "odfa11y.plans", "odfa11y.progress", "odfa11y.remediate", "odfa11y.remediate.catalogue", "odfa11y.report", "odfa11y.rules", "odfa11y.run.record", "odfa11y.status", "odfa11y.targets", "odfa11y.version"]
+depends_on = ["odfa11y.application", "odfa11y.application.native", "odfa11y.application.tools", "odfa11y.batch", "odfa11y.decisions", "odfa11y.errors", "odfa11y.pdf", "odfa11y.plans", "odfa11y.progress", "odfa11y.remediate", "odfa11y.remediate.catalogue", "odfa11y.report", "odfa11y.rules", "odfa11y.run", "odfa11y.run.record", "odfa11y.status", "odfa11y.targets", "odfa11y.version"]
 
 [[modules]]
 path = "odfa11y.budget"
@@ -266,7 +271,7 @@ cannot_depend_on = ["odfa11y.run", "odfa11y.families", "odfa11y.run.**", "odfa11
 [[modules]]
 path = "odfa11y.evidence.review_sheet"
 layer = "runs"
-depends_on = ["odfa11y.evidence.redact", "odfa11y.run"]
+depends_on = ["odfa11y.evidence", "odfa11y.evidence.redact", "odfa11y.run", "odfa11y.run.record"]
 visibility = ["odfa11y.application"]
 
 [[modules]]
@@ -292,7 +297,7 @@ depends_on = ["odfa11y.application", "odfa11y.batch", "odfa11y.contracts", "odfa
 [[modules]]
 path = "odfa11y.cli"
 layer = "presentation"
-depends_on = ["odfa11y"]
+depends_on = ["odfa11y.api"]
 depends_on_external = ["wcwidth"]
 
 [[modules]]
@@ -347,8 +352,8 @@ layer = "infrastructure"
 depends_on = ["odfa11y.tool_identity", "odfa11y.tool_timeout"]
 
 [[interfaces]]
-from = ["odfa11y"]
-expose = ["AuditInput", "AuditResult", "BatchPreview", "BatchRecord", "BulkPlan", "ComparisonResult", "Crashed", "Decision", "DecisionKind", "DecisionScope", "DoctorResult", "DocumentRefusal", "ExportResult", "Fingerprint", "GateFailed", "InvalidOption", "InvocationFailure", "IoFailure", "Location", "NativeTools", "NotApplicable", "OdfA11yError", "OpenDecision", "OutcomeKind", "OutputOccupied", "OutputReceipt", "Passed", "PdfTarget", "Plan", "PlanCheck", "PlanDiff", "PlanError", "PlanHeader", "PlanResult", "PrivateValidatorReportError", "Profile", "ProgressEvent", "ProgressObserver", "PublicationState", "Refused", "RemediationResult", "Remedy", "RemedyAction", "Report", "ReviewAssessmentFailure", "ReviewAssessmentIds", "RunInterrupted", "RunOutputFailure", "RunRecord", "SarifOptions", "SealedRunInterruption", "SealedRunSyncFailure", "Skipped", "SourceBinding", "Stage", "StageResult", "Step", "StepState", "Target", "TargetPath", "ToolFailure", "ToolUnavailable", "Tools", "VerificationResult", "WarningPolicy", "WorkflowSettings", "__version__", "audit", "batch", "bulk_plan", "check_plan", "check_report_destination", "combine_statuses", "compare", "copy_example", "coverage_map", "decode_answer", "diff_plans", "doctor", "explain_rule", "export", "finalize_review", "format_plan", "invocation_failure", "load_plan", "plan", "prepare_attachment", "prepare_review", "preview_batch", "publish_output", "registered_kinds", "remediate", "render_json", "render_sarif", "run", "sarif_failure", "verify_evidence", "workflow_settings", "write_report"]
+from = ["odfa11y\\.api"]
+expose = ["WORKFLOW_OPTIONS", "ArtifactRepresentation", "AuditCheck", "AuditInput", "AuditResult", "BatchPreview", "BatchRecord", "BulkPlan", "ComparisonResult", "Crashed", "Decision", "DecisionKind", "DecisionScope", "DistributionReason", "DoctorResult", "DocumentRefusal", "ExportResult", "Failure", "FileTarget", "FindingReference", "Fingerprint", "FormattedPlan", "GateFailed", "InvalidOption", "InvocationFailure", "IoFailure", "Location", "NativeTools", "NotApplicable", "OdfA11yError", "OpenDecision", "OutcomeKind", "OutputOccupied", "OutputReceipt", "Passed", "PdfTarget", "Plan", "PlanCheck", "PlanDiff", "PlanError", "PlanHeader", "PlanResult", "PrivateValidatorReportError", "Profile", "ProgressEvent", "ProgressObserver", "PublicationState", "QuestionArtifact", "ReadinessReason", "Refused", "RemediationResult", "Remedy", "RemedyAction", "Report", "ReviewAssessmentFailure", "ReviewAssessmentIds", "ReviewQuestion", "ReviewReadiness", "ReviewStage", "RunInterrupted", "RunOutputFailure", "RunRecord", "SarifRequest", "SealedRunCleanupFailure", "SealedRunInterruption", "SealedRunOutputError", "SealedRunSyncFailure", "SettingApplicability", "Skipped", "SourceBinding", "Stage", "StageCompletion", "StageGate", "StageResult", "Step", "StepState", "Target", "TargetPath", "ToolFailure", "ToolUnavailable", "Tools", "TraceReference", "VerificationResult", "WarningPolicy", "WorkflowOption", "WorkflowSettings", "__version__", "audit", "batch", "bulk_plan", "check_plan", "compare", "copy_example", "coverage_map", "decode_answer", "diff_plans", "doctor", "explain_rule", "export", "finalize_review", "format_plan", "invocation_failure", "load_plan", "plan", "prepare_attachment", "prepare_review", "preview_batch", "preview_remediation", "publish_remediation", "registered_kinds", "run", "verify_evidence", "workflow_settings"]
 
 [[interfaces]]
 from = ["odfa11y\\.families"]

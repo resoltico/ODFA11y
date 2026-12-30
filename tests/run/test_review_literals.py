@@ -11,14 +11,17 @@ from urllib.parse import unquote, urlsplit
 import pytest
 from lxml import html
 
-from odfa11y import Plan, Profile, ToolFailure, run, verify_evidence
+from odfa11y.api import Plan, Profile, ToolFailure, run, verify_evidence
+from odfa11y.errors import Remedy, RemedyAction
 from odfa11y.evidence.manifest import inspect_bundle
 from odfa11y.evidence.redact import Redactor
 from odfa11y.evidence.review_sheet import render_review
-from odfa11y.run.ledger import ArtifactEntry, ArtifactRole
-from odfa11y.run.record import Trace
-from odfa11y.run.review_plan import project_review
+from odfa11y.progress import Stage
+from odfa11y.run.ledger import ArtifactEntry, ArtifactRole, FindingObservation
+from odfa11y.run.record import FindingReference, Trace
+from odfa11y.run.review_plan import Advisory, ReviewFinding, project_review
 from odfa11y.run.verification import read_run
+from odfa11y.status import Crashed
 from tests.evidence.test_detached_review import rewrite_manifest
 from tests.fixtures.native import native_fakes, validation_result
 from tests.fixtures.writer import make_minimal_odt
@@ -66,8 +69,8 @@ def test_review_artifact_links_follow_admitted_roles_and_escape_components(tmp_p
         "Candidate audit did not pass its automated gate."
     ]
     assert document.xpath('//*[@id="stage-validate-pdf"]/td/text()')[:2] == [
-        "skipped",
-        "unmeasured",
+        "Skipped",
+        "Unmeasured",
     ]
     assert document.xpath('//*[@id="stage-validate-pdf"]//bdi/text()') == [
         "The selected profile does not require this stage."
@@ -124,6 +127,83 @@ def test_review_redacts_tool_failures_before_html_escaping(tmp_path, private_pat
     assert verify_evidence(bundle).integrity == "passed"
 
 
+def test_review_does_not_rewrite_escaped_markup_during_sealing(tmp_path) -> None:
+    source = make_minimal_odt(
+        tmp_path / "source.odt", title=str(tmp_path / "nested" / "example.txt")
+    )
+    bundle = tmp_path / "bundle"
+    run(source, Plan.for_source(source), bundle, profile=Profile.SOURCE)
+    document = html.parse(str(bundle / "REVIEW.html"))
+    assert not document.xpath("//path")
+    text = document.xpath('string(//*[@id="source.title-context"]/bdi)')
+    assert "<source>/nested/example.txt" in text
+    assert str(tmp_path) not in text
+    assert verify_evidence(bundle).integrity == "passed"
+
+
+def test_review_rendering_failure_cannot_seal_evidence(tmp_path, monkeypatch) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    bundle = tmp_path / "bundle"
+
+    def failed(*_args):
+        message = "Synthetic renderer failure"
+        raise RuntimeError(message)
+
+    application = import_module("odfa11y.application.run")
+    monkeypatch.setattr(application, "render_review", failed)
+    with pytest.raises(RuntimeError, match="Synthetic renderer failure"):
+        run(source, Plan.for_source(source), bundle, profile=Profile.SOURCE)
+    assert not bundle.exists()
+    assert sorted(tmp_path.iterdir()) == [source]
+
+
+def test_sealed_stage_failures_use_the_portable_action_inventory(tmp_path) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    calls = 0
+
+    def failed(*_args):
+        nonlocal calls
+        message = "Synthetic renderer failure"
+        calls += 1
+        action = RemedyAction.CHOOSE_BATCH_ROOT if calls == 1 else RemedyAction.INSTALL_TOOL
+        raise ToolFailure(message, remedy=Remedy(action))
+
+    bundle = tmp_path / "bundle"
+    record = run(
+        source, Plan.for_source(source), bundle, native_tools=replace(native_fakes(), export=failed)
+    )
+    live = {}
+    for stage in record.stages:
+        if isinstance(stage.outcome, Crashed):
+            remedy = stage.outcome.failure.remedy
+            assert remedy is not None
+            live[stage.name] = remedy.action
+    assert live == {"export-source": "choose-batch-root", "export-remediated": "install-tool"}
+    ledger = bundle / "run.json"
+    wire = json.loads(ledger.read_bytes())
+    failures = {
+        row["name"]: row["outcome"]["failure"]
+        for row in wire["stages"]
+        if row["outcome"]["kind"] == "crashed"
+    }
+    assert failures["export-source"]["remedy"] is None
+    assert failures["export-source"]["message"] == "Synthetic renderer failure"
+    assert failures["export-remediated"]["remedy"]["action"] == "install-tool"
+    assert verify_evidence(bundle).completeness == "passed"
+
+    failures["export-source"]["remedy"] = {
+        "action": "choose-batch-root",
+        "target": None,
+        "detail": None,
+    }
+    ledger.write_text(json.dumps(wire), encoding="utf-8")
+    rewrite_manifest(bundle)
+    verification = verify_evidence(bundle)
+    assert verification.integrity == "passed"
+    assert verification.run_format == "failed"
+    assert verification.completeness == "unmeasured"
+
+
 @pytest.mark.parametrize("compliant", [True, False])
 def test_review_records_the_validator_gate_independently_of_completion(tmp_path, compliant) -> None:
     source = make_minimal_odt(tmp_path / "source.odt")
@@ -132,7 +212,7 @@ def test_review_records_the_validator_gate_independently_of_completion(tmp_path,
     run(source, Plan.for_source(source), bundle, profile=Profile.PRODUCTION, native_tools=native)
     document = html.parse(str(bundle / "REVIEW.html"))
     row = document.xpath('//*[@id="stage-validate-pdf"]/td')
-    assert [item.text for item in row[:2]] == ["completed", "passed" if compliant else "failed"]
+    assert [item.text for item in row[:2]] == ["Completed", "Accepted" if compliant else "Blocked"]
     assert ("PDF/UA conformance was not established" in row[2].text_content()) is not compliant
     assert document.xpath('//*[@id="artifacts"]//a[@href="verapdf.xml"]')
     assert document.xpath('//*[@id="artifacts"]//a[@href="remediated.pdf"]')
@@ -178,3 +258,44 @@ def test_mismatched_trace_is_blocking_and_inconsistent_ledgers_are_refused(
     assert verification.integrity == verification.run_format == "passed"
     assert verification.completeness == "failed"
     assert "trace mismatches disagree" in verification.problems[0]
+
+
+@pytest.mark.parametrize("count", [1000, 4000])
+def test_review_walks_large_finding_inventories_once_with_direct_links(tmp_path, count) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    bundle = tmp_path / "bundle"
+    run(source, Plan.for_source(source), bundle, profile=Profile.SOURCE)
+    manifest, problems = inspect_bundle(bundle)
+    assert manifest is not None
+    assert not problems
+    projection = project_review(read_run(bundle, manifest), manifest.files.keys())
+    stage = Stage.AUDIT_REMEDIATED
+    warning = FindingObservation("LINK001", "Check the visible link.", None, {})
+    refs = [FindingReference(stage, position, "LINK001") for position in range(1, count + 1)]
+    visits = 0
+
+    class TrackedFindings(tuple[ReviewFinding, ...]):
+        def __iter__(self):
+            nonlocal visits
+            for value in super().__iter__():
+                visits += 1
+                yield value
+
+    projected = replace(
+        projection,
+        findings=TrackedFindings(ReviewFinding(ref, warning) for ref in refs),
+        advisories=tuple(
+            Advisory(ref.id, "candidate", "LINK001", stage, ref.position) for ref in refs
+        ),
+        admissible_advisories=frozenset(ref.id for ref in refs),
+    )
+    document = html.fromstring(render_review(projected, Redactor(())))
+    assert visits == count
+    expected = [f"audit-remediated.{position}.LINK001" for position in range(1, count + 1)]
+    assert (
+        document.xpath('//*[@id="checklist"]//li[starts-with(@id, "audit-remediated.")]/@id')
+        == expected
+    )
+    assert document.xpath(
+        '//*[@id="checklist"]//a[starts-with(@href, "#finding-audit-remediated.")]/@href'
+    ) == [f"#finding-{item}" for item in expected]

@@ -16,6 +16,7 @@ import pytest
 
 import odfa11y
 from odfa11y import __version__
+from odfa11y.errors import OutputOccupied
 from tests.fixtures.paths import REPOSITORY
 from tools import check_release as release_checks
 from tools import release_artifacts, source_inventory
@@ -331,7 +332,7 @@ def test_notes_destination_cannot_alias_any_release_input(
     except (OSError, NotImplementedError) as error:
         pytest.skip(str(error))
     original_output = output.read_bytes()
-    with pytest.raises(odfa11y.OutputOccupied, match="must differ"):
+    with pytest.raises(OutputOccupied, match="must differ"):
         check_release(
             f"v{PROJECT['version']}",
             artifacts,
@@ -471,7 +472,7 @@ def test_invalid_standalone_notes_destination_refuses_before_qualification(
         pytest.fail("invalid output should be refused before qualification")
 
     monkeypatch.setattr(release_checks, "qualify", qualify)
-    with pytest.raises(odfa11y.OutputOccupied, match="regular file"):
+    with pytest.raises(OutputOccupied, match="regular file"):
         check_release(None, directory, notes_output=target, qualify_build=True)
     assert target.is_dir()
 
@@ -527,7 +528,7 @@ def test_draft_bundle_refuses_an_existing_destination(
                 pytest.skip(str(error))
             original_link = bundle.readlink()
     monkeypatch.setattr(release_checks, "qualify", lambda *args, **kwargs: None)
-    with pytest.raises(odfa11y.OutputOccupied, match="fresh output directory"):
+    with pytest.raises(OutputOccupied, match="fresh output directory"):
         check_release(None, directory, qualify_build=True, draft_bundle=bundle)
     assert artifact.read_bytes() == original
     if collision == "directory":

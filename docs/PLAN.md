@@ -23,7 +23,7 @@ from the same checkout or distribution. In an immutable release, use the schema 
 matching repository tag. The [v0.9.0 schema](https://github.com/resoltico/ODFA11y/blob/v0.9.0/src/odfa11y/schemas/plan-file.schema.json)
 describes the retired version 1 grammar.
 
-`remediate --dry-run` returns an in-memory candidate preview, resolved/remaining findings,
+`remediate preview` returns an in-memory candidate preview, resolved/remaining findings,
 unanswered blocks, all outcomes and schema assurance. A requested edit can succeed while
 related findings remain; inspect the prediction. See the [worked example](WALKTHROUGH.md).
 `run --plan` consumes the same plan; `compare --plan` uses its fidelity policy.

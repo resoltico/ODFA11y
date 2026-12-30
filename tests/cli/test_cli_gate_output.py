@@ -46,7 +46,7 @@ def test_partial_audit_ends_with_execution_failure(
     output = capsys.readouterr()
     assert "Findings: 0 error(s)" in output.out
     assert "One or more requested audits could not complete (exit 3)" in output.out
-    assert "Cannot audit" in output.err
+    assert "missing.odt" in output.err
 
 
 @pytest.mark.parametrize("output_format", ["text", "json"])
@@ -85,7 +85,7 @@ def test_production_warning_failure_preserves_findings_and_schema(
     else:
         assert "Profile: production" in output.out
         assert "Run exit 1" in output.out
-        assert "audit-remediated: gate-failed" in output.out
+        assert "Candidate audit. Completion: Completed. Gate: Blocked." in output.out
         assert rules.LINK001.id in (evidence / "REVIEW.html").read_text()
         assert "REVIEW.html" in output.out
     assert not output.err
@@ -146,9 +146,10 @@ def test_pipeline_failure_shows_source_findings_and_safe_tool_details(
     monkeypatch.setattr(cli_pipeline.api, "run", lambda *_args, **_kwargs: data)
     assert main(["run", "source.odt", "--plan", str(config), "--output-dir", "evidence"]) == 3
     text = capsys.readouterr().out
-    assert "audit-source: observed; Errors recorded: 0. Warnings recorded: 1." in text
+    assert "Source audit. Completion: Completed. Gate: Unmeasured." in text
+    assert "Warnings recorded: 1." in text
     assert "Run exit 3" in text
-    assert "native tool failed" in text
+    assert "native tool failed" in " ".join(text.split())
     assert "\x1b" not in text
     assert "\nCommand: completed" not in text
 
@@ -177,7 +178,9 @@ def test_run_refusal_renders_structured_problems_and_embedding_remedy(tmp_path, 
     output = capsys.readouterr().out
     assert "External chart\\x1b[31m" in output
     assert "Embed the reviewed dependency" in output
-    assert "Next: embed chart.png for Chart in the source application." in output
+    assert "Next: Embed the named rendering resource" in output
+    assert "Target: Chart" in output
+    assert "chart.png" in output
     assert "\x1b" not in output
 
 
@@ -190,6 +193,7 @@ def test_batch_preparation_error_renders_every_problem_and_plan_remedy(tmp_path,
     assert (
         main([
             "batch",
+            "run",
             str(batch_file),
             "--output-dir",
             str(tmp_path / "out"),
@@ -201,7 +205,7 @@ def test_batch_preparation_error_renders_every_problem_and_plan_remedy(tmp_path,
     output = capsys.readouterr().out
     assert "first_unknown" in output
     assert "second_unknown" in output
-    assert "Next: generate a fresh plan for this source and review its answers." in output
+    assert "Next: Generate a fresh plan" in output
     summary = json.loads((tmp_path / "out/batch.json").read_text())
     problems = "\n".join(summary["items"][0]["error"]["problems"])
     assert "first_unknown" in problems
@@ -210,7 +214,7 @@ def test_batch_preparation_error_renders_every_problem_and_plan_remedy(tmp_path,
 
 @pytest.mark.parametrize(
     ("error_type", "outcome_kind", "stage_status"),
-    [(DocumentRefusal, 2, "refused"), (ToolFailure, 3, "crashed")],
+    [(DocumentRefusal, 2, "Refused"), (ToolFailure, 3, "Execution failed")],
 )
 def test_completed_batch_runs_render_stage_reasons_and_remedies(
     tmp_path, capsys, error_type, outcome_kind, stage_status
@@ -232,23 +236,25 @@ def test_completed_batch_runs_render_stage_reasons_and_remedies(
     target = tmp_path / "out"
     assert (
         main(
-            ["batch", str(batch_file), "--output-dir", str(target)],
+            ["batch", "run", str(batch_file), "--output-dir", str(target)],
             native_tools=replace(native_fakes(), export=fail),
         )
         == outcome_kind
     )
     output = capsys.readouterr().out
     assert output.count(f"Batch failed (exit {outcome_kind}).") == 1
-    assert "Gate:" not in output
+    assert "Gate: Unmeasured." in output
     assert "\x1b" not in output
     for identity in ("one", "two"):
         item_text = output.split(f"- {identity}: ", 1)[1]
         if identity == "one":
             item_text = item_text.split("- two: ", 1)[0]
-        assert f"export-source: {stage_status}; Rendering resource is external" in item_text
-        assert f"export-remediated: {stage_status}; Rendering resource is external" in item_text
+        item_text = " ".join(item_text.split())
+        for stage_name in ("Source PDF export", "Candidate PDF export"):
+            assert f"{stage_name}. Completion: {stage_status}. Gate: Unmeasured." in item_text
+        assert item_text.count("Rendering resource is external") == 2
         assert item_text.count("Embed the reviewed dependency\\x1b[31m") == 2
-        assert item_text.count("Next: embed chart.png for Chart in the source application.") == 2
+        assert item_text.count("Next: Embed the named rendering resource") == 2
     summary = json.loads((target / "batch.json").read_text())
     for item in summary["items"]:
         assert set(item) == {"id", "error", "evidence", "failed_stage", "outcome_kind", "status"}

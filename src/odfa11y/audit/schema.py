@@ -51,9 +51,15 @@ def audit_schema(document: OdfDocument, report: Report, measurement: SchemaMeasu
         location = (
             storage_location(document, part) if part is not None else Location("package", member)
         )
+        version = summary.version
+        message = (
+            f"The document does not validate against the ODF {version} schema."
+            if location.member is None
+            else f"The member {location.member} does not validate against the ODF {version} schema."
+        )
         report.raise_(
             rules.SCHEMA001,
-            f"The {location.path} does not validate against the ODF {summary.version} schema.",
+            message,
             location=location,
             details={
                 "count": len(violations),

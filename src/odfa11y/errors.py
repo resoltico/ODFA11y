@@ -11,9 +11,22 @@ from odfa11y.outcomes import OutcomeKind
 class RemedyAction(StrEnum):
     """Actions a caller can present to recover from a refused operation."""
 
+    CREATE_PLAN = "create-plan"
     REGENERATE_PLAN = "regenerate-plan"
     REBIND_PLAN = "rebind-plan"
     CHOOSE_OUTPUT = "choose-output"
+    CHOOSE_DISTINCT_FILE = "choose-distinct-file"
+    CHOOSE_EMPTY_DIRECTORY = "choose-empty-directory"
+    CHOOSE_BATCH_ROOT = "choose-batch-root"
+    REPLACE_REGULAR_FILE = "replace-regular-file"
+    RESOLVE_RUN_BLOCKER = "resolve-run-blocker"
+    RUN_PRODUCTION = "run-production"
+    COMPLETE_PRODUCTION = "complete-production"
+    PREPARE_REVIEW = "prepare-review"
+    REGENERATE_EVIDENCE = "regenerate-evidence"
+    REPAIR_REVIEW = "repair-review"
+    REPAIR_ATTACHMENT = "repair-attachment"
+    RESOLVE_REJECTED_REVIEW = "resolve-rejected-review"
     VERIFY_OUTPUT = "verify-output"
     RESUME_BATCH = "resume-batch"
     INSTALL_TOOL = "install-tool"
@@ -23,9 +36,30 @@ class RemedyAction(StrEnum):
     @property
     def meaning(self) -> str:
         return {
+            self.CREATE_PLAN: "Create a source-bound plan and review its questions.",
             self.REGENERATE_PLAN: "Generate a fresh plan for the source and review its answers.",
             self.REBIND_PLAN: "Create a newly bound plan and review answers that no longer match.",
             self.CHOOSE_OUTPUT: "Choose an available output destination.",
+            self.CHOOSE_DISTINCT_FILE: "Choose a destination distinct from the input.",
+            self.CHOOSE_EMPTY_DIRECTORY: "Choose an absent or empty output directory.",
+            self.CHOOSE_BATCH_ROOT: "Choose a new batch output directory.",
+            self.REPLACE_REGULAR_FILE: "Choose a new file or explicitly replace this regular file.",
+            self.RESOLVE_RUN_BLOCKER: (
+                "Resolve the recorded blocker and run again into a fresh evidence directory."
+            ),
+            self.RUN_PRODUCTION: "Run with the production profile into a fresh evidence directory.",
+            self.COMPLETE_PRODUCTION: (
+                "Complete the missing production stages in a fresh evidence directory."
+            ),
+            self.PREPARE_REVIEW: "Prepare a detached review for the exact candidate.",
+            self.REGENERATE_EVIDENCE: (
+                "Verify and regenerate the bundle before creating detached records."
+            ),
+            self.REPAIR_REVIEW: "Prepare and finalize a review for the verified bundle.",
+            self.REPAIR_ATTACHMENT: "Check the attachment declaration and report. Verify again.",
+            self.RESOLVE_REJECTED_REVIEW: (
+                "Resolve the recorded review blocker before another decision."
+            ),
             self.VERIFY_OUTPUT: "Verify the committed output before retrying.",
             self.RESUME_BATCH: "Resume the matching batch using the original inputs and options.",
             self.INSTALL_TOOL: "Install or select the required native tool.",

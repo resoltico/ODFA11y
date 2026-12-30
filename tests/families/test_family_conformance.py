@@ -9,7 +9,7 @@ lazy from pathlib import Path
 import pytest
 from lxml import etree
 
-from odfa11y.application.remediate import remediate
+from odfa11y.api import FileTarget, preview_remediation, publish_remediation
 from odfa11y.audit import audit_odf, prepare_plan
 from odfa11y.decisions import Decision, decode_answer
 from odfa11y.errors import PackageError, PlanError
@@ -44,7 +44,7 @@ def test_family_question_roundtrip_preservation_and_rebinding(tmp_path: Path, fi
     before = _xml_outside_document_title(document)
     plan = reviewed_title_plan(source)
     destination = tmp_path / ("reviewed" + source.suffix)
-    result = remediate(source, destination, plan)
+    result = publish_remediation(source, plan, output=FileTarget(destination))
     assert result.published, result.as_dict()
     assert result.changed
     assert result.outcome_kind == "passed"
@@ -54,9 +54,9 @@ def test_family_question_roundtrip_preservation_and_rebinding(tmp_path: Path, fi
     assert source.read_bytes() == original_bytes
     second = tmp_path / ("second" + source.suffix)
     with pytest.raises(PlanError, match="digest mismatch"):
-        remediate(destination, second, plan)
+        publish_remediation(destination, plan, output=FileTarget(second))
     assert not second.exists()
-    reapplied = remediate(destination, second, fresh_plan(destination))
+    reapplied = publish_remediation(destination, fresh_plan(destination), output=FileTarget(second))
     assert reapplied.published
     assert not reapplied.changed
     assert not reapplied.violations
@@ -80,7 +80,7 @@ def test_family_question_roundtrip_preservation_and_rebinding(tmp_path: Path, fi
     )
     invalid = Plan(Plan.for_source(source).header, (decision,))
     with pytest.raises(PlanError, match="does not apply"):
-        remediate(source, tmp_path / "foreign", invalid)
+        publish_remediation(source, invalid, output=FileTarget(tmp_path / "foreign"))
     assert not (tmp_path / "foreign").exists()
 
 
@@ -114,11 +114,19 @@ def test_preview_and_publication_return_all_outcomes(
     destination = tmp_path / "out.odt"
     if failing_target:
         with pytest.raises(PlanError, match="exactly one"):
-            remediate(source, destination, plan, dry_run=dry_run)
+            (
+                preview_remediation(source, plan)
+                if dry_run
+                else publish_remediation(source, plan, output=FileTarget(destination))
+            )
         assert source.read_bytes() == before
         assert not destination.exists()
         return
-    result = remediate(source, destination, plan, dry_run=dry_run)
+    result = (
+        preview_remediation(source, plan)
+        if dry_run
+        else publish_remediation(source, plan, output=FileTarget(destination))
+    )
     assert result.published is not dry_run
     assert result.outcome_kind == "passed"
     assert destination.exists() is result.published
@@ -152,12 +160,12 @@ def test_sheet_and_graphic_questions_compose_and_rebind(tmp_path: Path) -> None:
     plan = Plan.for_source(source, decisions)
     plan = parse_tables(plan.as_dict(), registered_kinds())
     first, second = tmp_path / "first.ods", tmp_path / "second.ods"
-    result = remediate(source, first, plan)
+    result = publish_remediation(source, plan, output=FileTarget(first))
     assert result.published, result.as_dict()
     assert not {rules.SHEET002.id, rules.GRAPHIC001.id} & {
         f.rule_id for f in audit_odf(first).findings
     }
-    result = remediate(first, second, fresh_plan(first))
+    result = publish_remediation(first, fresh_plan(first), output=FileTarget(second))
     assert result.published, result.as_dict()
     assert not result.changed
 
@@ -235,7 +243,11 @@ def test_bound_plan_refuses_signed_packages_for_every_family(
     plan = Plan.for_source(source)
     destination = tmp_path / ("refused" + source.suffix)
     with pytest.raises(PackageError, match="Protected"):
-        remediate(source, destination, plan, dry_run=dry_run)
+        (
+            preview_remediation(source, plan)
+            if dry_run
+            else publish_remediation(source, plan, output=FileTarget(destination))
+        )
     assert source.read_bytes() == before
     assert not destination.exists()
 

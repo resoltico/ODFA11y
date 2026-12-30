@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-import odfa11y as api
+from odfa11y import api
 from odfa11y.cli import main
 from odfa11y.odf import OdfDocument, PackageStorage, validate
 from odfa11y.progress import Stage
@@ -60,7 +60,6 @@ def test_retained_schema_warning_follows_candidate_warning_policy(
             "source",
             "--warning-policy",
             policy,
-            "--quiet",
         ])
         == expected
     )
@@ -74,6 +73,9 @@ def test_retained_schema_warning_follows_candidate_warning_policy(
     assert standalone_result.outcome_kind is api.OutcomeKind.STRICT_WARNINGS
     (report,) = standalone_result.reports
     (standalone,) = [f for f in report.findings if f.rule_id == "SCHEMA001"]
+    assert (
+        standalone.message == "The member content.xml does not validate against the ODF 1.4 schema."
+    )
     ledger = json.loads((bundle / "run.json").read_text())
     [reported] = [
         item
@@ -81,6 +83,7 @@ def test_retained_schema_warning_follows_candidate_warning_policy(
         if item["rule_id"] == "SCHEMA001"
     ]
     assert reported["details"] == standalone.details
+    assert reported["message"] == standalone.message
     assert reported["details"]["count"] == validate(OdfDocument.open(candidate)).count == 1
     check = api.verify_evidence(bundle)
     assert check.completeness == "passed"

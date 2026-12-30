@@ -31,6 +31,14 @@ class Profile(StrEnum):
     PRODUCTION = "production"
 
     @property
+    def label(self) -> str:
+        return {
+            self.SOURCE: "Source profile",
+            self.PDF: "PDF profile",
+            self.PRODUCTION: "Production profile",
+        }[self]
+
+    @property
     def level(self) -> int:
         return tuple(type(self)).index(self)
 
@@ -87,6 +95,74 @@ class WarningPolicy(StrEnum):
     @property
     def strict(self) -> bool:
         return self is self.STRICT
+
+
+class StageCompletion(StrEnum):
+    """Whether the stage executed, independent of its acceptance decision."""
+
+    COMPLETED = "completed"
+    REFUSED = "refused"
+    CRASHED = "crashed"
+    SKIPPED = "skipped"
+    NOT_APPLICABLE = "not-applicable"
+
+    @property
+    def meaning(self) -> str:
+        return {
+            self.COMPLETED: "The stage completed and its acceptance can be considered.",
+            self.REFUSED: "A prerequisite or workflow guard prevented stage execution.",
+            self.CRASHED: "An execution failure prevented stage completion.",
+            self.SKIPPED: "The selected run did not execute this stage.",
+            self.NOT_APPLICABLE: "The document has no applicable capability for this stage.",
+        }[self]
+
+    @property
+    def label(self) -> str:
+        return {
+            self.COMPLETED: "Completed",
+            self.REFUSED: "Refused",
+            self.CRASHED: "Execution failed",
+            self.SKIPPED: "Skipped",
+            self.NOT_APPLICABLE: "Inapplicable",
+        }[self]
+
+    @classmethod
+    def failed(cls, outcome: OutcomeKind) -> StageCompletion:
+        return cls.CRASHED if outcome is OutcomeKind.EXECUTION_FAILURE else cls.REFUSED
+
+
+class StageGate(StrEnum):
+    """Acceptance of the completed stage's observations."""
+
+    ACCEPTED = "accepted"
+    BLOCKED = "blocked"
+    UNMEASURED = "unmeasured"
+
+    @property
+    def meaning(self) -> str:
+        return {
+            self.ACCEPTED: "The stage satisfied its automated acceptance rule.",
+            self.BLOCKED: "The stage observations did not satisfy automatic acceptance.",
+            self.UNMEASURED: "The stage makes no acceptance determination.",
+        }[self]
+
+    @property
+    def label(self) -> str:
+        return {
+            self.ACCEPTED: "Accepted",
+            self.BLOCKED: "Blocked",
+            self.UNMEASURED: "Unmeasured",
+        }[self]
+
+    @classmethod
+    def for_stage(cls, name: Stage, completion: StageCompletion, *, blocked: bool) -> StageGate:
+        if completion is not StageCompletion.COMPLETED:
+            return cls.UNMEASURED
+        if blocked:
+            return cls.BLOCKED
+        if name is Stage.AUDIT_SOURCE:
+            return cls.UNMEASURED
+        return cls.ACCEPTED
 
 
 class GateReport(Protocol):

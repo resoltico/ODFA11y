@@ -5,7 +5,7 @@ lazy from pathlib import Path
 
 import pytest
 
-from odfa11y import DocumentRefusal, PlanError, RemedyAction
+from odfa11y.api import DocumentRefusal, PlanError, RemedyAction
 from odfa11y.application.export import export_document
 from odfa11y.cli import main
 from odfa11y.plans.codec import parse_tables
@@ -35,7 +35,18 @@ def test_corrupt_source_is_refused_by_audit_and_remediate(tmp_path: Path) -> Non
     plan.write_text(plan_header(source))
     assert main(["--json", "audit", str(source)]) == 2
     destination = tmp_path / "candidate.odt"
-    assert main(["remediate", str(source), str(destination), "--plan", str(plan)]) == 2
+    assert (
+        main([
+            "remediate",
+            "publish",
+            str(source),
+            "--output",
+            str(destination),
+            "--plan",
+            str(plan),
+        ])
+        == 2
+    )
     assert not destination.exists()
 
 

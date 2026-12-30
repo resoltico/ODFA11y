@@ -28,7 +28,6 @@ def test_core_dispatch_uses_content_and_applies_odf_schema(
         audit_document(
             odf,
             schema=True,
-            tools=ResolvedTools(Timeout(Timeout.DEFAULT)),
             native_tools=native_fakes(),
         )
     )
@@ -48,7 +47,6 @@ def test_core_builtin_pdf_does_not_require_validator(tmp_path: Path) -> None:
         audit_document(
             source,
             schema=True,
-            tools=ResolvedTools(Timeout(Timeout.DEFAULT)),
             native_tools=native_fakes(),
         )
     )
@@ -84,7 +82,9 @@ def test_core_retains_completed_pdf_report_when_validator_execution_fails(
             audit_document(
                 source,
                 pdf_target=PdfTarget.UA1,
-                tools=ResolvedTools(Timeout(Timeout.DEFAULT), verapdf=validator_tool()),
+                resolve_validator=lambda: ResolvedTools(
+                    Timeout(Timeout.DEFAULT), verapdf=validator_tool()
+                ),
                 native_tools=native_tools,
             )
         )
@@ -106,7 +106,9 @@ def test_core_progress_contains_no_source_path_or_document_values(
         audit_document(
             source,
             pdf_target=PdfTarget.UA1,
-            tools=ResolvedTools(Timeout(Timeout.DEFAULT), verapdf=validator_tool()),
+            resolve_validator=lambda: ResolvedTools(
+                Timeout(Timeout.DEFAULT), verapdf=validator_tool()
+            ),
             on_progress=lambda event: events.append((event.step, event.state)),
             native_tools=native_tools,
         )
@@ -114,6 +116,6 @@ def test_core_progress_contains_no_source_path_or_document_values(
     assert events == [
         ("audit-document", "running"),
         ("validate-pdf", "running"),
-        ("validate-pdf", "passed"),
-        ("audit-document", "passed"),
+        ("validate-pdf", "completed"),
+        ("audit-document", "completed"),
     ]

@@ -43,7 +43,7 @@ def test_audit_has_one_result_contract_for_single_and_multiple_inputs(
     second = make_minimal_odt(tmp_path / "b.odt")
     assert main(["--json", "audit", str(first)]) == 0
     one = cli_payload(capsys.readouterr().out)
-    assert one["schema_version"] == 2
+    assert one["schema_version"] == 3
     assert len(one["inputs"]) == 1
     report = one["inputs"][0]["reports"][0]
     assert report["kind"] == "odf"
@@ -116,9 +116,11 @@ def test_missing_verapdf_is_a_tool_failure_without_a_fake_finding(
     ]
     assert main(arguments) == 3
     payload = assert_cli_schema(capsys.readouterr().out)
-    assert payload["kind"] == "invocation-error"
-    assert payload["failure"]["code"] == "tool-unavailable"
-    assert "inputs" not in payload
+    assert payload["kind"] == "result"
+    (item,) = payload["payload"]["inputs"]
+    assert item["failure"]["code"] == "tool-unavailable"
+    assert item["reports"][0]["kind"] == "pdf"
+    assert item["observations"][0]["state"] == "failed"
     assert main([*arguments, "--strict"]) == 3
 
 
@@ -131,21 +133,21 @@ def test_template_prints_a_loadable_commented_configuration(
     assert '[decisions."graphic.alternative"."content/frame[name=Logo]"]' in output
 
 
-def test_remediate_reports_each_outcome_and_dry_run_writes_nothing(
+def test_remediate_previews_then_explicitly_publishes_the_same_edits(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = make_minimal_odt(tmp_path / "a.odt", features={"with_plain_email": True})
     destination = tmp_path / "out.odt"
-    arguments = ["remediate", str(source), str(destination), "--plan", str(config(tmp_path))]
-    assert main([*arguments, "--dry-run"]) == 0
+    arguments = [str(source), "--plan", str(config(tmp_path))]
+    assert main(["remediate", "preview", *arguments]) == 0
     dry = capsys.readouterr().out
-    assert dry.startswith("Preview. Nothing written.")
-    assert "proposed document.metadata" in dry
-    assert "- applied" not in dry
+    assert "preview" in dry.splitlines()[0].lower()
+    assert "was not published" in dry
+    assert "- applied document.metadata" in dry
     assert not destination.exists()
-    assert main(arguments) == 0
+    assert main(["remediate", "publish", *arguments, "--output", str(destination)]) == 0
     output = capsys.readouterr().out
-    assert f"Wrote: {destination}" in output.replace("\n", "")
+    assert f"Output: {destination}" in output.replace("\n", "")
     assert "applied document.metadata [title]" in output
     assert "Schema: passed; ODF 1.4; 0 before, 0 after, 0 new" in output
     assert destination.is_file()
@@ -157,12 +159,12 @@ def test_remediate_json_output_is_structured(
     source = make_minimal_odt(tmp_path / "a.odt")
     arguments = [
         "remediate",
+        "preview",
         str(source),
-        str(tmp_path / "o.odt"),
         "--plan",
         str(config(tmp_path)),
     ]
-    assert main(["--json", *arguments, "--dry-run"]) == 0
+    assert main(["--json", *arguments]) == 0
     data = cli_payload(capsys.readouterr().out)
     assert data["publication"] == "preview"
     assert data["decisions"][0]["kind_id"] == "document.metadata"
@@ -182,7 +184,18 @@ def test_invalid_target_bindings_return_plan_error_with_exit_4(
         ),
     )
     destination = tmp_path / "out.odt"
-    assert main(["remediate", str(source), str(destination), "--plan", str(bad)]) == 4
+    assert (
+        main([
+            "remediate",
+            "publish",
+            str(source),
+            "--output",
+            str(destination),
+            "--plan",
+            str(bad),
+        ])
+        == 4
+    )
     assert "must resolve to exactly one source element" in capsys.readouterr().err
     assert not destination.exists()
 
@@ -192,7 +205,7 @@ def test_invalid_configuration_is_reported_on_stderr(
 ) -> None:
     source = make_minimal_odt(tmp_path / "a.odt")
     invalid = config(tmp_path, '[decisions."document.metadata"]\nlanguage = 7\n')
-    assert main(["remediate", str(source), str(tmp_path / "o.odt"), "--plan", str(invalid)]) == 4
+    assert main(["remediate", "preview", str(source), "--plan", str(invalid)]) == 4
     error = capsys.readouterr().err
     assert "document.metadata.language" in error
     assert "requires a string" in error
@@ -201,7 +214,12 @@ def test_invalid_configuration_is_reported_on_stderr(
 
 def test_removed_flags_and_commands_are_rejected() -> None:
     for arguments in (
-        ["remediate", "a", "b", "--plan", "c", "--title", "x"],
+        ["remediate", "a", "b", "--plan", "c", "--dry-run"],
+        ["remediate", "preview", "a", "--plan", "c", "--replace"],
+        ["remediate", "preview", "a", "--plan", "c", "--output", "b"],
+        ["remediate", "publish", "a", "b", "--plan", "c"],
+        ["batch", "sample.toml", "--dry-run"],
+        ["batch", "sample.toml", "--output-dir", "folder"],
         ["normalize-spacing", "a", "b"],
         ["check-evidence", "a"],
         ["styles", "a"],
@@ -280,5 +298,5 @@ def test_verapdf_flag_does_not_swallow_the_next_argument(
     tagged_writer().write(pdf)
     assert main(["--json", "audit", "--pdf-target", "ua1", str(pdf)]) == 3
     payload = assert_cli_schema(capsys.readouterr().out)
-    assert payload["kind"] == "invocation-error"
-    assert payload["failure"]["code"] == "tool-unavailable"
+    assert payload["kind"] == "result"
+    assert payload["payload"]["inputs"][0]["failure"]["code"] == "tool-unavailable"

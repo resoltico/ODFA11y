@@ -7,7 +7,7 @@ lazy from pathlib import Path
 import pytest
 from pypdf import PdfReader
 
-from odfa11y import plan, remediate
+from odfa11y.api import FileTarget, plan, publish_remediation
 from odfa11y.application.export import export_document
 from odfa11y.application.tools import Tools
 from odfa11y.audit import audit_odf
@@ -39,7 +39,7 @@ def test_writer_language_source_decision_and_pdf_tags(
             + f'fingerprint = "{require_target(question.target).fingerprint}"\nwestern = "fr-FR"\n'
         )
         edited = tmp_path / "reviewed.odt"
-        result = remediate(source, edited, answers)
+        result = publish_remediation(source, answers, output=FileTarget(edited))
         assert result.published, result.as_dict()
         assert validate(OdfDocument.open(edited)).count == validate(OdfDocument.open(source)).count
         source = edited

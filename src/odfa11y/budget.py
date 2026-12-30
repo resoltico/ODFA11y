@@ -8,6 +8,19 @@ from time import monotonic
 from odfa11y.errors import InvalidOption, ToolFailure
 from odfa11y.tool_timeout import Timeout
 
+# Resolved limits are exchanged as JSON numbers, including with binary64 clients.
+MAX_EVIDENCE_BYTES = (1 << 53) - 1
+
+
+def evidence_byte_limit(value: object) -> int | None:
+    """Validate a positive byte limit that is exact in interoperable JSON."""
+    if value is None:
+        return None
+    if type(value) is not int or not 1 <= value <= MAX_EVIDENCE_BYTES:
+        message = f"The evidence byte limit requires an integer from 1 to {MAX_EVIDENCE_BYTES}."
+        raise InvalidOption(message)
+    return value
+
 
 class BudgetExceeded(ToolFailure):
     """The selected invocation budget cannot admit more work."""
@@ -26,11 +39,7 @@ class Budget:
     _used: int = field(default=0, init=False)
 
     def __post_init__(self) -> None:
-        if self.evidence_bytes is not None and (
-            type(self.evidence_bytes) is not int or self.evidence_bytes <= 0
-        ):
-            message = "The evidence byte limit requires a positive integer."
-            raise InvalidOption(message)
+        evidence_byte_limit(self.evidence_bytes)
         self._deadline = (
             self._clock() + Timeout(self.wall_time) if self.wall_time is not None else None
         )

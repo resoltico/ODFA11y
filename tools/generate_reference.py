@@ -6,11 +6,12 @@ import json
 from pathlib import Path
 from typing import cast
 
+from odfa11y.application.verify_evidence import DistributionReason
 from odfa11y.cli.exit_codes import command_exit
-from odfa11y.cli.parser import CLI_CONTRACT, build_parser
+from odfa11y.cli.parser import CLI_CONTRACT, TerminalParser, build_parser, command_scopes
 from odfa11y.cli.transport import CAPABILITIES, SCHEMA_VERSION
 from odfa11y.concepts.review import ReviewTopic
-from odfa11y.contracts import JsonObject
+from odfa11y.contracts import JsonObject, JsonValue
 from odfa11y.decisions import DecisionScope
 from odfa11y.decisions.edit import Status
 from odfa11y.errors import RemedyAction
@@ -29,11 +30,15 @@ from odfa11y.report import (
 )
 from odfa11y.rules.coverage import coverage_map
 from odfa11y.rules.registry import Severity
+from odfa11y.run.record import QuestionArtifact
+from odfa11y.run.review_plan import ReadinessReason
 from odfa11y.schemas import generated_schemas, registered_contracts
 from odfa11y.status import (
     OUTCOME_PRECEDENCE,
     OutcomeKind,
     SkipReason,
+    StageCompletion,
+    StageGate,
 )
 from odfa11y.status import Profile as AssuranceProfile
 
@@ -47,6 +52,11 @@ USER_ENUMS = (
     Stage,
     Step,
     StepState,
+    StageCompletion,
+    StageGate,
+    ReadinessReason,
+    DistributionReason,
+    QuestionArtifact,
     ReviewTopic,
     Severity,
     RemedyAction,
@@ -80,10 +90,7 @@ def schemas() -> dict[str, JsonObject]:
 
 
 def _cli_schema(records: dict[str, JsonObject]) -> JsonObject:
-    def reference(name):
-        return {"$ref": records[name]["$id"]}
-
-    def closed(**fields):
+    def closed(**fields: JsonValue) -> JsonObject:
         return {
             "type": "object",
             "properties": fields,
@@ -91,69 +98,64 @@ def _cli_schema(records: dict[str, JsonObject]) -> JsonObject:
             "additionalProperties": False,
         }
 
-    def either(*nodes):
-        return {"oneOf": list(nodes)}
+    def project(source: JsonObject, prefix: str) -> JsonObject:
+        properties = cast("JsonObject", source["properties"])
+        required = cast("list[str]", source["required"])
+        fields: dict[str, JsonValue] = {
+            field: {"$ref": f"{prefix}/properties/{field}"}
+            for field in properties
+            if field != "outcome_kind"
+        }
+        projection = closed(**fields)
+        projection["required"] = [field for field in required if field in fields]
+        return projection
 
-    primitive = {"type": "string"}
-    optional = {"type": ["string", "null"]}
-    null = {"type": "null"}
-    output = reference("output-receipt")
-    failure = {"$ref": f"{records['invocation-failure']['$id']}#/properties/error"}
-    result_schemas = {
-        "audit": either(
-            reference("audit"),
-            closed(
-                report=either(reference("audit"), null),
-                output=output,
-                failure=either(failure, null),
-            ),
-        ),
-        "compare": either(
-            reference("comparison"),
-            closed(
-                report=either(reference("comparison"), null),
-                output=output,
-                failure=either(failure, null),
-            ),
-        ),
-        "plan create": closed(plan=reference("plan"), output=either(output, null)),
-        "plan format": output,
-        "plan check": reference("plan-check"),
-        "plan diff": reference("plan-diff"),
-        "remediate": reference("remediation"),
-        "export": reference("export"),
-        "run": either(
-            closed(record=reference("run-result"), evidence_directory=primitive),
-            reference("run-interrupted"),
-            reference("run-output-failure"),
-        ),
-        "batch": reference("batch"),
-        "batch preview": reference("batch-preview"),
-        "batch generate-plans": reference("bulk-plan"),
-        "evidence verify": reference("evidence-verification"),
-        "evidence prepare-review": output,
-        "evidence finalize-review": output,
-        "evidence prepare-attachment": output,
-        "doctor": reference("doctor"),
-        "config show": reference("workflow-settings"),
-        "explain": reference("rule-explanation"),
-        "example copy": output,
+    def record(name: str) -> JsonObject:
+        source = records[name]
+        return project(source, f"{source['$id']}#")
+
+    primitive: JsonObject = {"type": "string"}
+    optional: JsonObject = {"type": ["string", "null"]}
+    strings: JsonObject = {"type": "array", "items": primitive}
+    failure_source = records["invocation-failure"]
+    failure_uri = f"{failure_source['$id']}#/properties/error"
+    failure_properties = cast("JsonObject", failure_source["properties"])
+    error_schema = cast("JsonObject", failure_properties["error"])
+    failure_variants = cast("list[JsonObject]", error_schema["anyOf"])
+    failure: JsonObject = {
+        "anyOf": [
+            project(source, f"{failure_uri}/anyOf/{index}")
+            for index, source in enumerate(failure_variants)
+        ]
     }
-    outcome = {"enum": [kind.value for kind in OutcomeKind]}
-    schema_version = {"const": SCHEMA_VERSION}
-    results = [
-        closed(
-            schema_version=schema_version,
-            kind={"const": "result"},
-            command={"const": command},
-            outcome_kind=outcome,
-            payload=payload,
+    capabilities: JsonObject = {name: {"const": marker} for name, marker in CAPABILITIES.items()}
+    outcome: JsonObject = {"enum": [kind.value for kind in OutcomeKind]}
+    schema_version: JsonObject = {"const": SCHEMA_VERSION}
+    results: list[JsonValue] = []
+    definitions: JsonObject = {}
+    for parser in command_scopes():
+        reference = parser.payload_reference
+        if parser.leaf is None or reference is None:
+            continue
+        variants: list[JsonValue] = [record(name) for name in parser.leaf.records]
+        if parser.leaf.wrapped_run:
+            variants[0] = closed(record=variants[0], evidence_directory=primitive)
+        definitions[reference.rsplit("/", 1)[-1]] = (
+            variants[0] if len(variants) == 1 else {"oneOf": variants}
         )
-        for command, payload in result_schemas.items()
-    ]
+        results.append(
+            closed(
+                schema_version=schema_version,
+                kind={"const": "result"},
+                command={"const": parser.scope},
+                outcome_kind=outcome,
+                payload={"$ref": reference},
+            )
+        )
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": "urn:odfa11y:schema:cli",
+        "$defs": definitions,
         "oneOf": [
             *results,
             closed(
@@ -165,18 +167,45 @@ def _cli_schema(records: dict[str, JsonObject]) -> JsonObject:
             ),
             closed(
                 schema_version=schema_version,
+                kind={"const": "internal-failure"},
+                command=optional,
+                outcome_kind={"const": OutcomeKind.EXECUTION_FAILURE.value},
+                primary_output={"enum": ["committed", "unpublished", "unknown"]},
+            ),
+            closed(
+                schema_version=schema_version,
                 kind={"const": "help"},
                 command=optional,
                 text=primitive,
+                descriptor=closed(
+                    path=strings,
+                    commands=strings,
+                    arguments={
+                        "type": "array",
+                        "items": closed(
+                            id=primitive,
+                            flags=strings,
+                            arity={"type": ["integer", "string"]},
+                            required={"type": "boolean"},
+                            choices=strings,
+                            default={"type": ["number", "string", "boolean", "null"]},
+                        ),
+                    },
+                    outputs={
+                        "type": "array",
+                        "items": {
+                            "enum": ["text", "json", "raw-toml", "raw-sarif"],
+                        },
+                    },
+                    result_schema=optional,
+                ),
             ),
             closed(
                 schema_version=schema_version,
                 kind={"const": "version"},
                 version=primitive,
                 cli_contract={"const": CLI_CONTRACT},
-                capabilities=closed(**{
-                    name: {"const": marker} for name, marker in CAPABILITIES.items()
-                }),
+                capabilities=closed(**capabilities),
             ),
         ],
     }
@@ -213,82 +242,82 @@ def rule_reference() -> str:
     return "\n".join(lines) + "\n\n"
 
 
-def _actions(parser: argparse.ArgumentParser) -> list[argparse.Action]:
-    return parser._actions
-
-
-def _commands(action: argparse.Action) -> dict[str, argparse.ArgumentParser] | None:
-    choices = action.choices
-    if (
-        isinstance(choices, dict)
-        and choices
-        and all(isinstance(parser, argparse.ArgumentParser) for parser in choices.values())
-    ):
-        return cast("dict[str, argparse.ArgumentParser]", choices)
-    return None
-
-
-def _argument_reference(parser: argparse.ArgumentParser) -> list[str]:
+def _argument_reference(parser: TerminalParser) -> list[str]:
     lines = [
         "| Argument | Values | Required | Default / choices | Help |",
         "| --- | --- | --- | --- | --- |",
     ]
-    for action in _actions(parser):
-        if _commands(action) is not None or action.help == argparse.SUPPRESS:
+    for action, argument in zip(parser.arguments, parser.descriptor()["arguments"], strict=True):
+        if action.help == argparse.SUPPRESS:
             continue
-        name = ", ".join(action.option_strings) or action.dest
-        arity = str(action.nargs) if action.nargs is not None else "1"
+        name = ", ".join(argument["flags"]) or argument["id"]
+        arity = str(argument["arity"])
         values = []
-        if action.default is not None and action.default != argparse.SUPPRESS:
-            values.append(str(action.default))
+        if argument["default"] is not None:
+            values.append(str(argument["default"]))
         if action.choices is not None:
             values.append("choices: " + ", ".join(str(value) for value in action.choices))
         help_text = (action.help or "").replace("|", "\\|").replace("\n", " ")
         lines.append(
-            f"| `{name}` | {arity} | {'yes' if action.required else 'no'} | "
+            f"| `{name}` | {arity} | {'yes' if argument['required'] else 'no'} | "
             f"{'; '.join(values)} | {help_text} |"
         )
     return [*lines, ""]
 
 
-def _parser_scopes(parser, scope=""):
-    children = {
-        name: child
-        for action in _actions(parser)
-        for name, child in (_commands(action) or {}).items()
-    }
-    yield scope, parser, children
-    for name, child in children.items():
-        yield from _parser_scopes(child, (scope + " " + name).strip())
-
-
 def bash_completion() -> str:
+    scopes = tuple(command_scopes())
     lines = [
-        "# Generated from the odfa11y CLI parser.",
+        "# Generated from the odfa11y CLI bindings.",
         "_odfa11y_complete() {",
         '  local current="${COMP_WORDS[COMP_CWORD]}" words="" scope="" token word',
-        "  local index",
+        "  local index root_terminated=0 pending=0",
         "  COMPREPLY=()",
         "  for ((index=1; index<COMP_CWORD; index++)); do",
         '    token="${COMP_WORDS[index]}"',
-        '    [ "$token" = "--" ] && return',
+        "    if ((pending)); then ((pending--)); continue; fi",
         '    [ "$index" = 1 ] && [ "$token" = "--json" ] && continue',
+        '    if [ "$token" = "--" ]; then',
+        '      if [ -z "$scope" ] && ((!root_terminated)); then',
+        "        root_terminated=1",
+        "        continue",
+        "      fi",
+        "      return",
+        "    fi",
         '    case "$scope:$token" in',
     ]
-    for scope, _parser, children in _parser_scopes(build_parser()):
-        for name in children:
-            next_scope = (scope + " " + name).strip()
-            lines.append(f'      "{scope}:{name}") scope="{next_scope}" ;;')
-    for scope, _parser, children in _parser_scopes(build_parser()):
-        if scope and children:
-            lines.append(f'      "{scope}:"*) return ;;')
-    lines += ["      :*) return ;;", "    esac", "  done", '  case "$scope" in']
-    for scope, parser, children in _parser_scopes(build_parser()):
+    for parser in scopes:
+        scope = parser.scope or ""
+        for name, child in parser.children.items():
+            lines.append(f'      "{scope}:{name}") scope="{child.scope}" ;;')
+        if parser.leaf:
+            for argument in parser.descriptor()["arguments"]:
+                flags, arity = argument["flags"], argument["arity"]
+                if flags and isinstance(arity, int) and arity > 0:
+                    patterns = "|".join(f'"{scope}:{flag}"' for flag in flags)
+                    lines.append(f"      {patterns}) pending={arity} ;;")
+    for parser in scopes:
+        if parser.scope and parser.children:
+            lines.append(f'      "{parser.scope}:"*) return ;;')
+    lines += [
+        "      :*) return ;;",
+        "    esac",
+        "  done",
+        "  ((pending)) && return",
+        '  case "$scope" in',
+    ]
+    for parser in scopes:
+        scope = parser.scope or ""
         options = [
-            flag for item in _actions(parser) for flag in item.option_strings if flag != "--json"
+            flag for item in parser.arguments for flag in item.option_strings if flag != "--json"
         ]
-        words = " ".join([*children, *options])
-        lines.append(f'    "{scope}") words="{words}" ;;')
+        words = " ".join([*parser.children, *options])
+        if not scope:
+            lines.append('    "")')
+            lines.append(f'      if ((root_terminated)); then words="{" ".join(parser.children)}"')
+            lines.append(f'      else words="{words}"; fi ;;')
+        else:
+            lines.append(f'    "{scope}") words="{words}" ;;')
     lines += [
         "  esac",
         '  [ "$COMP_CWORD" = 1 ] && words="$words --json"',
@@ -310,10 +339,13 @@ def manual_page() -> str:
         ".I [--json] command [options]",
         ".SH COMMANDS",
     ]
-    for scope, parser, _children in _parser_scopes(build_parser()):
-        if scope:
-            lines.extend((".TP", f".B {scope}", parser.description or ""))
-            flags = [option for item in _actions(parser) for option in item.option_strings]
+    for parser in command_scopes():
+        if parser.scope:
+            lines.extend((".TP", f".B {parser.scope}", parser.description or ""))
+            operands = [item.dest for item in parser.arguments if not item.option_strings]
+            if operands:
+                lines.append(".I " + " ".join(operands))
+            flags = [option for item in parser.arguments for option in item.option_strings]
             lines.append(", ".join(flag.replace("-", r"\-") for flag in flags))
     lines += [".SH EXIT STATUS", "Use odfa11y --help for the exit status vocabulary."]
     return "\n".join(lines) + "\n"
@@ -334,6 +366,9 @@ def cli_reference() -> str:
         "",
         "Generated from the CLI parser and core outcome vocabulary.",
         "Use `odfa11y COMMAND --help` for executable examples.",
+        "Use `odfa11y --json COMMAND --help` for the command descriptor.",
+        "The descriptor gives operand and flag IDs, arity, requiredness, choices, "
+        "output modes and the payload schema reference.",
         "Only the first token may select `--json`. Use `--` before literal option-like paths.",
         "Machine stdout is one UTF-8 envelope. A closed or failed stream can prevent delivery.",
         "Human audit and compare `--width` applies to results, usage and help once parsed.",
@@ -344,26 +379,23 @@ def cli_reference() -> str:
         "",
     ]
     lines += _argument_reference(parser)
-    for action in _actions(parser):
-        commands = _commands(action)
-        if commands is None:
-            continue
-        for name, command in commands.items():
-            lines += [f"## {name}", "", command.description or "", ""]
+    for command in command_scopes(parser):
+        if command.scope:
+            heading = "#" * (len(command.path) + 1)
+            lines += [f"{heading} {command.scope}", "", command.description or "", ""]
+            if command.payload_reference:
+                lines += [f"Machine result schema: `{command.payload_reference}`.", ""]
             lines += _argument_reference(command)
-            for child_action in _actions(command):
-                for child_name, child in (_commands(child_action) or {}).items():
-                    lines += [f"### {name} {child_name}", "", child.description or "", ""]
-                    lines += _argument_reference(child)
-    lines += ["## Exit statuses", "", "| Code | Outcome |", "| --- | --- |"]
+    lines += ["## Exit statuses", "", "| Code | Outcome | Meaning |", "| --- | --- | --- |"]
     for status in OutcomeKind:
-        lines.append(f"| {command_exit(status)} | {status.name.replace('_', ' ').title()} |")
+        lines.append(f"| {command_exit(status)} | `{status.value}` | {status.meaning} |")
     precedence = " > ".join(str(command_exit(status)) for status in reversed(OUTCOME_PRECEDENCE))
     lines += [
         "",
         f"Aggregation precedence: **{precedence}**.",
         "",
-        'A passing dry run can have `publication="preview"`; a refused candidate exits 2.',
+        'A successful remediation preview reports `publication="preview"`. '
+        "A guard refusal exits 2.",
         "Execution errors retain status 3; invalid arguments/plans use 4.",
         "",
     ]
@@ -399,10 +431,10 @@ def schema_reference() -> str:
     lines += [
         "",
         "The `audit` result always contains an `inputs` array; each input retains its reports.",
-        "The `comparison` result contains its report, strict flag and typed outcome.",
-        "The installed CLI wraps application records in the closed CLI envelope.",
+        "The `comparison` result retains inspection and requested representation facts.",
+        "The CLI envelope carries the invocation outcome and a command-specific payload.",
         "Resolve its references from the installed schemas by their declared IDs.",
-        "The `plan` result contains the source report and optional unanswered TOML template.",
+        "The `plan` result carries the source report and the requested TOML representation.",
         "The `plan-file` schema describes parsed TOML; its header owns `schema_version`.",
         "See [application API](API.md) and [evidence](EVIDENCE.md).",
         "",

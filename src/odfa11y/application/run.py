@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from odfa11y.application.native import NativeTools
+from odfa11y.application.settings import WorkflowSettings, execution_settings
 from odfa11y.application.tools import Tools
 from odfa11y.budget import Budget
 from odfa11y.capture import CapturedSource, capture_source
@@ -25,10 +26,11 @@ from odfa11y.remediate.catalogue import load_plan
 from odfa11y.remediate.compile import compile_decisions
 from odfa11y.run.engine import execute
 from odfa11y.run.record import (
-    PrivateValidatorReportError,
     RunProvenance,
     RunRecord,
+    SealedRunCleanupFailure,
     SealedRunInterruption,
+    SealedRunOutputError,
 )
 from odfa11y.run.state import RunState
 from odfa11y.status import Profile, WarningPolicy
@@ -40,10 +42,11 @@ def run(
     plan: Plan | str | Path,
     output_dir: str | Path,
     *,
+    settings: WorkflowSettings | None = None,
     tools: Tools | None = None,
-    profile: Profile = Profile.PDF,
-    warning_policy: WarningPolicy = WarningPolicy.REVIEW,
-    pdf_target: PdfTarget = PdfTarget.UA1,
+    profile: Profile | None = None,
+    warning_policy: WarningPolicy | None = None,
+    pdf_target: PdfTarget | None = None,
     private_validator_report: Path | None = None,
     wall_time: float | None = None,
     evidence_bytes: int | None = None,
@@ -51,14 +54,22 @@ def run(
     native_tools: NativeTools | None = None,
 ) -> RunRecord:
     """Validate preparation, then execute and publish an artifact-driven run."""
-    if not isinstance(profile, Profile):
-        message = "A run requires a Profile value."
-        raise InvalidOption(message)
-    operations = native_tools or NativeTools()
-    selection = tools or Tools()
-    budget = Budget(wall_time, evidence_bytes)
+    selected = execution_settings(
+        settings,
+        profile=profile,
+        warning_policy=warning_policy,
+        pdf_target=pdf_target,
+        tools=tools,
+        wall_time=wall_time,
+        evidence_bytes=evidence_bytes,
+    )
+    profile, warning_policy = selected.profile, selected.warning_policy
+    pdf_target = selected.execution_pdf_target
+    budget = Budget(selected.wall_time, selected.evidence_bytes)
     budget.check_time()
     provenance = RunProvenance.capture()
+    operations = native_tools or NativeTools()
+    selection = selected.tools
     delivery = ProgressDelivery(observer)
     try:
         result = _run_with_tools(
@@ -81,7 +92,7 @@ def run(
                 locale=provenance.locale,
             ),
         )
-    except (PrivateValidatorReportError, SealedRunInterruption) as error:
+    except (SealedRunOutputError, SealedRunInterruption) as error:
         error.record = replace(error.record, _progress_failures=tuple(delivery.failures))
         raise
     return replace(result, _progress_failures=tuple(delivery.failures))
@@ -108,26 +119,18 @@ def _run_with_tools(
     operations = native_tools
     budget = budget or Budget()
     target = Path(output_dir)
+    record = None
+    committed_failure = None
     try:
         with ExitStack() as lifetime, tempfile.TemporaryDirectory(prefix="odfa11y-run-") as scratch:
             work = Path(scratch)
             with step(observer, Step.PREPARE):
                 budget.check_time()
-                if not isinstance(warning_policy, WarningPolicy) or not isinstance(
-                    pdf_target, PdfTarget
-                ):
-                    message = "Select a supported PDF target and warning policy."
-                    raise InvalidOption(message)
-                if profile >= Profile.PDF and pdf_target not in {PdfTarget.UA1, PdfTarget.UA2}:
-                    message = (
-                        f"Native export is unqualified for {pdf_target}. Audit an existing PDF."
-                    )
-                    raise InvalidOption(message)
+                require_free_directory(target)
                 if private_validator_report is not None:
                     _check_private_report(private_validator_report, target, profile)
                 selected = plan if isinstance(plan, Plan) else load_plan(plan)
                 resolved = resolve_tools()
-                require_free_directory(target)
                 captured = captured_source or lifetime.enter_context(
                     capture_source(Path(source), checkpoint=budget.check_time)
                 )
@@ -155,9 +158,26 @@ def _run_with_tools(
                     batch_binding,
                     budget,
                 )
-            return execute(state, target, render_review=render_review)
-    except OSError as error:
-        raise IoFailure.from_oserror(error) from error
+            try:
+                record = execute(state, target, render_review=render_review)
+            except (SealedRunOutputError, SealedRunInterruption) as error:
+                committed_failure = error
+    except (OSError, KeyboardInterrupt) as error:
+        if committed_failure is not None:
+            raise committed_failure from error
+        if record is not None:
+            if isinstance(error, KeyboardInterrupt):
+                raise SealedRunInterruption(record, str(target)) from error
+            raise SealedRunCleanupFailure(record, str(target)) from error
+        if isinstance(error, OSError):
+            raise IoFailure.from_oserror(error) from error
+        raise
+    if committed_failure is not None:
+        raise committed_failure
+    if record is None:
+        message = "Run execution returned without an evidence record."
+        raise RuntimeError(message)
+    return record
 
 
 def _check_private_report(path: Path, target: Path, profile: Profile) -> None:

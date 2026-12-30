@@ -3,7 +3,7 @@
 
 lazy from pathlib import Path
 
-from odfa11y import Profile, WarningPolicy, run
+from odfa11y.api import Profile, WarningPolicy, run
 from odfa11y.odf import OdfDocument, Part, qn, select_elements
 from odfa11y.rules import registry as rules
 from tests.fixtures.answers import metadata_input

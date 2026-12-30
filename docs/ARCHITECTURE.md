@@ -14,7 +14,7 @@ Dependencies point down or follow declared same-layer collaborations.
 | L5 workflows | `audit`, `remediate` | Source questions, decision compilation and guarded in-memory candidates. |
 | L6 runs | `run`, `batch`, `evidence` | Artifact-dependent stages, immutable records/review and generic bundles. |
 | L7 application | One module per use case, `Tools`, `NativeTools` | Public preparation, required tools, captures and result contracts. |
-| L8 facade | `odfa11y` | Explicit product API and typed outcomes. |
+| L8 facade | `odfa11y.api` | Explicit product API and typed outcomes. |
 | L9 presentation | `cli` | Arguments, exit codes, text, terminal escaping, progress display and one output writer. |
 
 The closed facade tier is the CLI's only route to product code. One presentation owner
@@ -30,7 +30,7 @@ measurement types and Writer exposes the table targets used by semantic tracing.
 plans facade exposes source bindings, plan parsing and rendering, fidelity policy and
 the contracts consumed by schema generation. The run exchange layer assembles the
 portable measurement union. A separate static check verifies production file ownership
-and qualified root accesses. Fresh-interpreter tests verify import order.
+and qualified facade access. The package initializer exposes the version only. Fresh-interpreter tests verify import order.
 
 ## Source and decisions
 

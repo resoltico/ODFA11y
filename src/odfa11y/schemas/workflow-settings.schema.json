@@ -3,6 +3,32 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "applicability": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "active",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "type": "object"
+    },
     "evidence_bytes": {
       "anyOf": [
         {
@@ -19,7 +45,8 @@
           "default",
           "config",
           "environment",
-          "command-line"
+          "command-line",
+          "python"
         ]
       },
       "type": "object"
@@ -41,7 +68,7 @@
     },
     "schema_version": {
       "enum": [
-        1
+        2
       ]
     },
     "soffice": {
@@ -94,7 +121,8 @@
     "wall_time",
     "evidence_bytes",
     "origins",
-    "schema_version"
+    "schema_version",
+    "applicability"
   ],
   "type": "object"
 }

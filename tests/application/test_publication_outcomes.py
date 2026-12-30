@@ -2,12 +2,15 @@
 """Secondary file and directory errors cannot erase committed application results."""
 
 import errno
+import json
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
-import odfa11y as api
-from odfa11y import publish
+from odfa11y import api, publish
+from odfa11y.application import report_output
 from odfa11y.errors import IoFailure
 from odfa11y.evidence import check_bundle
 from odfa11y.publish import PublicationSyncFailure
@@ -73,7 +76,7 @@ def test_standalone_file_commit_retains_observed_result(
             plan_header(source) + '[decisions."document.metadata"]\ntitle = "Invented"\n',
             encoding="utf-8",
         )
-        result = api.remediate(source, target, plan)
+        result = api.publish_remediation(source, plan, output=api.FileTarget(target))
         failure = result.output_failure
         assert result.destination == target
         assert result.published
@@ -109,3 +112,136 @@ def test_private_sync_failure_redacts_the_detached_path(
     assert check_bundle(target) == []
     assert stopped.value.outcome.output_phase == "private-after-commit"
     assert str(private) not in stopped.value.outcome.failure.message
+
+
+def test_named_plan_preflights_destination_before_missing_source(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.odt"
+    output = tmp_path / "plan.toml"
+    output.write_bytes(b"keep")
+    with pytest.raises(api.OutputOccupied) as occupied:
+        api.plan(missing, output=api.FileTarget(output))
+    assert occupied.value.remedy == api.Remedy(api.RemedyAction.REPLACE_REGULAR_FILE, output.name)
+    assert output.read_bytes() == b"keep"
+    absent = tmp_path / "absent.toml"
+    refused = api.plan(missing, output=api.FileTarget(absent))
+    assert refused.outcome_kind is api.OutcomeKind.ERRORS
+    assert refused.representation is None
+    assert refused.report.findings[0].rule_id == "PKG001"
+    assert not absent.exists()
+
+
+def test_named_sarif_distinguishes_inspection_representation_and_delivery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    target = tmp_path / "result.sarif"
+
+    def exit_number(outcome):
+        return {api.OutcomeKind.PASSED: 0, api.OutcomeKind.EXECUTION_FAILURE: 3}[outcome]
+
+    request = api.SarifRequest(tmp_path, api.FileTarget(target), exit_number)
+
+    def format_failure(*_args, **_kwargs):
+        message = "Cannot format the private report."
+        raise IoFailure(message)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report_output, "sarif_log", format_failure)
+        result = api.audit(source, sarif=request)
+    assert result.inspection_outcome is api.OutcomeKind.PASSED
+    assert result.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
+    assert result.representation is not None
+    assert result.representation.failure is not None
+    assert result.representation.output is not None
+    assert result.representation.output.published
+    sarif = json.loads(target.read_bytes())["runs"][0]
+    assert sarif["results"] == []
+    assert sarif["invocations"][0]["exitCode"] == 3
+    assert sarif["invocations"][0]["executionSuccessful"] is False
+    target.unlink()
+
+    def before_commit(_stage, _destination, *, replace):
+        raise OSError(errno.EIO, "Cannot commit output.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publish, "_commit_file", before_commit)
+        stopped = api.audit(source, sarif=request)
+    assert stopped.inspection_outcome is api.OutcomeKind.PASSED
+    assert stopped.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
+    assert stopped.representation is not None
+    assert stopped.representation.failure is None
+    assert stopped.representation.output is not None
+    assert stopped.representation.output.state == "failed"
+    assert not target.exists()
+
+    def after_commit(path: Path) -> None:
+        if path == tmp_path:
+            raise OSError(errno.EIO, "Cannot sync published output.")
+
+    monkeypatch.setattr(publish, "_sync_directory", after_commit)
+    committed = api.audit(source, sarif=request)
+    assert committed.inspection_outcome is api.OutcomeKind.PASSED
+    assert committed.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
+    assert committed.representation is not None
+    assert committed.representation.output is not None
+    assert committed.representation.output.state == "durability-unconfirmed"
+    invocation = json.loads(target.read_bytes())["runs"][0]["invocations"][0]
+    assert invocation == {"exitCode": 0, "executionSuccessful": True}
+
+
+def test_named_report_rechecks_source_alias_after_inspection(tmp_path: Path) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    original = source.read_bytes()
+    target = tmp_path / "result.sarif"
+
+    def introduce_alias(event):
+        if event.step == api.Step.AUDIT_DOCUMENT and event.state == api.StepState.COMPLETED:
+            target.hardlink_to(source)
+
+    result = api.audit(
+        source,
+        sarif=api.SarifRequest(tmp_path, api.FileTarget(target, replace=True)),
+        observer=introduce_alias,
+    )
+    assert result.inspection_outcome is api.OutcomeKind.PASSED
+    assert result.outcome_kind is api.OutcomeKind.USAGE_ERROR
+    assert result.representation is not None
+    assert result.representation.output is not None
+    assert result.representation.output.failure is not None
+    remedy = result.representation.output.failure.remedy
+    assert remedy is not None
+    assert remedy.action == api.RemedyAction.CHOOSE_DISTINCT_FILE
+    assert target.samefile(source)
+    assert source.read_bytes() == original
+
+
+def test_application_cleanup_fault_retains_sealed_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    original = source.read_bytes()
+    target = tmp_path / "bundle"
+    real = tempfile.TemporaryDirectory
+
+    @contextmanager
+    def fail_cleanup(*args, **kwargs):
+        with real(*args, **kwargs) as temporary:
+            yield temporary
+        if kwargs.get("prefix") == "odfa11y-run-":
+            raise OSError(errno.EIO, f"Private scratch path {temporary}.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tempfile, "TemporaryDirectory", fail_cleanup)
+        with pytest.raises(api.SealedRunCleanupFailure) as committed:
+            api.run(source, api.Plan.for_source(source), target, profile=api.Profile.SOURCE)
+    outcome = committed.value.outcome
+    assert outcome.evidence_status == "sealed"
+    assert outcome.evidence_outcome == "passed"
+    assert outcome.output_phase == "evidence-cleanup"
+    assert outcome.outcome_kind == "execution-failure"
+    assert outcome.failure.code == "evidence-cleanup-failed"
+    assert "odfa11y-run-" not in outcome.failure.message
+    assert api.verify_evidence(target).completeness == "passed"
+    assert source.read_bytes() == original

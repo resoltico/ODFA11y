@@ -2,22 +2,24 @@
 """Define the final command surface with one help text per shared option."""
 
 import argparse
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Never
 
-from odfa11y import (
+from odfa11y.api import (
+    WORKFLOW_OPTIONS,
     InvalidOption,
     OutcomeKind,
     PdfTarget,
-    Profile,
     Tools,
-    WarningPolicy,
 )
 
 from .exit_codes import command_exit
+lazy from . import commands
+lazy from .transport import Response
 
 HELP = {
-    "dry_run": "Preview without writing output.",
     "source": "Input document.",
     "destination": "Output file, distinct from the source.",
     "plan": "TOML plan with reviewed answers and a fidelity policy.",
@@ -40,18 +42,84 @@ class ArgumentFailure(SystemExit):
         self.width = width
 
 
-class TerminalParser(argparse.ArgumentParser):
-    _batch_execution_options: tuple[tuple[str, str, object], ...] = ()
+@dataclass(frozen=True, slots=True)
+class Leaf:
+    execute: Callable[[argparse.Namespace], Response]
+    records: tuple[str, ...]
+    raw: str | None = None
+    wrapped_run: bool = False
 
-    def __init__(self, *args, **kwargs) -> None:
+
+class TerminalParser(argparse.ArgumentParser):
+    def __init__(
+        self, *args, path: tuple[str, ...] = (), leaf: Leaf | None = None, **kwargs
+    ) -> None:
+        self.path = path
+        self.leaf = leaf
+        self.arguments: list[argparse.Action] = []
+        self._inherited_defaults: dict[str, object] = {}
+        self.children: dict[str, TerminalParser] = {}
+        self._child_parsers = None
         kwargs.setdefault("allow_abbrev", False)
         kwargs.setdefault("add_help", False)
         super().__init__(*args, **kwargs)
 
+    def add_argument(self, *args, inherited_default: object = None, **kwargs) -> argparse.Action:
+        action = super().add_argument(*args, **kwargs)
+        self.arguments.append(action)
+        if inherited_default is not None:
+            self._inherited_defaults[action.dest] = inherited_default
+        return action
+
+    @property
+    def scope(self) -> str | None:
+        return " ".join(self.path) or None
+
+    @property
+    def payload_reference(self) -> str | None:
+        return f"urn:odfa11y:schema:cli#/$defs/result-{'-'.join(self.path)}" if self.leaf else None
+
+    def descriptor(self) -> dict:
+        return {
+            "path": list(self.path),
+            "commands": list(self.children),
+            "arguments": [
+                _argument(action, self._inherited_defaults.get(action.dest, action.default))
+                for action in self.arguments
+            ],
+            "outputs": []
+            if self.leaf is None
+            else ["text", "json", *([self.leaf.raw] if self.leaf.raw else [])],
+            "result_schema": self.payload_reference,
+        }
+
+    def command(
+        self, name: str, description: str, examples: str, leaf: Leaf | None = None
+    ) -> TerminalParser:
+        if self._child_parsers is None:
+            self._child_parsers = self.add_subparsers(
+                dest="command" if not self.path else "operation",
+                required=True,
+                help="Select an operation.",
+            )
+        child = self._child_parsers.add_parser(
+            name,
+            path=(*self.path, name),
+            leaf=leaf,
+            help=description,
+            description=description,
+            epilog="Examples:\n" + examples,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+            suggest_on_error=True,
+            color=False,
+        )
+        self.children[name] = child
+        _display_options(child)
+        return child
+
     def parse_args(self, args=None, namespace=None):
         parsed, remaining = self.parse_known_args(args, namespace)
         selected = parsed._selected_parser
-        del parsed._selected_parser
         if remaining:
             message = "unrecognized arguments: " + " ".join(remaining)
             raise ArgumentFailure(selected, message, width=getattr(parsed, "width", None))
@@ -63,14 +131,11 @@ class TerminalParser(argparse.ArgumentParser):
         current = argparse.Namespace() if namespace is None else namespace
         current._selected_parser = self
         try:
-            parsed, remaining = super().parse_known_args(args, current)
-            if self._batch_execution_options and not remaining:
-                _select_batch_mode(self, parsed, self._batch_execution_options)
+            return super().parse_known_args(args, current)
         except ArgumentFailure as error:
             if error.parser is self:
                 error.width = getattr(current, "width", None)
             raise
-        return parsed, remaining
 
     def error(self, message: str) -> Never:
         raise ArgumentFailure(self, message)
@@ -90,12 +155,32 @@ class _Show(argparse.Action):
         )
 
 
-CLI_CONTRACT = "odfa11y-cli/1"
+CLI_CONTRACT = "odfa11y-cli/2"
 
 
 def _display_options(parser: TerminalParser) -> None:
     parser.add_argument("-h", "--help", action=_Show, nargs=0, help="Show this help and exit.")
     parser.add_argument("--version", action=_Show, nargs=0, help="Show version and CLI contract.")
+
+
+def _argument(action: argparse.Action, default: object) -> dict:
+    arity = 1 if action.nargs is None else action.nargs
+    return {
+        "id": action.dest,
+        "flags": action.option_strings,
+        "arity": arity,
+        "required": action.required if action.option_strings else arity not in {"?", "*"},
+        "choices": [str(value) for value in (action.choices or ())],
+        "default": None if default == argparse.SUPPRESS else default,
+    }
+
+
+def command_scopes(parser: TerminalParser | None = None) -> Iterator[TerminalParser]:
+    """Traverse the same command paths used by parsing and execution."""
+    root = parser if parser is not None else build_parser()
+    yield root
+    for child in root.children.values():
+        yield from command_scopes(child)
 
 
 def build_parser() -> TerminalParser:
@@ -119,12 +204,11 @@ def build_parser() -> TerminalParser:
     parser.add_argument(
         "--json", action="store_true", help="Select machine transport as the first token."
     )
-    sub = parser.add_subparsers(dest="command", required=True)
-    p = _command(
-        sub,
+    p = parser.command(
         "audit",
         "Inspect ODF or PDF inputs without changing them.",
         "odfa11y audit source.odt\nodfa11y audit exported.pdf --pdf-target ua1 --strict",
+        Leaf(commands._audit, ("audit",), raw="raw-sarif"),
     )
     p.add_argument("sources", nargs="+", type=Path, help="One or more input documents.")
     p.add_argument(
@@ -140,20 +224,17 @@ def build_parser() -> TerminalParser:
     _timeout(p)
     _report_options(p)
 
-    p = _command(
-        sub,
+    p = parser.command(
         "plan",
         "Create or check a source-bound plan.",
         "odfa11y plan create source.odt --output plan.toml",
     )
-    planning = p.add_subparsers(
-        dest="plan_command", required=True, help="Create a plan or check reviewed answers."
-    )
-    p = _command(
-        planning,
+    planning = p
+    p = planning.command(
         "create",
         "Prepare source-bound questions with explicit unanswered states.",
         "odfa11y plan create source.odt --output plan.toml",
+        Leaf(commands._plan_create, ("plan",), raw="raw-toml"),
     )
     _source(p)
     p.add_argument("--output", required=True, help="Write to FILE, or use - for raw TOML stdout.")
@@ -164,66 +245,74 @@ def build_parser() -> TerminalParser:
         action="store_true",
         help="Include optional overrides not raised by findings.",
     )
-    p = _command(
-        planning,
+    p = planning.command(
         "check",
         "Compile reviewed answers without editing the source.",
         "odfa11y plan check source.odt plan.toml",
+        Leaf(commands._plan_check, ("plan-check",)),
     )
     _source(p)
     p.add_argument("review", type=Path, help="Source-bound plan to check.")
 
-    p = _command(
-        planning,
+    p = planning.command(
         "diff",
         "Compare two sets of explicit plan answers.",
         "odfa11y plan diff before.toml after.toml",
+        Leaf(commands._plan_diff, ("plan-diff",)),
     )
     p.add_argument("before", type=Path, help="First current-format plan.")
     p.add_argument("after", type=Path, help="Second current-format plan.")
-    p = _command(
-        planning,
+    p = planning.command(
         "format",
         "Render a current-format plan canonically.",
         "odfa11y plan format reviewed.toml --output canonical.toml",
+        Leaf(commands._plan_format, ("plan-format",), raw="raw-toml"),
     )
     p.add_argument("review", type=Path, help="Current-format plan to render.")
     p.add_argument("--output", required=True, help="Write to FILE, or use - for raw TOML stdout.")
     _replace(p)
 
-    p = _command(
-        sub,
+    remediation = parser.command(
         "remediate",
-        "Apply reviewed answers under preservation and schema guards.",
-        "odfa11y remediate source.odt reviewed.odt --plan plan.toml --dry-run",
+        "Preview or publish changes under preservation and schema guards.",
+        "odfa11y remediate preview source.odt --plan plan.toml",
+    )
+    p = remediation.command(
+        "preview",
+        "Preview the effect of reviewed answers.",
+        "odfa11y remediate preview source.odt --plan plan.toml",
+        Leaf(commands._remediate_preview, ("remediation",)),
     )
     _source(p)
-    p.add_argument("destination", type=Path, help=HELP["destination"])
     p.add_argument("--plan", type=Path, required=True, help=HELP["plan"])
-    p.add_argument(
-        "--dry-run",
-        action="store_true",
-        help=HELP["dry_run"],
+    p = remediation.command(
+        "publish",
+        "Publish a guarded remediation candidate.",
+        "odfa11y remediate publish source.odt --plan plan.toml --output reviewed.odt",
+        Leaf(commands._remediate_publish, ("remediation",)),
     )
+    _source(p)
+    p.add_argument("--plan", type=Path, required=True, help=HELP["plan"])
+    p.add_argument("--output", type=Path, required=True, help=HELP["destination"])
     _replace(p)
 
-    p = _command(
-        sub,
+    p = parser.command(
         "export",
         "Publish a guarded native PDF export.",
         "odfa11y export reviewed.odt publication.pdf\n"
         "odfa11y audit publication.pdf --pdf-target ua1",
+        Leaf(commands._export, ("export",)),
     )
     _source(p)
     p.add_argument("destination", type=Path, help=HELP["destination"])
     _tools(p)
     _replace(p)
 
-    p = _command(
-        sub,
+    p = parser.command(
         "compare",
         "Compare source and candidate fidelity under an explicit policy.",
         "odfa11y compare source.odt reviewed.odt --diff-dir differences",
+        Leaf(commands._compare, ("comparison",), raw="raw-sarif"),
     )
     _source(p)
     p.add_argument("candidate", type=Path, help="Candidate document to compare with the source.")
@@ -232,33 +321,34 @@ def build_parser() -> TerminalParser:
     _tools(p)
     _report_options(p)
 
-    p = _command(
-        sub,
+    p = parser.command(
         "run",
         "Prepare, remediate and retain selected assurance evidence.",
         "odfa11y run source.odt --plan plan.toml --output-dir evidence --profile pdf",
+        Leaf(
+            commands._run,
+            ("run-result", "run-interrupted", "run-output-failure"),
+            wrapped_run=True,
+        ),
     )
     _source(p)
     p.add_argument("--plan", type=Path, required=True, help=HELP["plan"])
     _run_options(p)
     p.add_argument("--private-validator-report", type=Path, help="Retain raw XML separately.")
 
-    _batch_parser(sub)
+    _batch_parser(parser, commands)
 
-    p = _command(
-        sub,
+    p = parser.command(
         "evidence",
         "Verify and review a sealed evidence bundle.",
         "odfa11y evidence verify evidence",
     )
-    evidence = p.add_subparsers(
-        dest="evidence_command", required=True, help="Select an evidence operation."
-    )
-    p = _command(
-        evidence,
+    evidence = p
+    p = evidence.command(
         "verify",
         "Inspect bundle integrity, review and distribution disposition.",
         "odfa11y evidence verify evidence",
+        Leaf(commands._verify, ("evidence-verification",)),
     )
     p.add_argument("directory", type=Path, help="Evidence bundle directory.")
     p.add_argument("--review", type=Path, help="Evaluate a detached final review.")
@@ -269,86 +359,74 @@ def build_parser() -> TerminalParser:
         metavar=("DECLARATION", "REPORT"),
         help="Inspect a detached report binding.",
     )
-    p = _command(
-        evidence,
+    p = evidence.command(
         "prepare-review",
         "Prepare an unanswered review draft.",
         "odfa11y evidence prepare-review evidence --output draft.json",
+        Leaf(commands._prepare_review, ("output-receipt",)),
     )
-    p.add_argument("directory", type=Path)
-    p.add_argument("--output", type=Path, required=True)
-    p = _command(
-        evidence,
+    p.add_argument("directory", type=Path, help="Sealed evidence bundle directory.")
+    p.add_argument("--output", type=Path, required=True, help="Fresh detached output file.")
+    p = evidence.command(
         "finalize-review",
         "Validate a draft and write a detached final decision.",
         "odfa11y evidence finalize-review evidence draft.json --output review.json",
+        Leaf(commands._finalize_review, ("output-receipt",)),
     )
-    p.add_argument("directory", type=Path)
-    p.add_argument("draft", type=Path)
-    p.add_argument("--output", type=Path, required=True)
-    p = _command(
-        evidence,
+    p.add_argument("directory", type=Path, help="Sealed evidence bundle directory.")
+    p.add_argument("draft", type=Path, help="Completed detached review draft.")
+    p.add_argument("--output", type=Path, required=True, help="Fresh detached output file.")
+    p = evidence.command(
         "prepare-attachment",
         "Bind an external report to an exact candidate PDF.",
         "odfa11y evidence prepare-attachment evidence report.pdf --tool PAC "
         "--scope accessibility --privacy reviewed --output declaration.json",
+        Leaf(commands._prepare_attachment, ("output-receipt",)),
     )
-    p.add_argument("directory", type=Path)
-    p.add_argument("report", type=Path)
-    for option in ("tool", "scope", "privacy"):
-        p.add_argument("--" + option, required=True)
-    p.add_argument("--output", type=Path, required=True)
-    p = _command(
-        sub, "example", "Use the bundled first-run source.", "odfa11y example copy first-run.fodt"
+    p.add_argument("directory", type=Path, help="Sealed evidence bundle directory.")
+    p.add_argument("report", type=Path, help="External validator report to bind.")
+    p.add_argument("--tool", required=True, help="Declared validation tool.")
+    p.add_argument("--scope", required=True, help="Declared scope of inspection.")
+    p.add_argument("--privacy", required=True, help="Declare how report privacy was reviewed.")
+    p.add_argument("--output", type=Path, required=True, help="Fresh detached output file.")
+    p = parser.command(
+        "example", "Use the bundled first-run source.", "odfa11y example copy first-run.fodt"
     )
-    example = p.add_subparsers(
-        dest="example_command", required=True, help="Select an example operation."
-    )
-    p = _command(
-        example,
+    example = p
+    p = example.command(
         "copy",
         "Copy the bundled Writer example to a fresh file.",
         "odfa11y example copy first-run.fodt",
+        Leaf(commands._example, ("output-receipt",)),
     )
-    p.add_argument("destination", type=Path)
+    p.add_argument("destination", type=Path, help="Fresh Writer example output file.")
 
-    p = _command(
-        sub,
+    p = parser.command(
         "doctor",
         "Measure native tool identities and scoped capability experiments.",
         "odfa11y --json doctor",
+        Leaf(commands._doctor, ("doctor",)),
     )
     _tools(p)
     _verapdf(p)
-    p = _command(sub, "config", "Inspect workflow configuration.", "odfa11y config show")
-    settings = p.add_subparsers(
-        dest="config_command", required=True, help="Select a configuration operation."
-    )
-    p = _command(
-        settings,
+    p = parser.command("config", "Inspect workflow configuration.", "odfa11y config show")
+    settings = p
+    p = settings.command(
         "show",
         "Show effective workflow settings and their origins.",
         "odfa11y config show --profile source",
+        Leaf(commands._config, ("workflow-settings",)),
     )
     _workflow_settings(p)
 
-    p = _command(sub, "explain", "Explain a registered audit rule.", "odfa11y explain PDF007")
+    p = parser.command(
+        "explain",
+        "Explain a registered audit rule.",
+        "odfa11y explain PDF007",
+        Leaf(commands._explain, ("rule-explanation",)),
+    )
     p.add_argument("rule_id", help="Rule identifier from an audit report.")
 
-    return parser
-
-
-def _command(sub, name: str, description: str, examples: str):
-    parser = sub.add_parser(
-        name,
-        help=description,
-        description=description,
-        epilog="Examples:\n" + examples,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        suggest_on_error=True,
-        color=False,
-    )
-    _display_options(parser)
     return parser
 
 
@@ -411,12 +489,12 @@ def _replace(parser) -> None:
     parser.add_argument("--replace", action="store_true", help=HELP["replace"])
 
 
-def _timeout(parser, *, inherit=False) -> None:
+def _timeout(parser) -> None:
     default = Tools().timeout
     parser.add_argument(
         "--timeout",
         type=_timeout_seconds,
-        default=None if inherit else default,
+        default=default,
         help=f"Seconds per native call (default: {default:g}).",
     )
 
@@ -431,98 +509,68 @@ def _timeout_seconds(value: str) -> float:
         raise argparse.ArgumentTypeError(message) from error
 
 
-def _profile_value(value: str) -> Profile:
-    try:
-        return Profile.parse(value)
-    except InvalidOption as error:
-        raise argparse.ArgumentTypeError(str(error)) from error
-
-
-def _batch_parser(sub) -> None:
-    parser = _command(
-        sub,
+def _batch_parser(root: TerminalParser, commands) -> None:
+    parent = root.command(
         "batch",
-        "Execute batch items, preview answers or generate plans. "
-        "Workflow settings and resume apply only to batch execution.",
-        "odfa11y batch batch.toml --output-dir batch-evidence\n"
-        "odfa11y batch batch.toml --dry-run\n"
-        "odfa11y batch batch.toml --generate-plans --output-dir plans",
+        "Execute batch items, preview answers or generate plans.",
+        "odfa11y batch run batch.toml --output-dir batch-evidence",
     )
+    parser = parent.command(
+        "run",
+        "Execute batch items and retain a resumable journal.",
+        "odfa11y batch run batch.toml --output-dir batch-evidence",
+        Leaf(commands._batch, ("batch",)),
+    )
+    _batch_file(parser)
+    _run_options(parser)
+    parser.add_argument("--resume", action="store_true", help="Resume a matching batch journal.")
+    parser = parent.command(
+        "preview",
+        "Preview batch answers without tool discovery or output.",
+        "odfa11y batch preview batch.toml",
+        Leaf(commands._batch_preview, ("batch-preview",)),
+    )
+    _batch_file(parser)
+    parser = parent.command(
+        "generate-plans",
+        "Write unanswered plans without executing the batch.",
+        "odfa11y batch generate-plans batch.toml --output-dir plans",
+        Leaf(commands._batch_generate_plans, ("bulk-plan",)),
+    )
+    _batch_file(parser)
+    parser.add_argument(
+        "--output-dir", type=Path, required=True, help="Fresh plan output directory."
+    )
+
+
+def _batch_file(parser: TerminalParser) -> None:
     parser.add_argument(
         "batch_file", type=Path, help="Batch file listing document IDs, source paths and plans."
     )
-    parser.add_argument("--output-dir", type=Path, help=HELP["output_dir"])
-    modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--dry-run", action="store_true", help=HELP["dry_run"])
-    modes.add_argument(
-        "--generate-plans", action="store_true", help="Prepare unanswered plans only."
-    )
-    execution = parser.add_argument_group("Batch execution only")
-    _workflow_settings(execution)
-    execution.add_argument("--resume", action="store_true", help="Resume a matching batch journal.")
-    # Absence stays distinguishable from explicitly supplying a default value.
-    parser._batch_execution_options = tuple(
-        (action.dest, action.option_strings[0], action.default)
-        for action in execution._group_actions
-    )
-    for action in execution._group_actions:
-        action.default = argparse.SUPPRESS
-
-
-def _select_batch_mode(
-    parser: TerminalParser,
-    parsed: argparse.Namespace,
-    execution_options: tuple[tuple[str, str, object], ...],
-) -> None:
-    if parsed.dry_run or parsed.generate_plans:
-        selector = "--dry-run" if parsed.dry_run else "--generate-plans"
-        forbidden = [option for dest, option, _ in execution_options if hasattr(parsed, dest)]
-        if parsed.dry_run and parsed.output_dir is not None:
-            forbidden.append("--output-dir")
-        if forbidden:
-            parser.error(f"{selector} does not accept {', '.join(forbidden)}.")
-    if not parsed.dry_run and parsed.output_dir is None:
-        parser.error("Batch execution and plan generation require --output-dir.")
-    if parsed.dry_run:
-        parsed.batch_mode = "preview"
-    elif parsed.generate_plans:
-        parsed.batch_mode = "generate-plans"
-    else:
-        parsed.batch_mode = "run"
-        for dest, _, default in execution_options:
-            if not hasattr(parsed, dest):
-                setattr(parsed, dest, default)
 
 
 def _run_options(parser) -> None:
     parser.add_argument("--output-dir", type=Path, required=True, help=HELP["output_dir"])
     _workflow_settings(parser)
+    parser.add_argument("--quiet", action="store_true", help="Suppress progress updates.")
 
 
 def _workflow_settings(parser) -> None:
     parser.add_argument("--config", type=Path, help="Read a named workflow TOML file.")
-    parser.add_argument(
-        "--profile",
-        type=_profile_value,
-        choices=tuple(Profile),
-        help="Workflow depth (default: pdf). "
-        + " ".join(f"{value.value} — {value.meaning}" for value in Profile),
-    )
-    parser.add_argument(
-        "--warning-policy",
-        type=WarningPolicy,
-        choices=tuple(WarningPolicy),
-        help="Advisory warning treatment.",
-    )
-    parser.add_argument(
-        "--pdf-target",
-        type=PdfTarget,
-        choices=tuple(PdfTarget),
-        help="Requested PDF conformance target.",
-    )
-    parser.add_argument("--quiet", action="store_true", help="Suppress progress updates.")
-    parser.add_argument("--wall-time", type=_timeout_seconds, help="Wall-time budget in seconds.")
-    parser.add_argument("--evidence-bytes", type=int, help="Maximum retained evidence bytes.")
-    parser.add_argument("--soffice", help=HELP["soffice"])
-    _verapdf(parser)
-    _timeout(parser, inherit=True)
+    for option in WORKFLOW_OPTIONS:
+        suffix = (
+            f" Default: {option.default:g}."
+            if isinstance(option.default, float)
+            else (f" Default: {option.default}." if option.default is not None else "")
+        )
+        choices = " ".join(
+            f"{value}: {value.meaning}" for value in option.choices if hasattr(value, "meaning")
+        )
+        parser.add_argument(
+            option.flag,
+            dest=option.id,
+            inherited_default=option.default,
+            choices=option.choices or None,
+            metavar=option.metavar,
+            help=" ".join(filter(None, (option.description + suffix, choices))),
+        )

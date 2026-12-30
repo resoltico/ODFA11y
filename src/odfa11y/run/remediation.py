@@ -25,7 +25,7 @@ class EditObservation:
 
     @property
     def label(self) -> str:
-        return self.status.value if self.attempted else "did not run"
+        return self.status.label if self.attempted else "Did not run"
 
 
 @dataclass(frozen=True, slots=True)

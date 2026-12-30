@@ -39,7 +39,14 @@ class JsonArtifact:
 
 @dataclass(frozen=True, slots=True)
 class TextArtifact:
-    value: str | Callable[[], str]
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
+class HtmlArtifact:
+    """A renderer that applies field-level redaction before HTML encoding."""
+
+    render: Callable[[], str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +58,7 @@ class XmlArtifact:
         return cls(etree.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
-type BundleArtifact = BinaryArtifact | JsonArtifact | TextArtifact | XmlArtifact
+type BundleArtifact = BinaryArtifact | JsonArtifact | TextArtifact | HtmlArtifact | XmlArtifact
 
 
 class EvidenceSizeExceeded(DocumentRefusal):
@@ -160,8 +167,9 @@ def _write_artifact(
         case JsonArtifact(value=value, byte_limit=byte_limit):
             _write_json(name, redactor.record(value), byte_limit, stream, meter)
         case TextArtifact(value=value):
-            text = value if isinstance(value, str) else value()
-            meter.write(stream, redactor.text(text).encode("utf-8"))
+            meter.write(stream, redactor.text(value).encode("utf-8"))
+        case HtmlArtifact(render=render):
+            meter.write(stream, render().encode("utf-8"))
         case XmlArtifact(data=data):
             meter.write(stream, data)
 

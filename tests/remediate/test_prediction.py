@@ -3,7 +3,7 @@
 
 from pathlib import Path
 
-from odfa11y.application.remediate import remediate
+from odfa11y.api import preview_remediation
 from odfa11y.audit import audit_odf
 from odfa11y.decisions import Decision, decode_answer
 from odfa11y.odf import OdfDocument, Part
@@ -27,7 +27,7 @@ def test_heading_answer_predicts_remaining_warning_without_writing(tmp_path: Pat
     plan = Plan.for_source(source, [Decision(question.kind, question.target, answer)])
     before = source.read_bytes()
     destination = tmp_path / "candidate.odt"
-    result = remediate(source, destination, plan, dry_run=True)
+    result = preview_remediation(source, plan)
     assert result.outcome_kind == "passed"
     assert not result.published
     assert not destination.exists()

@@ -51,6 +51,28 @@ class Step(StrEnum):
             self.BATCH_ITEM: "Execute one identified batch item.",
         }[self]
 
+    @property
+    def label(self) -> str:
+        """Return the shared short name for the step."""
+        return {
+            self.PREPARE: "Prepare inputs",
+            self.AUDIT_SOURCE: "Source audit",
+            self.REMEDIATE: "Remediation",
+            self.AUDIT_REMEDIATED: "Candidate audit",
+            self.EXPORT_SOURCE: "Source PDF export",
+            self.EXPORT_REMEDIATED: "Candidate PDF export",
+            self.AUDIT_PDF: "PDF audit",
+            self.VALIDATE_PDF: "veraPDF validation",
+            self.FIDELITY: "Fidelity comparison",
+            self.PUBLISH_EVIDENCE: "Evidence publication",
+            self.AUDIT_DOCUMENT: "Audit document",
+            self.EXPORT_PDF: "Export PDF",
+            self.EXPORT_CANDIDATE: "Export candidate PDF",
+            self.COMPARE_FIDELITY: "Fidelity comparison",
+            self.PROBE_CAPABILITIES: "Measure native capabilities",
+            self.BATCH_ITEM: "Process batch item",
+        }[self]
+
 
 class _StageMeaning:
     value: str
@@ -61,18 +83,7 @@ class _StageMeaning:
 
     @property
     def label(self) -> str:
-        """A short name for the stage used in summaries and result headings."""
-        return {
-            Step.AUDIT_SOURCE: "Source audit",
-            Step.REMEDIATE: "Remediation",
-            Step.AUDIT_REMEDIATED: "Candidate audit",
-            Step.EXPORT_SOURCE: "Source PDF export",
-            Step.EXPORT_REMEDIATED: "Candidate PDF export",
-            Step.AUDIT_PDF: "PDF audit",
-            Step.VALIDATE_PDF: "veraPDF validation",
-            Step.FIDELITY: "Fidelity comparison",
-            Step.PUBLISH_EVIDENCE: "Evidence publication",
-        }[Step(self.value)]
+        return Step(self.value).label
 
 
 _NON_STAGE_STEPS = {
@@ -92,11 +103,12 @@ Stage = StrEnum(
 
 
 class StepState(StrEnum):
-    """Progress lifetime; interruptions and execution errors both fail a step."""
+    """Progress lifetime, independent of evidence acceptance."""
 
     RUNNING = "running"
-    PASSED = "passed"
+    COMPLETED = "completed"
     FAILED = "failed"
+    INTERRUPTED = "interrupted"
     SKIPPED = "skipped"
 
     @property
@@ -104,8 +116,9 @@ class StepState(StrEnum):
         """Return the core-owned meaning of this value."""
         return {
             self.RUNNING: "The operation is in progress.",
-            self.PASSED: "The operation completed successfully.",
-            self.FAILED: "The operation failed or was interrupted.",
+            self.COMPLETED: "The operation completed.",
+            self.FAILED: "The operation could not complete.",
+            self.INTERRUPTED: "The operation was interrupted.",
             self.SKIPPED: "The operation did not run.",
         }[self]
 
@@ -157,7 +170,7 @@ def _notify(observer: ProgressObserver | None, event: ProgressEvent) -> None:
 
 @dataclass(slots=True)
 class StepProgress:
-    state: StepState = StepState.PASSED
+    state: StepState = StepState.COMPLETED
 
 
 @contextmanager
@@ -168,6 +181,9 @@ def step(
     progress = StepProgress()
     try:
         yield progress
+    except KeyboardInterrupt:
+        progress.state = StepState.INTERRUPTED
+        raise
     except BaseException:
         progress.state = StepState.FAILED
         raise

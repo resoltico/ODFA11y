@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Map domain outcomes to the standalone command protocol."""
 
-from odfa11y import OutcomeKind
+from odfa11y.api import OutcomeKind
 
 _PROCESS_EXIT = {
     OutcomeKind.PASSED: 0,

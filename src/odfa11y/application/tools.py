@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """One immutable selection of native executables and execution timeout."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from odfa11y.application.native import NativeTools
@@ -19,11 +19,25 @@ class Tools:
 
     soffice: str | Path | None = None
     verapdf: str | Path | None = None
-    timeout: int | float = Timeout.DEFAULT
+    timeout: Timeout = field(default_factory=Timeout)
+    _timeout_supplied: bool = field(default=False, init=False, repr=False, compare=False)
 
-    def __post_init__(self) -> None:
-        """Refuse unusable durations before any native work."""
-        object.__setattr__(self, "timeout", Timeout(self.timeout))
+    def __init__(
+        self,
+        soffice: str | Path | None = None,
+        verapdf: str | Path | None = None,
+        timeout: int | float | None = None,
+    ) -> None:
+        """Refuse unusable durations and remember explicitly supplied timeout values."""
+        object.__setattr__(self, "soffice", soffice)
+        object.__setattr__(self, "verapdf", verapdf)
+        object.__setattr__(self, "timeout", Timeout() if timeout is None else Timeout(timeout))
+        object.__setattr__(self, "_timeout_supplied", timeout is not None)
+
+    @property
+    def timeout_supplied(self) -> bool:
+        """Report whether the caller supplied a native timeout."""
+        return self._timeout_supplied
 
     def resolve(
         self,

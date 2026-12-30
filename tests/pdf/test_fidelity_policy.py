@@ -44,7 +44,8 @@ def test_nonfinite_policy_refuses_cli_before_publication(
     result = capsys.readouterr()
     invocation = json.loads(result.out)
     assert invocation["kind"] == "invocation-error"
-    assert invocation["failure"]["outcome_kind"] == "usage-error"
+    assert invocation["outcome_kind"] == "usage-error"
+    assert "outcome_kind" not in invocation["failure"]
     assert "fidelity.raster_tolerance" in result.out
     assert "finite" in result.out
     assert not result.err
@@ -103,4 +104,4 @@ def test_retired_dpi_setting_is_refused_before_rendering(
     output = capsys.readouterr()
     assert "dpi" in output.err
     assert "Traceback" not in output.err
-    assert not output.out
+    assert "Fidelity comparison was refused" in output.out

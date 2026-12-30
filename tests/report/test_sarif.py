@@ -9,7 +9,7 @@ lazy from pathlib import Path
 import pytest
 from jsonschema import Draft7Validator
 
-from odfa11y import SarifOptions, audit, render_sarif
+from odfa11y.api import SarifRequest, audit
 from odfa11y.audit import audit_odf
 from odfa11y.concepts.metadata import DocumentMetadata
 from odfa11y.contracts import mapping_contract
@@ -23,7 +23,7 @@ from odfa11y.report import (
     Severity,
 )
 from odfa11y.report.model import ReportKind
-from odfa11y.report.sarif import preflight_sarif
+from odfa11y.report.sarif import preflight_sarif, preflight_sarif_root, render_sarif
 from odfa11y.rules import registry as rules
 from tests.fixtures.documents import Variant, make_flat, make_package
 from tests.fixtures.native import check_pdfua
@@ -178,7 +178,7 @@ def test_sources_outside_root_and_symlink_escape_are_rejected(tmp_path: Path) ->
 
 def test_missing_root_source_identity_and_unregistered_rules_are_rejected(tmp_path: Path) -> None:
     with pytest.raises(InvalidOption, match="explicit source root"):
-        SarifOptions(None)
+        preflight_sarif_root(None)
     with pytest.raises(InvalidOption, match="explicit source identities"):
         _render([Report(kind=ReportKind.ODF, subject="sample.odt")], tmp_path)
     report = Report(kind=ReportKind.ODF, subject="x", _sources=(_source(tmp_path, "x.odt"),))
@@ -199,10 +199,12 @@ def test_missing_source_is_private_and_empty_report_is_valid(tmp_path: Path) -> 
 
 def test_sarif_uses_approved_paths_without_reopening_removed_input(tmp_path: Path) -> None:
     source = make_flat(tmp_path, "text")
-    options = SarifOptions(tmp_path)
+    options = SarifRequest(tmp_path)
     result = audit(source, sarif=options)
     source.unlink()
-    (run,) = json.loads(json.dumps(result.as_sarif()))["runs"]
+    assert result.representation is not None
+    assert result.representation.payload is not None
+    (run,) = json.loads(result.representation.payload)["runs"]
     assert run["artifacts"] == [{"location": {"uri": source.name}}]
 
 
@@ -215,10 +217,14 @@ def test_sarif_refuses_a_source_replaced_after_preflight(tmp_path: Path) -> None
             source.rename(archived)
             source.write_bytes(archived.read_bytes())
 
-    result = audit(source, sarif=SarifOptions(tmp_path), observer=replace_before_capture)
+    result = audit(source, sarif=SarifRequest(tmp_path), observer=replace_before_capture)
     assert result.outcome_kind == "usage-error"
-    with pytest.raises(InvalidOption, match="identity changed after preflight"):
-        result.as_sarif()
+    assert result.failures[0].failure is not None
+    assert "identity changed after preflight" in result.failures[0].failure.message
+    assert result.representation is not None
+    assert result.representation.payload is not None
+    log = json.loads(result.representation.payload)
+    assert log["runs"][0]["results"] == []
 
 
 def test_verapdf_report_keeps_pdf_identity_independent_of_display_subject(tmp_path: Path) -> None:

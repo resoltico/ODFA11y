@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Portable facts sealed by the fixed run workflow."""
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast, get_args
 
 from odfa11y.audit.engine import BLOCKING_RULES
 from odfa11y.concepts.review import ReviewTopic
 from odfa11y.contracts import JsonObject, JsonValue, Pattern, decode, record_dict
-from odfa11y.errors import Failure, PackageError
+from odfa11y.errors import Failure, PackageError, Remedy, RemedyAction
 from odfa11y.native.tools import Toolchain
 from odfa11y.odf import Detection
 from odfa11y.odf.schema import SchemaSummary
@@ -62,6 +63,18 @@ class ArtifactRole(StrEnum):
     CANDIDATE_PDF = "candidate-pdf"
     VALIDATOR_REPORT = "validator-report"
     DIFF_IMAGE = "diff-image"
+
+    @property
+    def label(self) -> str:
+        return {
+            self.LEDGER: "Run ledger",
+            self.REVIEW_SHEET: "Recorded evidence report",
+            self.CANDIDATE: "Guarded candidate document",
+            self.SOURCE_PDF: "Source PDF",
+            self.CANDIDATE_PDF: "Candidate PDF",
+            self.VALIDATOR_REPORT: "Retained veraPDF report",
+            self.DIFF_IMAGE: "Rendered difference image",
+        }[self]
 
     @property
     def meaning(self) -> str:
@@ -121,17 +134,22 @@ class ReportObservation:
     facts: tuple[SealedMeasurement, ...]
     findings: tuple[FindingObservation, ...]
     review_topics: tuple[ReviewTopic, ...]
+    _error_count: int = field(init=False, repr=False)
+    _warning_count: int = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "facts", tuple(_freeze_measurement(item) for item in self.facts))
+        counts = Counter(finding.severity for finding in self.findings)
+        object.__setattr__(self, "_error_count", counts[Severity.ERROR])
+        object.__setattr__(self, "_warning_count", counts[Severity.WARNING])
 
     @property
     def error_count(self) -> int:
-        return sum(finding.severity is Severity.ERROR for finding in self.findings)
+        return self._error_count
 
     @property
     def warning_count(self) -> int:
-        return sum(finding.severity is Severity.WARNING for finding in self.findings)
+        return self._warning_count
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,10 +158,55 @@ class ObservedStage:
     kind: Literal["observed"] = field(default="observed", init=False)
 
 
+RecordedStageAction = Literal[
+    RemedyAction.REGENERATE_PLAN,
+    RemedyAction.REBIND_PLAN,
+    RemedyAction.CHOOSE_OUTPUT,
+    RemedyAction.VERIFY_OUTPUT,
+    RemedyAction.RESUME_BATCH,
+    RemedyAction.INSTALL_TOOL,
+    RemedyAction.EDIT_IN_APPLICATION,
+    RemedyAction.EMBED_RESOURCE,
+]
+
+
+@dataclass(frozen=True, slots=True)
+class RecordedStageRemedy(Remedy):
+    """The stable recovery vocabulary admitted by the portable run ledger."""
+
+    action: RecordedStageAction
+
+
+@dataclass(frozen=True, slots=True)
+class RecordedStageFailure(Failure):
+    """Retain stage diagnostics independently of application recovery controls."""
+
+    remedy: RecordedStageRemedy | None = None
+
+    @classmethod
+    def observe(cls, failure: Failure) -> RecordedStageFailure:
+        remedy = failure.remedy
+        retained = (
+            RecordedStageRemedy(
+                cast(RecordedStageAction, remedy.action), remedy.target, remedy.detail
+            )
+            if remedy is not None and remedy.action in get_args(RecordedStageAction)
+            else None
+        )
+        return cls(
+            failure.code,
+            failure.message,
+            failure.outcome_kind,
+            retained,
+            failure.problems,
+            failure.details,
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class RemediatedStage:
     observation: RemediationObservation
-    materialization_failure: Failure | None = None
+    materialization_failure: RecordedStageFailure | None = None
     kind: Literal["remediation"] = field(default="remediation", init=False)
 
     @property
@@ -163,7 +226,7 @@ class ValidatedStage:
 @dataclass(frozen=True, slots=True)
 class FailedStage:
     kind: Literal["refused", "crashed"]
-    failure: Failure
+    failure: RecordedStageFailure
 
 
 @dataclass(frozen=True, slots=True)

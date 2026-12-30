@@ -41,9 +41,22 @@
                         "properties": {
                           "action": {
                             "enum": [
+                              "create-plan",
                               "regenerate-plan",
                               "rebind-plan",
                               "choose-output",
+                              "choose-distinct-file",
+                              "choose-empty-directory",
+                              "choose-batch-root",
+                              "replace-regular-file",
+                              "resolve-run-blocker",
+                              "run-production",
+                              "complete-production",
+                              "prepare-review",
+                              "regenerate-evidence",
+                              "repair-review",
+                              "repair-attachment",
+                              "resolve-rejected-review",
                               "verify-output",
                               "resume-batch",
                               "install-tool",
@@ -99,6 +112,44 @@
                 "type": "null"
               }
             ]
+          },
+          "observations": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "check": {
+                  "enum": [
+                    "odf-schema",
+                    "pdf-validation"
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "completed",
+                    "failed",
+                    "inapplicable",
+                    "unmeasured"
+                  ]
+                }
+              },
+              "required": [
+                "check",
+                "state",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "plannable": {
             "type": "boolean"
@@ -15631,6 +15682,7 @@
         },
         "required": [
           "reports",
+          "observations",
           "failure",
           "plannable",
           "source_name"
@@ -15638,6 +15690,78 @@
         "type": "object"
       },
       "type": "array"
+    },
+    "inspection_outcome": {
+      "enum": [
+        "passed",
+        "strict-warnings",
+        "errors",
+        "execution-failure",
+        "usage-error"
+      ]
+    },
+    "next_action": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "create-plan",
+                "regenerate-plan",
+                "rebind-plan",
+                "choose-output",
+                "choose-distinct-file",
+                "choose-empty-directory",
+                "choose-batch-root",
+                "replace-regular-file",
+                "resolve-run-blocker",
+                "run-production",
+                "complete-production",
+                "prepare-review",
+                "regenerate-evidence",
+                "repair-review",
+                "repair-attachment",
+                "resolve-rejected-review",
+                "verify-output",
+                "resume-batch",
+                "install-tool",
+                "edit-in-application",
+                "embed-resource"
+              ]
+            },
+            "detail": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "target": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "action",
+            "target",
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "outcome_kind": {
       "enum": [
@@ -15648,9 +15772,292 @@
         "usage-error"
       ]
     },
+    "representation": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "failure": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "outcome_kind": {
+                      "enum": [
+                        "errors",
+                        "execution-failure",
+                        "usage-error"
+                      ]
+                    },
+                    "problems": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "remedy": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "action": {
+                              "enum": [
+                                "create-plan",
+                                "regenerate-plan",
+                                "rebind-plan",
+                                "choose-output",
+                                "choose-distinct-file",
+                                "choose-empty-directory",
+                                "choose-batch-root",
+                                "replace-regular-file",
+                                "resolve-run-blocker",
+                                "run-production",
+                                "complete-production",
+                                "prepare-review",
+                                "regenerate-evidence",
+                                "repair-review",
+                                "repair-attachment",
+                                "resolve-rejected-review",
+                                "verify-output",
+                                "resume-batch",
+                                "install-tool",
+                                "edit-in-application",
+                                "embed-resource"
+                              ]
+                            },
+                            "detail": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "target": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "action",
+                            "target",
+                            "detail"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "outcome_kind",
+                    "remedy",
+                    "problems",
+                    "details"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "media_type": {
+              "type": "string"
+            },
+            "output": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "destination": {
+                      "type": "string"
+                    },
+                    "failure": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "details": {
+                              "type": "string"
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "outcome_kind": {
+                              "enum": [
+                                "errors",
+                                "execution-failure",
+                                "usage-error"
+                              ]
+                            },
+                            "problems": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "remedy": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "action": {
+                                      "enum": [
+                                        "create-plan",
+                                        "regenerate-plan",
+                                        "rebind-plan",
+                                        "choose-output",
+                                        "choose-distinct-file",
+                                        "choose-empty-directory",
+                                        "choose-batch-root",
+                                        "replace-regular-file",
+                                        "resolve-run-blocker",
+                                        "run-production",
+                                        "complete-production",
+                                        "prepare-review",
+                                        "regenerate-evidence",
+                                        "repair-review",
+                                        "repair-attachment",
+                                        "resolve-rejected-review",
+                                        "verify-output",
+                                        "resume-batch",
+                                        "install-tool",
+                                        "edit-in-application",
+                                        "embed-resource"
+                                      ]
+                                    },
+                                    "detail": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "target": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "action",
+                                    "target",
+                                    "detail"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message",
+                            "outcome_kind",
+                            "remedy",
+                            "problems",
+                            "details"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "media_type": {
+                      "type": "string"
+                    },
+                    "outcome_kind": {
+                      "enum": [
+                        "passed",
+                        "strict-warnings",
+                        "errors",
+                        "execution-failure",
+                        "usage-error"
+                      ]
+                    },
+                    "schema_version": {
+                      "enum": [
+                        1
+                      ]
+                    },
+                    "state": {
+                      "enum": [
+                        "published",
+                        "durability-unconfirmed",
+                        "committed-secondary-failure",
+                        "refused",
+                        "failed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "destination",
+                    "media_type",
+                    "state",
+                    "failure",
+                    "schema_version",
+                    "outcome_kind"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "media_type",
+            "failure",
+            "output"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "schema_version": {
       "enum": [
-        2
+        3
       ]
     },
     "strict": {
@@ -15661,7 +16068,10 @@
     "inputs",
     "strict",
     "schema_version",
-    "outcome_kind"
+    "representation",
+    "inspection_outcome",
+    "outcome_kind",
+    "next_action"
   ],
   "type": "object"
 }

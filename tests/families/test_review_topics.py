@@ -3,7 +3,7 @@
 
 import pytest
 
-from odfa11y import run
+from odfa11y.api import run
 from odfa11y.audit import audit_odf
 from odfa11y.concepts.review import ReviewTopic as Topic
 from odfa11y.odf import OdfDocument, Part, qn, select_elements, validate

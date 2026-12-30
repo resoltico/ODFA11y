@@ -45,7 +45,7 @@ def test_bundle_contains_artifacts_record_review_and_a_verifying_manifest(tmp_pa
         "REVIEW.html",
         "manifest.json",
     }
-    assert json.loads((target / "run.json").read_text())["status"] == "passed"
+    assert json.loads((target / "run.json").read_text())["recorded_gate"] == "accepted"
     assert check_bundle(target) == []
     assert not [p for p in tmp_path.iterdir() if p.name.startswith(".bundle")]
 

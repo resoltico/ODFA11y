@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from odfa11y import PdfTarget, Plan, Profile, SarifOptions, Tools, audit, run, verify_evidence
+from odfa11y.api import PdfTarget, Plan, Profile, SarifRequest, Tools, audit, run, verify_evidence
 from tests.fixtures.pdf import declare_wtpdf_specimen, namespace_writer
 
 
@@ -67,13 +67,15 @@ def test_noncompliance_sarif_uses_a_profile_neutral_rule(
     else:
         specimen = tmp_path / "wtpdf-unmapped-role.pdf"
         declare_wtpdf_specimen(base, specimen)
-    options = SarifOptions(tmp_path)
+    options = SarifRequest(tmp_path)
     result = audit(
         specimen, pdf_target=target, tools=Tools(verapdf=external_tool("verapdf")), sarif=options
     )
     assert result.outcome_kind == "errors"
     assert result.failures == ()
-    payload = json.dumps(result.as_sarif())
+    assert result.representation is not None
+    assert result.representation.payload is not None
+    payload = result.representation.payload.decode("utf-8")
     assert str(tmp_path) not in payload
     (sarif_run,) = json.loads(payload)["runs"]
     (rule,) = [item for item in sarif_run["tool"]["driver"]["rules"] if item["id"] == "PDFUA001"]

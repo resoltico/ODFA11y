@@ -8,8 +8,7 @@ from pathlib import Path
 
 import pytest
 
-import odfa11y as api
-from odfa11y import publish
+from odfa11y import api, publish
 from odfa11y.budget import Budget, BudgetExceeded
 from odfa11y.cli import main
 from odfa11y.progress import ProgressEvent, Step, StepState
@@ -17,7 +16,7 @@ from odfa11y.run import record
 from odfa11y.tool_identity import ToolIdentity
 from tests.fixtures.native import native_fakes
 from tests.fixtures.plans import plan_header
-from tests.fixtures.schema import assert_record_schema, cli_payload
+from tests.fixtures.schema import assert_cli_schema, assert_record_schema, cli_payload
 from tests.fixtures.writer import make_minimal_odt
 
 
@@ -186,8 +185,9 @@ def test_failed_private_report_identifies_and_preserves_the_sealed_run(
     assert status == 3
     assert api.verify_evidence(cli_bundle).completeness == "passed"
     if output_format == "json":
+        assert assert_cli_schema(response.out)["outcome_kind"] == "execution-failure"
         result = cli_payload(response.out)
-        assert result["outcome_kind"] == "execution-failure"
+        assert "outcome_kind" not in result
         assert result["kind"] == "run-output-failure"
         assert result["evidence_status"] == "sealed"
         assert result["evidence_directory"] == str(cli_bundle)

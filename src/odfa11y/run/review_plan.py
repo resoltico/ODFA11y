@@ -3,9 +3,11 @@
 
 from collections.abc import Set
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Literal
 
-from odfa11y.errors import Failure
+from odfa11y.contracts import JsonProperty
+from odfa11y.errors import Failure, Remedy, RemedyAction
 from odfa11y.progress import Stage
 from odfa11y.rules.registry import Severity
 from odfa11y.run.ledger import (
@@ -22,20 +24,76 @@ from odfa11y.run.ledger import (
     ValidatedStage,
 )
 from odfa11y.run.questions import ReviewGroup, run_questions
-from odfa11y.run.record import ReviewQuestion, Trace
+from odfa11y.run.record import FindingReference, ReviewQuestion, Trace
 from odfa11y.run.remediation import RemediationObservation
-from odfa11y.status import OutcomeKind, Profile, WarningPolicy
+from odfa11y.status import OutcomeKind, Profile, StageCompletion, StageGate, WarningPolicy
 
 type ReadinessState = Literal["ready", "blocked", "incomplete"]
+
+
+class ReadinessReason(StrEnum):
+    STAGE_FAILED = "stage-failed"
+    GATE_BLOCKED = "gate-blocked"
+    PRODUCTION_REQUIRED = "production-required"
+    PRODUCTION_INCOMPLETE = "production-incomplete"
+    REVIEW_REQUIRED = "review-required"
+
+    @property
+    def meaning(self) -> str:
+        return {
+            self.STAGE_FAILED: "A required stage did not complete.",
+            self.GATE_BLOCKED: "A completed stage did not pass its automated gate.",
+            self.PRODUCTION_REQUIRED: (
+                "Distribution requires production evidence for the actual PDF."
+            ),
+            self.PRODUCTION_INCOMPLETE: "Distribution requires every production stage to pass.",
+            self.REVIEW_REQUIRED: "A detached review of the exact candidate PDF is required.",
+        }[self]
 
 
 @dataclass(frozen=True, slots=True)
 class ReviewReadiness:
     """The recorded prerequisites for a detached review of a candidate."""
 
-    state: ReadinessState
-    reason: str
-    action: str
+    code: ReadinessReason
+    stage: Stage | None = None
+
+    def __post_init__(self) -> None:
+        blocked = self.code in {ReadinessReason.STAGE_FAILED, ReadinessReason.GATE_BLOCKED}
+        if (self.stage is not None) != blocked:
+            message = "A blocked readiness assessment requires exactly one stage."
+            raise ValueError(message)
+
+    @JsonProperty
+    def state(self) -> ReadinessState:
+        match self.code:
+            case ReadinessReason.STAGE_FAILED | ReadinessReason.GATE_BLOCKED:
+                return "blocked"
+            case ReadinessReason.PRODUCTION_REQUIRED | ReadinessReason.PRODUCTION_INCOMPLETE:
+                return "incomplete"
+            case ReadinessReason.REVIEW_REQUIRED:
+                return "ready"
+
+    @JsonProperty
+    def reason(self) -> str:
+        match self.code, self.stage:
+            case ReadinessReason.STAGE_FAILED, Stage() as stage:
+                return f"{stage.label} did not complete."
+            case ReadinessReason.GATE_BLOCKED, Stage() as stage:
+                return f"{stage.label} did not pass its automated gate."
+            case _:
+                return self.code.meaning
+
+    @JsonProperty
+    def remedy(self) -> Remedy:
+        action = {
+            ReadinessReason.STAGE_FAILED: RemedyAction.RESOLVE_RUN_BLOCKER,
+            ReadinessReason.GATE_BLOCKED: RemedyAction.RESOLVE_RUN_BLOCKER,
+            ReadinessReason.PRODUCTION_REQUIRED: RemedyAction.RUN_PRODUCTION,
+            ReadinessReason.PRODUCTION_INCOMPLETE: RemedyAction.COMPLETE_PRODUCTION,
+            ReadinessReason.REVIEW_REQUIRED: RemedyAction.PREPARE_REVIEW,
+        }[self.code]
+        return Remedy(action)
 
     @property
     def label(self) -> str:
@@ -43,6 +101,14 @@ class ReviewReadiness:
             "ready": "Ready for detached review when recorded",
             "blocked": "Distribution blocked when recorded",
             "incomplete": "Production evidence incomplete when recorded",
+        }[self.state]
+
+    @property
+    def checklist_note(self) -> str | None:
+        return {
+            "ready": None,
+            "blocked": "Use these observations as a reference while resolving the blocker.",
+            "incomplete": "Use these observations as a reference while completing the evidence.",
         }[self.state]
 
 
@@ -56,11 +122,14 @@ class Advisory:
     stage: Stage
     position: int
 
+    @property
+    def finding(self) -> FindingReference:
+        return FindingReference(self.stage, self.position, self.rule)
+
 
 @dataclass(frozen=True, slots=True)
 class ReviewFinding:
-    id: str
-    stage: Stage
+    reference: FindingReference
     observation: FindingObservation
 
 
@@ -69,8 +138,8 @@ class ReviewStage:
     """Stage completion and gate are separate facts."""
 
     name: Stage
-    completion: Literal["completed", "refused", "crashed", "skipped", "not-applicable"]
-    gate: Literal["passed", "failed", "unmeasured"]
+    completion: StageCompletion
+    gate: StageGate
     detail: str = ""
     failure: Failure | None = None
 
@@ -115,24 +184,28 @@ def project_review(run: RunLedger, admitted: Set[str]) -> RunReview:
         Stage.FIDELITY: "source-and-candidate-pdfs",
     }
     remediation = None
+    blocker = None
     for stage in run.stages:
-        stages.append(_stage_row(stage, run.warning_policy))
+        outcome = stage.exit(run.warning_policy)
+        row = _stage_row(stage, outcome)
+        stages.append(row)
+        if outcome is not OutcomeKind.PASSED and blocker is None:
+            blocker = row
         if isinstance(stage.outcome, RemediatedStage):
             remediation = stage.outcome.observation
         if not isinstance(stage.outcome, ObservedStage) or stage.outcome.report is None:
             continue
         for position, finding in enumerate(stage.outcome.report.findings, 1):
-            reference = f"{stage.name}.{position}.{finding.rule_id}"
-            if finding.severity in {Severity.ERROR, Severity.WARNING}:
-                findings.append(ReviewFinding(reference, stage.name, finding))
+            reference = FindingReference(stage.name, position, finding.rule_id)
+            findings.append(ReviewFinding(reference, finding))
             if finding.severity is Severity.WARNING and stage.name in roles:
                 advisories.append(
-                    Advisory(reference, roles[stage.name], finding.rule_id, stage.name, position)
+                    Advisory(reference.id, roles[stage.name], finding.rule_id, stage.name, position)
                 )
     return RunReview(
         run.source_name,
         run.profile,
-        _readiness(run, has_pdf),
+        _readiness(run.profile, has_pdf, stages, blocker),
         items,
         tuple(groups),
         tuple(advisories),
@@ -147,65 +220,50 @@ def project_review(run: RunLedger, admitted: Set[str]) -> RunReview:
     )
 
 
-def _readiness(run: RunLedger, has_pdf: bool) -> ReviewReadiness:
-    if failed := run.failed_stage:
-        outcome = run.stage(failed).outcome
-        reason = (
-            f"{failed.label} did not complete."
-            if isinstance(outcome, FailedStage)
-            else f"{failed.label} did not pass its automated gate."
+def _readiness(
+    profile: Profile, has_pdf: bool, stages: list[ReviewStage], blocker: ReviewStage | None
+) -> ReviewReadiness:
+    if blocker is not None:
+        code = (
+            ReadinessReason.STAGE_FAILED
+            if blocker.completion is not StageCompletion.COMPLETED
+            else ReadinessReason.GATE_BLOCKED
         )
-        return ReviewReadiness(
-            "blocked",
-            reason,
-            "Resolve the recorded blocker and run again into a fresh evidence directory.",
-        )
-    if run.profile != Profile.PRODUCTION or not has_pdf:
-        return ReviewReadiness(
-            "incomplete",
-            "Distribution requires production evidence for the actual PDF.",
-            "Run with the production profile into a fresh evidence directory.",
-        )
-    if any(
-        not isinstance(stage.outcome, ObservedStage | RemediatedStage | ValidatedStage)
-        for stage in run.stages
-    ):
-        return ReviewReadiness(
-            "incomplete",
-            "Distribution requires every production stage to pass.",
-            "Complete the missing production stages in a fresh evidence directory.",
-        )
-    return ReviewReadiness(
-        "ready",
-        "A detached review of the exact candidate PDF is required.",
-        "Use odfa11y evidence prepare-review to start the detached review.",
-    )
+        return ReviewReadiness(code, blocker.name)
+    if profile != Profile.PRODUCTION or not has_pdf:
+        return ReviewReadiness(ReadinessReason.PRODUCTION_REQUIRED)
+    if any(stage.completion is not StageCompletion.COMPLETED for stage in stages):
+        return ReviewReadiness(ReadinessReason.PRODUCTION_INCOMPLETE)
+    return ReviewReadiness(ReadinessReason.REVIEW_REQUIRED)
 
 
-def _stage_row(stage: LedgerStage, policy: WarningPolicy) -> ReviewStage:
+def _stage_row(stage: LedgerStage, status: OutcomeKind) -> ReviewStage:
     name = stage.name
     match stage.outcome:
         case FailedStage(kind=kind, failure=failure):
             detail = failure.message
             if name is Stage.VALIDATE_PDF:
                 detail += " PDF/UA conformance was not established."
-            return ReviewStage(name, kind, "unmeasured", detail, failure)
+            return ReviewStage(name, StageCompletion(kind), StageGate.UNMEASURED, detail, failure)
         case SkippedStage(reason=reason, dependency=dependency):
             detail = reason.meaning
             if dependency is not None:
                 detail += f" Required stage is {dependency.label}."
-            return ReviewStage(name, "skipped", "unmeasured", detail)
+            return ReviewStage(name, StageCompletion.SKIPPED, StageGate.UNMEASURED, detail)
         case InapplicableStage(reason=reason):
-            return ReviewStage(name, "not-applicable", "unmeasured", reason)
+            return ReviewStage(name, StageCompletion.NOT_APPLICABLE, StageGate.UNMEASURED, reason)
         case RemediatedStage(materialization_failure=failure) if failure is not None:
-            return ReviewStage(name, "completed", "failed", failure.message, failure)
-        case outcome:
-            gate: Literal["passed", "failed", "unmeasured"] = (
-                "failed" if stage.exit(policy) is not OutcomeKind.PASSED else "passed"
+            return ReviewStage(
+                name,
+                StageCompletion.failed(failure.outcome_kind),
+                StageGate.UNMEASURED,
+                failure.message,
+                failure,
             )
-            if name is Stage.AUDIT_SOURCE and gate == "passed":
-                gate = "unmeasured"
-            return ReviewStage(name, "completed", gate, _completion_detail(outcome, name))
+        case outcome:
+            completion = StageCompletion.COMPLETED
+            gate = StageGate.for_stage(name, completion, blocked=status is not OutcomeKind.PASSED)
+            return ReviewStage(name, completion, gate, _completion_detail(outcome, name))
 
 
 def _completion_detail(

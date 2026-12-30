@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from odfa11y import Plan, Profile, run, verify_evidence
+from odfa11y.api import Plan, Profile, run, verify_evidence
 from odfa11y.evidence.bundle import EvidenceSizeExceeded
 from odfa11y.run import record
 from tests.fixtures.writer import make_minimal_odt

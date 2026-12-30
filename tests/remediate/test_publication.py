@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from odfa11y.application.remediate import remediate
+from odfa11y.api import FileTarget, publish_remediation
 from odfa11y.errors import DocumentRefusal, OutputOccupied
 from odfa11y.odf import OdfDocument, Part, select_elements
 from odfa11y.remediate import Candidate, PublicationState, execute_decisions
@@ -21,9 +21,9 @@ def test_existing_destination_needs_explicit_replace(tmp_path: Path) -> None:
     destination = tmp_path / "candidate.odt"
     destination.write_bytes(b"keep")
     with pytest.raises(OutputOccupied):
-        remediate(source, destination, plan)
+        publish_remediation(source, plan, output=FileTarget(destination))
     assert destination.read_bytes() == b"keep"
-    result = remediate(source, destination, plan, replace=True)
+    result = publish_remediation(source, plan, output=FileTarget(destination, replace=True))
     assert result.publication is PublicationState.PUBLISHED
     assert result.published
     assert destination.read_bytes() != b"keep"
@@ -42,7 +42,7 @@ def test_remediation_opens_the_captured_source_once(
         return original(path)
 
     monkeypatch.setattr(OdfDocument, "open", staticmethod(open_document))
-    result = remediate(source, tmp_path / "candidate.odt", plan)
+    result = publish_remediation(source, plan, output=FileTarget(tmp_path / "candidate.odt"))
     assert result.published
     assert len(opened) == 1
     assert Path(opened[0]).parent != source.parent

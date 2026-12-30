@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Verify independent package imports and the presentation-free root API."""
+"""Verify independent package imports and the presentation-free application API."""
 
+import importlib
 import shutil
 import subprocess
 import sys
@@ -8,7 +9,7 @@ import tomllib
 
 import pytest
 
-import odfa11y as api
+from odfa11y import api
 from tests.fixtures.paths import REPOSITORY
 from tools.architecture import (
     BoundaryError,
@@ -96,23 +97,32 @@ def test_tach_rejects_review_adapter_peer_policy_and_private_access(tmp_path) ->
     assert "_literal" in diagnostic
 
 
-@pytest.mark.parametrize("operation", ["audit", "run", "batch", "remediate"])
-def test_facade_qualified_names_resolve_to_operations(operation: str) -> None:
+@pytest.mark.parametrize("package", ["audit", "run", "batch", "remediate"])
+def test_facade_does_not_shadow_imported_subpackages(package: str) -> None:
+    root = importlib.import_module("odfa11y")
+    module = importlib.import_module(f"odfa11y.{package}")
+    assert getattr(root, package) is module
+    operation = "preview_remediation" if package == "remediate" else package
     assert callable(getattr(api, operation))
 
 
 @pytest.mark.parametrize(
     "source",
     [
-        "import odfa11y as surface\nvalue = surface._batch\n",
-        "import odfa11y as surface\nother = surface\nvalue = other._batch\n",
-        "import odfa11y as surface\nimport math as local\nlocal = surface\nvalue = local._batch\n",
-        "lazy from ... import _batch as private\n",
+        "import odfa11y.api as surface\nvalue = surface._batch\n",
+        "import odfa11y.api as surface\nother = surface\nvalue = other._batch\n",
+        (
+            "import odfa11y.api as surface\nimport math as local\n"
+            "local = surface\nvalue = local._batch\n"
+        ),
+        "lazy from ...api import _batch as private\n",
+        "from odfa11y import api\nvalue = api._batch\n",
+        "import odfa11y.api\nvalue = odfa11y.api._batch\n",
         'from importlib import import_module as load\nload("odfa11y.odf")\n',
         'from importlib import __import__ as load\nload("odfa11y.odf")\n',
         'import importlib as lib\nloader = getattr(lib, "import_module")\n',
         'import importlib as loading\nother = loading\nother.import_module("odfa11y.odf")\n',
-        'import odfa11y as surface\ngetattr(surface, "_batch")\n',
+        'import odfa11y.api as surface\ngetattr(surface, "_batch")\n',
         '__import__("odfa11y.odf")\n',
     ],
 )
@@ -120,19 +130,20 @@ def test_cli_surface_checks_static_paths_tach_can_miss(tmp_path, source: str) ->
     path = tmp_path / "probe.py"
     path.write_text(source)
     with pytest.raises(BoundaryError):
-        _check_presentation(path, "odfa11y.cli.nested", "odfa11y", {"batch"})
+        _check_presentation(path, "odfa11y.cli.nested", "odfa11y.api", {"batch"})
 
 
 @pytest.mark.parametrize(
     "source",
     [
+        "from odfa11y import api\noperation = api.run\n",
         (
-            "import odfa11y as api\noperation = api.run\n"
+            "import odfa11y.api as api\noperation = api.run\n"
             "def real_part(api: int) -> int:\n    return api.real\n"
         ),
-        "import odfa11y as api\noperation = lambda api: api.real\nother = api.run\n",
-        "import odfa11y as api\ndef load(api=api.run):\n    return api\n",
-        "lazy from ... import run as operation\n",
+        "import odfa11y.api as api\noperation = lambda api: api.real\nother = api.run\n",
+        "import odfa11y.api as api\ndef load(api=api.run):\n    return api\n",
+        "lazy from ...api import run as operation\n",
     ],
 )
 def test_facade_binding_allows_public_members_and_unrelated_parameter_scopes(
@@ -140,27 +151,27 @@ def test_facade_binding_allows_public_members_and_unrelated_parameter_scopes(
 ) -> None:
     path = tmp_path / "probe.py"
     path.write_text(source)
-    _check_presentation(path, "odfa11y.cli.nested", "odfa11y", {"run"})
+    _check_presentation(path, "odfa11y.cli.nested", "odfa11y.api", {"run"})
 
 
 @pytest.mark.parametrize(
     "source",
     [
-        "import odfa11y as api\napi = 1\n",
-        "import odfa11y as api\ndef bad():\n    global api\n    return api.run\n",
-        "import odfa11y as api\ndef bad():\n    return api._batch\n",
-        "import odfa11y as api\napi.run = None\n",
-        "def bad():\n    import odfa11y as api\n    return api.run\n",
-        "import odfa11y as api\ndef bad():\n    return api\n",
-        "import odfa11y as api\nimport math as api\n",
-        "import odfa11y as api\ndef bad(x=api._batch):\n    return x\n",
+        "import odfa11y.api as api\napi = 1\n",
+        "import odfa11y.api as api\ndef bad():\n    global api\n    return api.run\n",
+        "import odfa11y.api as api\ndef bad():\n    return api._batch\n",
+        "import odfa11y.api as api\napi.run = None\n",
+        "def bad():\n    import odfa11y.api as api\n    return api.run\n",
+        "import odfa11y.api as api\ndef bad():\n    return api\n",
+        "import odfa11y.api as api\nimport math as api\n",
+        "import odfa11y.api as api\ndef bad(x=api._batch):\n    return x\n",
     ],
 )
 def test_facade_module_binding_cannot_be_captured_or_changed(tmp_path, source: str) -> None:
     path = tmp_path / "probe.py"
     path.write_text(source)
     with pytest.raises(BoundaryError):
-        _check_presentation(path, "odfa11y.cli", "odfa11y", {"run"})
+        _check_presentation(path, "odfa11y.cli", "odfa11y.api", {"run"})
 
 
 @pytest.mark.parametrize(

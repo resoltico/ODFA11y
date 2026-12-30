@@ -8,7 +8,7 @@ lazy from pathlib import Path
 
 import pytest
 
-from odfa11y.application.remediate import remediate
+from odfa11y.api import FileTarget, publish_remediation
 from odfa11y.audit import prepare_plan
 from odfa11y.errors import PlanError
 from odfa11y.plans import Plan, parse_tables
@@ -39,7 +39,7 @@ def test_remediation_refuses_unreviewed_loaded_bytes_after_source_exchange(
     monkeypatch.setattr(module, "require_remediable", exchange)
     destination = tmp_path / "out.fodt"
     with pytest.raises(PlanError, match="digest mismatch"):
-        remediate(source, destination, plan)
+        publish_remediation(source, plan, output=FileTarget(destination))
     assert not destination.exists()
     assert source.read_bytes() == reviewed_bytes
 
@@ -71,7 +71,7 @@ def test_plan_header_binds_audited_bytes_when_original_source_changes(
     assert plan.header.source.sha256 == hashlib.sha256(audited_bytes).hexdigest()
     assert any(f.rule_id == rules.META001.id for f in report.findings)
     with pytest.raises(PlanError, match="digest mismatch"):
-        remediate(source, tmp_path / "out.odt", plan)
+        publish_remediation(source, plan, output=FileTarget(tmp_path / "out.odt"))
     assert source.read_bytes() == replacement_bytes
 
 

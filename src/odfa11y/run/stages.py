@@ -33,6 +33,7 @@ from odfa11y.status import (
     Refused,
     Skipped,
     SkipReason,
+    StageCompletion,
     StageOutcome,
     gate_outcome,
 )
@@ -324,10 +325,11 @@ def run_stage(spec: StageSpec, state: RunState) -> tuple[RunState, StageResult]:
                 else Refused(error),
             )
             updated = state
-        if result.outcome.outcome_kind(state.warning_policy.strict):
-            progress.state = StepState.FAILED
-        elif isinstance(result.outcome, NotApplicable):
-            progress.state = StepState.SKIPPED
+        match result.completion:
+            case StageCompletion.REFUSED | StageCompletion.CRASHED:
+                progress.state = StepState.FAILED
+            case StageCompletion.SKIPPED | StageCompletion.NOT_APPLICABLE:
+                progress.state = StepState.SKIPPED
         return updated, result
 
 

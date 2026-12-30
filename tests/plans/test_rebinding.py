@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-import odfa11y as api
-from odfa11y.application.remediate import remediate
+from odfa11y import api
+from odfa11y.api import preview_remediation
 from odfa11y.audit import audit_odf, prepare_plan
 from odfa11y.decisions import Decision, decode_answer
 from odfa11y.errors import PlanError
@@ -81,7 +81,7 @@ def test_stale_unanswered_block_warns_without_changing_or_failing_a_dry_run(
     plan = parse_tables(values, registered_kinds())
     before = source.read_bytes()
     destination = tmp_path / "out.odt"
-    result = remediate(source, destination, plan, dry_run=True)
+    result = preview_remediation(source, plan)
     (block,) = result.unanswered
     assert block.stale
     assert block.reason
@@ -121,7 +121,7 @@ def test_loading_reports_invalid_answers_and_every_independent_source_binding(
     )
     destination = tmp_path / "output.odt"
     with pytest.raises(PlanError) as raised:
-        api.remediate(source, destination, plan_file)
+        api.publish_remediation(source, plan_file, output=api.FileTarget(destination))
     text = str(raised.value)
     for expected in (
         "title",

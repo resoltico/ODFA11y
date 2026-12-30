@@ -15,7 +15,8 @@ from jsonschema.protocols import Validator
 from referencing import Registry, Resource
 
 EXECUTABLE = Path(sys.executable).with_name("odfa11y.exe" if os.name == "nt" else "odfa11y")
-CLI_CONTRACT = "odfa11y-cli/1"
+CLI_CONTRACT = "odfa11y-cli/2"
+ENVELOPE_VERSION = 2
 FINDINGS = 2
 
 
@@ -59,8 +60,88 @@ def _envelope(result: subprocess.CompletedProcess[bytes], *, code: int, kind: st
     payload = json.loads(result.stdout.decode("utf-8", errors="strict"))
     _schema().validate(payload)
     _require(payload["kind"] == kind, payload)
-    _require(payload["schema_version"] == 1, payload)
+    _require(payload["schema_version"] == ENVELOPE_VERSION, payload)
     return payload
+
+
+def _check_machine_help() -> None:
+    leaves = {
+        "audit",
+        "plan create",
+        "plan check",
+        "plan diff",
+        "plan format",
+        "remediate preview",
+        "remediate publish",
+        "export",
+        "compare",
+        "run",
+        "batch run",
+        "batch preview",
+        "batch generate-plans",
+        "evidence verify",
+        "evidence prepare-review",
+        "evidence finalize-review",
+        "evidence prepare-attachment",
+        "example copy",
+        "doctor",
+        "config show",
+        "explain",
+    }
+    raw = {
+        "audit": "raw-sarif",
+        "compare": "raw-sarif",
+        "plan create": "raw-toml",
+        "plan format": "raw-toml",
+    }
+    for leaf in sorted(leaves):
+        path = leaf.split()
+        record = _envelope(_invoke("--json", "--", *path, "--help"), code=0, kind="help")
+        descriptor = record["descriptor"]
+        _require(descriptor["path"] == path and descriptor["commands"] == [], descriptor)
+        _require(
+            set(descriptor["outputs"]) == {"text", "json", *([raw[leaf]] if leaf in raw else [])},
+            descriptor,
+        )
+        _require(
+            descriptor["result_schema"] == "urn:odfa11y:schema:cli#/$defs/result-" + "-".join(path),
+            descriptor,
+        )
+        if leaf == "evidence finalize-review":
+            operands = [item["id"] for item in descriptor["arguments"] if not item["flags"]]
+            _require(operands == ["directory", "draft"], operands)
+
+
+def _check_batch(source: str) -> None:
+    Path("batch.toml").write_text(
+        'schema_version = 2\ncontract = "serial-journal-1"\n\n[[documents]]\n'
+        'id = "guide"\nsource = '
+        + json.dumps(source, ensure_ascii=False)
+        + '\nplan = "reviewed.toml"\n',
+        encoding="utf-8",
+    )
+    _envelope(_invoke("--json", "batch", "preview", "batch.toml"), code=0, kind="result")
+    _envelope(
+        _invoke(
+            "--json",
+            "batch",
+            "generate-plans",
+            "batch.toml",
+            "--output-dir",
+            "plans",
+            "--config",
+            "missing.toml",
+        ),
+        code=4,
+        kind="invocation-error",
+    )
+    _require(not Path("plans").exists(), "Invalid batch generation published output.")
+    _envelope(
+        _invoke("--json", "batch", "generate-plans", "batch.toml", "--output-dir", "plans"),
+        code=0,
+        kind="result",
+    )
+    _require((Path("plans") / "guide.toml").is_file(), "Batch generation produced no plan.")
 
 
 def main() -> None:
@@ -74,36 +155,78 @@ def main() -> None:
     _require(value["cli_contract"] == CLI_CONTRACT, value)
     _require(value["version"] == distribution("odfa11y").version, value)
     _envelope(_invoke("--json", "evidence", "unlisted", "--help"), code=4, kind="invocation-error")
+    _check_machine_help()
+    for tokens in (
+        ("batch", "batch.toml", "--dry-run"),
+        ("remediate", "original.fodt", "candidate.fodt", "--dry-run"),
+    ):
+        _envelope(_invoke("--json", *tokens), code=4, kind="invocation-error")
 
     # The source name deliberately mixes whitespace, an apostrophe and non-ASCII text.
     source = "Garden's orientation 日.fodt"
     _envelope(_invoke("--json", "example", "copy", source), code=0, kind="result")
     original = Path(source).read_bytes()
-    audited = _invoke("--json", "audit", "--schema", "--", source)
+    audited = _invoke(
+        "--json",
+        "audit",
+        "--schema",
+        "--pdf-target",
+        "ua1",
+        "--verapdf",
+        "missing-verapdf",
+        "--",
+        source,
+    )
     result = _envelope(audited, code=FINDINGS, kind="result")
     _require(result["command"] == "audit" and result["outcome_kind"] == "errors", result)
-    _require(result["payload"]["inputs"][0]["source_name"] == source, result)
+    item = result["payload"]["inputs"][0]
+    _require(item["source_name"] == source and "outcome_kind" not in result["payload"], result)
+    _require(
+        {check["check"]: check["state"] for check in item["observations"]}
+        == {"odf-schema": "completed", "pdf-validation": "inapplicable"},
+        item,
+    )
 
     named = _invoke("--json", "plan", "create", "--output", "plan.toml", "--", source)
     _envelope(named, code=0, kind="result")
     raw = _invoke("plan", "create", "--output", "-", "--", source)
     _require(raw.returncode == 0 and not raw.stderr, raw)
     _require(raw.stdout == Path("plan.toml").read_bytes(), "Raw and named plans differ.")
+    literal = _invoke("plan", "create", "--output", "./-", "--", source)
+    _require(literal.returncode == 0 and Path("-").read_bytes() == raw.stdout, literal)
     reviewed = raw.stdout.replace(
         b"unanswered = true", 'title = "Garden volunteer orientation 日"'.encode()
     )
     _require(reviewed != raw.stdout, "Expected the sample metadata question.")
     Path("reviewed.toml").write_bytes(reviewed)
+    _check_batch(source)
 
     log = _invoke("audit", "--strict", "--sarif", "-", "--source-root", ".", "--", source)
     _require(log.returncode == FINDINGS and not log.stderr, log)
     sarif = json.loads(log.stdout)
     _require([finding["ruleId"] for finding in sarif["runs"][0]["results"]] == ["META001"], sarif)
+    _require(
+        sarif["runs"][0]["invocations"] == [{"executionSuccessful": True, "exitCode": 2}], sarif
+    )
+    named_sarif = _invoke(
+        "audit",
+        "--strict",
+        "--sarif",
+        "finding.sarif",
+        "--source-root",
+        ".",
+        "--width",
+        "30",
+        "--rule",
+        "META001",
+        "--",
+        source,
+    )
+    _require(named_sarif.returncode == FINDINGS and b"META001" in named_sarif.stdout, named_sarif)
+    _require(Path("finding.sarif").read_bytes() == log.stdout, named_sarif)
 
     _envelope(
-        _invoke(
-            "--json", "remediate", source, "preview.fodt", "--plan", "reviewed.toml", "--dry-run"
-        ),
+        _invoke("--json", "remediate", "preview", source, "--plan", "reviewed.toml"),
         code=0,
         kind="result",
     )

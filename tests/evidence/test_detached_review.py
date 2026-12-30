@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
+from lxml import html
 
-import odfa11y as api
+from odfa11y import api
 from odfa11y.application import detached
 from odfa11y.cli import main
 from odfa11y.errors import PackageError
@@ -273,7 +274,8 @@ def test_bound_review_checks_assessor_fields_in_verify_and_finalize(
     (problem,) = checked.detached_problems
     assert problem.code == code
     assert checked.reason == problem.message
-    assert checked.action == action
+    assert checked.remedy is not None
+    assert checked.remedy.detail == action
 
     draft = production.parent / "draft.json"
     api.prepare_review(production, draft)
@@ -401,7 +403,7 @@ def test_invalid_assessor_fields_do_not_replace_an_automated_block(noncompliant:
     checked = api.verify_evidence(noncompliant, review=review)
     assert checked.disposition == initial.disposition == "blocked"
     assert checked.reason == initial.reason
-    assert checked.action == initial.action
+    assert checked.remedy == initial.remedy
     assert checked.review_binding == "passed"
     assert checked.review_assessment == "failed"
     assert checked.reviewer_identity == "declared"
@@ -501,7 +503,14 @@ def test_publication_refuses_candidate_bytes_changed_after_validation(tmp_path: 
 
 
 def test_only_individually_bound_advisories_can_be_excepted(tmp_path: Path) -> None:
-    source = make_minimal_odt(tmp_path / "source.odt", features={"with_plain_email": True})
+    source = make_flat(
+        tmp_path,
+        "text",
+        Variant(
+            body="<office:text><text:p>Contact first@example.com.</text:p>"
+            "<text:p>Contact second@example.com.</text:p></office:text>"
+        ),
+    )
     bundle = tmp_path / "evidence"
     api.run(
         source,
@@ -511,8 +520,33 @@ def test_only_individually_bound_advisories_can_be_excepted(tmp_path: Path) -> N
         native_tools=native_fakes(),
     )
     observed = api.verify_evidence(bundle)
-    admissible = tuple(sorted(item.id for item in observed.advisories))
-    assert admissible
+    admissible = (
+        "audit-remediated.1.LANG001",
+        "audit-remediated.2.LANG001",
+        "audit-remediated.4.LINK001",
+        "audit-remediated.5.LINK001",
+    )
+    assert observed.required_advisories == admissible
+    assert tuple(sorted(item.id for item in observed.advisories)) == admissible
+    document = html.parse(str(bundle / "REVIEW.html"))
+    assert document.xpath("//main/section/@id")[:3] == ["artifacts", "checklist", "findings"]
+    anchors = document.xpath("//@id")
+    assert len(anchors) == len(set(anchors))
+    for identifier in admissible:
+        rows = document.xpath(f'//*[@id="checklist"]//li[@id="{identifier}"]')
+        (row,) = rows
+        assert row.xpath("./small/code/text()") == [identifier]
+        assert row.xpath("./strong/text()") == ["Required warning exception"]
+        assert row.xpath("./a/@href") == [f"#finding-{identifier}"]
+        assert document.xpath(f'//*[@id="findings"]//li[@id="finding-{identifier}"]')
+        assert not row.xpath("ancestor::details")
+    draft = tmp_path / "draft.json"
+    api.prepare_review(bundle, draft)
+    parsed_draft = json.loads(draft.read_bytes())
+    assert parsed_draft["exceptions"] == dict.fromkeys(admissible)
+    lines = {line.rstrip(",") for line in draft.read_text(encoding="utf-8").splitlines()}
+    for identifier in admissible:
+        assert f'    "{identifier}": null' in lines
     data = review_document(observed)
     review = tmp_path / "review.json"
 
@@ -523,7 +557,8 @@ def test_only_individually_bound_advisories_can_be_excepted(tmp_path: Path) -> N
     assert problem.code == "review-exception-unanswered"
     assert problem.assessment is not None
     assert problem.assessment.missing_advisories == admissible
-    assert "record their exceptions" in (refused.action or "")
+    assert refused.remedy is not None
+    assert "record their exceptions" in (refused.remedy.detail or "")
 
     review.write_text(json.dumps({**data, "exceptions": {"foreign-warning": "reviewed"}}))
     refused = api.verify_evidence(bundle, review=review)
@@ -576,6 +611,9 @@ def test_detached_review_requires_the_exact_contrast_group(tmp_path: Path) -> No
     key = "source.contrast.remaining.65.65.1"
     assert key in verified.questions
     assert "candidate.contrast.remaining.65.65.1" in verified.questions
+    document = html.parse(str(bundle / "REVIEW.html"))
+    assert document.xpath(f'//*[@id="{key}"]//li/@data-position') == ["65"]
+    assert not document.xpath(f'//*[@id="{key}"]/ancestor::details')
 
     approval = tmp_path / "review.json"
     review = review_document(verified)
@@ -651,8 +689,12 @@ def test_review_draft_and_final_assessment_publish_the_same_exact_ids(
     with pytest.raises(PackageError) as error:
         api.finalize_review(production, draft, final)
     invocation = assert_record_schema(api.invocation_failure(error.value))
-    assert invocation["schema_version"] == 3
-    assert invocation["error"] == failure
+    assert invocation["schema_version"] == 4
+    recorded_error = invocation["error"]
+    assert isinstance(recorded_error, dict)
+    expected_failure = dict(recorded_error)
+    assert expected_failure.pop("outcome_kind") == response["outcome_kind"] == "errors"
+    assert expected_failure == failure
 
     final.write_text(json.dumps(recorded), encoding="utf-8")
     assert main(["--json", "evidence", "verify", str(production), "--review", str(final)]) == 2
@@ -662,7 +704,7 @@ def test_review_draft_and_final_assessment_publish_the_same_exact_ids(
     assert verified["review_assessment"] == "failed"
     assert problem["code"] == failure["code"]
     assert problem["assessment"] == failure["assessment"]
-    assert verified["action"] == failure["action"]
+    assert verified["remedy"]["detail"] == failure["action"]
 
 
 def test_multi_defect_review_has_one_assessment(tmp_path: Path, capsys) -> None:
@@ -702,7 +744,7 @@ def test_multi_defect_review_has_one_assessment(tmp_path: Path, capsys) -> None:
 
     assert main(["--json", *verify]) == 2
     observed = assert_cli_schema(capsys.readouterr().out)["payload"]
-    assert observed["schema_version"] == 5
+    assert observed["schema_version"] == 6
     assert observed["review_binding"] == "passed"
     assert observed["review_assessment"] == "failed"
     assert observed["reviewer_identity"] == "absent"
@@ -810,7 +852,7 @@ def test_requested_review_and_attachment_are_assessed_independently(
     )
     assert valid.disposition == "eligible"
     assert valid.review_binding == valid.attachment_binding == "passed"
-    assert valid.action is None
+    assert valid.remedy is None
 
     report.write_bytes(b"Changed bytes")
     failed = api.verify_evidence(
@@ -823,8 +865,9 @@ def test_requested_review_and_attachment_are_assessed_independently(
     (problem,) = failed.detached_problems
     assert problem.code == "attachment-binding"
     assert failed.reason == problem.message
-    assert failed.action == problem.action
-    assert "prepare a matching attachment declaration" in (failed.action or "")
+    assert failed.remedy is not None
+    assert failed.remedy.detail == problem.action
+    assert "prepare a matching attachment declaration" in (failed.remedy.detail or "")
     command = [
         "evidence",
         "verify",
@@ -842,12 +885,14 @@ def test_requested_review_and_attachment_are_assessed_independently(
     assert "A detached review of the exact candidate PDF is required." not in observed
     assert main(["--json", *command]) == 2
     response = assert_cli_schema(capsys.readouterr().out)
-    assert response["payload"] == failed.as_dict()
+    expected_payload = failed.as_dict()
+    assert expected_payload.pop("outcome_kind") == response["outcome_kind"] == "errors"
+    assert response["payload"] == expected_payload
 
     absent = api.verify_evidence(production, external_validator=(declaration, report))
     assert absent.review_binding == absent.review_assessment == "unmeasured"
     assert absent.reason == failed.reason
-    assert absent.action == failed.action
+    assert absent.remedy == failed.remedy
 
     approval.write_text(json.dumps(approved | {"decision": "reject", "answers": {}}))
     failed = api.verify_evidence(
@@ -857,7 +902,8 @@ def test_requested_review_and_attachment_are_assessed_independently(
     assert failed.attachment_binding == "failed"
     assert failed.review_assessment == "passed"
     assert "reviewer rejected" in failed.reason
-    assert "review blocker" in (failed.action or "")
+    assert failed.remedy is not None
+    assert failed.remedy.action == "resolve-rejected-review"
 
     approval.write_text(json.dumps(approved | {"reviewer": " "}), encoding="utf-8")
     failed = api.verify_evidence(
@@ -883,7 +929,8 @@ def test_requested_review_and_attachment_are_assessed_independently(
         "review-unreadable",
     ]
     assert failed.reason == "Cannot read bounded, unambiguous detached review JSON."
-    assert "finalize a review" in (failed.action or "")
+    assert failed.remedy is not None
+    assert failed.remedy.action == "repair-review"
 
 
 def test_attachment_failure_does_not_replace_an_automated_block(noncompliant: Path) -> None:
@@ -903,7 +950,7 @@ def test_attachment_failure_does_not_replace_an_automated_block(noncompliant: Pa
     failed = api.verify_evidence(noncompliant, external_validator=(declaration, report))
     assert failed.disposition == initial.disposition == "blocked"
     assert failed.reason == initial.reason
-    assert failed.action == initial.action
+    assert failed.remedy == initial.remedy
     assert failed.attachment_binding == "failed"
     assert failed.outcome_kind == "errors"
 
@@ -939,6 +986,104 @@ def test_prepare_refuses_impossible_final_or_draft_size(production: Path, monkey
     with pytest.raises(PackageError, match="reader limit"):
         api.prepare_review(production, output)
     assert not output.exists()
+
+
+def test_blocked_source_without_pdf_gives_the_same_next_step(tmp_path: Path) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt", title="")
+    original = source.read_bytes()
+    bundle = tmp_path / "evidence"
+    api.run(source, api.Plan.for_source(source), bundle, profile=api.Profile.SOURCE)
+    verified = api.verify_evidence(bundle)
+    assert verified.artifact_sha256 is None
+    assert verified.outcome_kind == "passed"
+    assert verified.disposition == "blocked"
+    assert verified.reason_code == "gate-blocked"
+    assert verified.reason == "Candidate audit did not pass its automated gate."
+    assert verified.remedy is not None
+    assert verified.remedy.action == "resolve-run-blocker"
+    assert verified.recorded_readiness is not None
+    assert verified.recorded_readiness.stage == "audit-remediated"
+    output = tmp_path / "draft.json"
+    with pytest.raises(PackageError, match=verified.reason) as failure:
+        api.prepare_review(bundle, output)
+    assert failure.value.as_record().code == "evidence-not-ready"
+    assert failure.value.as_record().remedy == verified.remedy
+    assert not output.exists()
+    html_report = html.parse(str(bundle / "REVIEW.html"))
+    assert html_report.xpath('//*[@id="readiness"]/following-sibling::p[1]/text()') == [
+        verified.reason
+    ]
+    assert html_report.xpath('//*[@id="readiness"]/following-sibling::p[2]/strong/text()') == [
+        "Next step"
+    ]
+    assert "Resolve the recorded blocker" in html_report.xpath(
+        'string(//*[@id="readiness"]/following-sibling::p[2])'
+    )
+    assert html_report.xpath("//main/section/@id")[:3] == ["findings", "checklist", "artifacts"]
+    assert source.read_bytes() == original
+
+
+def test_prepare_checks_minimum_completion_at_the_indented_byte_limit(
+    production: Path, monkeypatch
+) -> None:
+    initial = production.parent / "initial.json"
+    api.prepare_review(production, initial)
+    draft = json.loads(initial.read_bytes())
+    complete = draft | {
+        "reviewer": "x",
+        "reviewed_at": "20000101T00Z",
+        "decision": "approve",
+        "rationale": "x",
+        "answers": dict.fromkeys(draft["answers"], "accept"),
+        "exceptions": dict.fromkeys(draft["exceptions"], "x"),
+    }
+    encoded = json.dumps(complete, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    limit = len(encoded.encode("utf-8"))
+    assert initial.stat().st_size < limit
+    monkeypatch.setattr(detached, "MAX_DRAFT_BYTES", limit - 1)
+    output = production.parent / "bounded.json"
+    with pytest.raises(PackageError, match="reader limit"):
+        api.prepare_review(production, output)
+    assert not output.exists()
+    monkeypatch.setattr(detached, "MAX_DRAFT_BYTES", limit)
+    assert api.prepare_review(production, output).published
+    assert output.read_bytes() == initial.read_bytes()
+
+
+def test_edited_crlf_unicode_draft_has_an_exact_byte_limit(production: Path) -> None:
+    draft = production.parent / "draft.json"
+    api.prepare_review(production, draft)
+    value = json.loads(draft.read_bytes())
+    value.update(
+        reviewer="Építész",
+        reviewed_at="2026-12-29T12:00:00Z",
+        decision="approve",
+        rationale="Maßstab und 履歴 geprüft.",
+        answers=dict.fromkeys(value["answers"], "accept"),
+        exceptions=dict.fromkeys(value["exceptions"], "Reviewed."),
+    )
+    crlf = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").replace("\n", "\r\n")
+    encoded = crlf.encode("utf-8")
+    assert len(encoded) > len(crlf)
+    assert len(encoded) < 8 * 1024 * 1024
+    exact_limit = encoded.ljust(8 * 1024 * 1024, b" ")
+    draft.write_bytes(exact_limit)
+    final = production.parent / "accepted.json"
+    assert api.finalize_review(production, draft, final).published
+    assert api.verify_evidence(production, review=final).disposition == "eligible"
+    assert json.loads(final.read_bytes())["reviewer"] == "Építész"
+    final_payload = final.read_bytes().ljust(512 * 1024, b" ")
+    final.write_bytes(final_payload)
+    assert api.verify_evidence(production, review=final).disposition == "eligible"
+    final.write_bytes(final_payload + b" ")
+    rejected = api.verify_evidence(production, review=final)
+    assert rejected.review_binding == "failed"
+    assert rejected.detached_problems[0].code == "review-unreadable"
+    draft.write_bytes(exact_limit + b" ")
+    refused = production.parent / "refused.json"
+    with pytest.raises(PackageError, match="bounded"):
+        api.finalize_review(production, draft, refused)
+    assert not refused.exists()
 
 
 def test_detached_destinations_cannot_alias_input_or_bundle(production: Path) -> None:

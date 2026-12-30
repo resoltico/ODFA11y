@@ -10,7 +10,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from pypdf import PdfWriter
 
-import odfa11y as api
+from odfa11y import api
 from odfa11y import publish as publication
 from odfa11y.audit.export import Exporter
 from odfa11y.errors import ToolFailure
@@ -67,8 +67,10 @@ def test_admission_checks_replacement_of_the_injected_exporter(tmp_path: Path, k
         ).failed_stage
         == api.Stage.EXPORT_SOURCE
     )
-    with pytest.raises(ToolFailure):
-        api.compare(source, source, native_tools=native)
+    compared = api.compare(source, source, native_tools=native)
+    assert compared.report is None
+    assert compared.failure is not None
+    assert compared.failure.code == "tool-failed"
 
 
 def test_typed_ledger_refuses_a_completed_stage_without_its_required_producer(
@@ -120,7 +122,7 @@ def test_progress_observer_faults_do_not_hide_the_committed_run(tmp_path: Path) 
     def observer(event: ProgressEvent) -> None:
         if (event.step, event.state) in {
             (Step.PREPARE, StepState.RUNNING),
-            (Step.PUBLISH_EVIDENCE, StepState.PASSED),
+            (Step.PUBLISH_EVIDENCE, StepState.COMPLETED),
         }:
             message = "Unpublished local report path"
             raise OSError(message)
@@ -142,7 +144,7 @@ def test_interruption_after_primary_commit_reports_sealed_evidence(tmp_path: Pat
     bundle = tmp_path / "bundle"
 
     def observer(event: ProgressEvent) -> None:
-        if (event.step, event.state) == (Step.PUBLISH_EVIDENCE, StepState.PASSED):
+        if (event.step, event.state) == (Step.PUBLISH_EVIDENCE, StepState.COMPLETED):
             raise KeyboardInterrupt
 
     with pytest.raises(api.SealedRunInterruption) as stopped:
@@ -193,7 +195,7 @@ def test_batch_observation_at_commit_preserves_the_item_receipt(
     target = tmp_path / "batch"
 
     def observe(event: ProgressEvent) -> None:
-        if (event.step, event.state) == (Step.PUBLISH_EVIDENCE, StepState.PASSED):
+        if (event.step, event.state) == (Step.PUBLISH_EVIDENCE, StepState.COMPLETED):
             if interrupt:
                 raise KeyboardInterrupt
             message = "Progress delivery failed."

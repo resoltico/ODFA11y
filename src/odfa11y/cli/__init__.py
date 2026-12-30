@@ -4,7 +4,7 @@
 import signal
 import threading
 
-from odfa11y import NativeTools
+from odfa11y.api import NativeTools
 
 from .commands import main as run_command
 

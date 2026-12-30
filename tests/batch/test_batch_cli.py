@@ -7,7 +7,7 @@ lazy from pathlib import Path
 
 lazy import pytest
 
-from odfa11y import NativeTools, check_plan
+from odfa11y.api import NativeTools, check_plan
 from odfa11y.cli import main
 from tests.batch.test_batch import write_batch_file
 from tests.fixtures.plans import plan_header
@@ -28,6 +28,7 @@ def test_batch_cli_publishes_json_and_returns_aggregate_status(
     status = main([
         "--json",
         "batch",
+        "run",
         str(manifest),
         "--output-dir",
         str(tmp_path / "out"),
@@ -39,9 +40,11 @@ def test_batch_cli_publishes_json_and_returns_aggregate_status(
     assert not captured.err
     response = json.loads(captured.out)
     assert response["kind"] == "result"
-    assert response["command"] == "batch"
+    assert response["command"] == "batch run"
     summary = response["payload"]
-    assert summary == json.loads((tmp_path / "out" / "batch.json").read_text())
+    sealed = json.loads((tmp_path / "out" / "batch.json").read_text())
+    assert response["outcome_kind"] == sealed.pop("outcome_kind")
+    assert summary == sealed
     assert summary["status"] == "failed"
     assert summary["items"][0]["status"] == "recorded"
     assert str(tmp_path) not in captured.out
@@ -51,7 +54,15 @@ def test_batch_cli_text_and_global_validation_have_documented_statuses(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     manifest = write_batch_file(tmp_path, [("one", "missing.odt", "missing.toml")])
-    args = ["batch", str(manifest), "--output-dir", str(tmp_path / "out"), "--profile", "source"]
+    args = [
+        "batch",
+        "run",
+        str(manifest),
+        "--output-dir",
+        str(tmp_path / "out"),
+        "--profile",
+        "source",
+    ]
     assert main(args) == 3
     text = capsys.readouterr().out
     assert "Batch failed (exit 3)." in text
@@ -65,7 +76,7 @@ def _unexpected_native(_path: str | Path | None) -> str:
     pytest.fail("Preview and plan generation must not locate native tools.")
 
 
-@pytest.mark.parametrize("mode", ["--dry-run", "--generate-plans"])
+@pytest.mark.parametrize("mode", ["preview", "generate-plans"])
 @pytest.mark.parametrize(
     "option",
     [
@@ -91,15 +102,16 @@ def test_source_only_batch_modes_reject_explicit_execution_options(
     manifest = write_batch_file(tmp_path, [("one", source.name, plan.name)])
     files = {path: path.read_bytes() for path in (source, plan, manifest)}
     output = tmp_path / "new-parent" / "plans"
-    args = ["--json", "batch", str(manifest), mode, *option]
-    if mode == "--generate-plans":
+    args = ["--json", "batch", mode, str(manifest), *option]
+    if mode == "generate-plans":
         args.extend(["--output-dir", str(output)])
     assert main(args, native_tools=NativeTools(locate=_unexpected_native)) == 4
     captured = capsys.readouterr()
     assert not captured.err
     response = json.loads(captured.out)
     assert response["kind"] == "invocation-error"
-    assert response["failure"]["message"] == f"{mode} does not accept {option[0]}."
+    assert response["command"] == f"batch {mode}"
+    assert option[0] in response["failure"]["message"]
     assert not output.parent.exists()
     assert {path: path.read_bytes() for path in tmp_path.iterdir()} == files
 
@@ -109,10 +121,10 @@ def test_preview_rejects_output_directory_and_generation_mode(
 ) -> None:
     manifest = tmp_path / "not-opened.toml"
     output = tmp_path / "new-parent/plans"
-    assert main(["batch", str(manifest), "--dry-run", "--output-dir", str(output)]) == 4
-    assert "--dry-run does not accept --output-dir." in capsys.readouterr().err
-    assert main(["batch", str(manifest), "--dry-run", "--generate-plans"]) == 4
-    assert "not allowed with argument" in capsys.readouterr().err
+    assert main(["batch", "preview", str(manifest), "--output-dir", str(output)]) == 4
+    assert "unrecognized arguments: --output-dir" in capsys.readouterr().err
+    assert main(["batch", "preview", str(manifest), "--generate-plans"]) == 4
+    assert "unrecognized arguments: --generate-plans" in capsys.readouterr().err
     assert not output.parent.exists()
 
 
@@ -126,11 +138,11 @@ def test_batch_plan_generation_is_native_free_and_preserves_a_colliding_director
     manifest = write_batch_file(tmp_path, [("one", source.name, unused_plan.name)])
     output = tmp_path / "plans"
     native = NativeTools(locate=_unexpected_native)
-    args = ["--json", "batch", str(manifest), "--generate-plans"]
+    args = ["--json", "batch", "generate-plans", str(manifest)]
     assert main(args, native_tools=native) == 4
     response = json.loads(capsys.readouterr().out)
     assert response["kind"] == "invocation-error"
-    assert "require --output-dir" in response["failure"]["message"]
+    assert "required: --output-dir" in response["failure"]["message"]
     assert not output.exists()
 
     args.extend(["--output-dir", str(output)])

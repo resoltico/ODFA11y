@@ -7,8 +7,8 @@ from dataclasses import fields, is_dataclass
 
 from wcwidth import wcswidth, wrap
 
-import odfa11y as api
-from odfa11y import OutcomeKind, Report
+from odfa11y import api
+from odfa11y.api import Report
 
 from .exit_codes import command_exit
 
@@ -179,48 +179,13 @@ def render_reports(
     )
 
 
-def inspection_verdict(status: OutcomeKind, *, comparison: bool) -> str:
-    if comparison:
-        headline = {
-            OutcomeKind.PASSED: "Fidelity comparison passed.",
-            OutcomeKind.STRICT_WARNINGS: "Strict fidelity comparison found warnings.",
-            OutcomeKind.ERRORS: "Fidelity comparison found errors.",
-            OutcomeKind.EXECUTION_FAILURE: "Fidelity comparison could not complete.",
-            OutcomeKind.USAGE_ERROR: "Fidelity comparison was refused.",
-        }[status]
-    else:
-        headline = {
-            OutcomeKind.PASSED: "Audit completed without findings that fail the selected gate.",
-            OutcomeKind.STRICT_WARNINGS: "Strict audit found warnings.",
-            OutcomeKind.ERRORS: "Audit found errors or refused input.",
-            OutcomeKind.EXECUTION_FAILURE: "One or more requested audits could not complete.",
-            OutcomeKind.USAGE_ERROR: "One or more requested audits were refused.",
-        }[status]
-    return f"{headline.removesuffix('.')} (exit {command_exit(status)})."
-
-
 def remedy_hint(remedy: api.Remedy) -> str:
-    target = terminal_text(remedy.target or "the document")
-    detail = terminal_text(remedy.detail or "the declared resource")
-    match remedy.action:
-        case api.RemedyAction.REGENERATE_PLAN:
-            return "Next: generate a fresh plan for this source and review its answers."
-        case api.RemedyAction.REBIND_PLAN:
-            return "Next: create a fresh plan with a named output and review its answers."
-        case api.RemedyAction.CHOOSE_OUTPUT:
-            return "Next: choose an available destination or explicitly replace a regular file."
-        case api.RemedyAction.VERIFY_OUTPUT | api.RemedyAction.RESUME_BATCH:
-            return "Next: " + remedy.action.meaning
-        case api.RemedyAction.INSTALL_TOOL:
-            return f"Next: install or select {target}."
-        case api.RemedyAction.EMBED_RESOURCE:
-            return f"Next: embed {detail} for {target} in the source application."
-        case api.RemedyAction.EDIT_IN_APPLICATION:
-            instruction = terminal_text(remedy.detail or "")
-            return f"Next: edit {target} in the source application. {instruction}".rstrip()
-
-    message = "Unhandled remedy action"
-    raise ValueError(message)
+    lines = ["Next: " + terminal_text(remedy.action.meaning)]
+    if remedy.target:
+        lines.extend(_field("Target: ", remedy.target))
+    if remedy.detail:
+        lines.append(terminal_text(remedy.detail))
+    return "\n".join(lines)
 
 
 def _recovery_lines(problems: Iterable[str], remedy: api.Remedy | None) -> list[str]:
@@ -230,24 +195,12 @@ def _recovery_lines(problems: Iterable[str], remedy: api.Remedy | None) -> list[
     return lines
 
 
-def audit_next_step(result: api.AuditResult) -> str | None:
-    for item in result.inputs:
-        if item.plannable and any(report.decisions for report in item.reports):
-            return (
-                "Next: create a plan with a named output and review its questions.\n"
-                f"Plan source: {terminal_text(item.source)}"
-            )
-    return None
-
-
-def render_remediation(result: api.RemediationResult, *, preview: bool) -> str:
-    lines = ["Preview. Nothing written."] if preview else []
+def render_remediation(result: api.RemediationResult) -> str:
+    label = "Remediation preview" if result.intent == "preview" else "Remediation publication"
+    lines = [f"{label}. {result.publication.meaning}"]
     for outcome in result.outcomes:
         target = f" [{terminal_text(outcome.target)}]" if outcome.target else ""
-        proposed = preview and outcome.status.value == "applied"
-        status = "proposed" if proposed else outcome.status.value
-        detail = f"In-memory trial: {outcome.message}" if proposed else outcome.message
-        lines += _field(f"- {status} {outcome.kind_id}{target}: ", detail)
+        lines += _field(f"- {outcome.status.value} {outcome.kind_id}{target}: ", outcome.message)
         if outcome.failure and outcome.failure.remedy:
             lines.append(remedy_hint(outcome.failure.remedy))
     for prediction in result.predictions:
@@ -269,11 +222,8 @@ def render_remediation(result: api.RemediationResult, *, preview: bool) -> str:
         f"Schema: {schema.status}; ODF {schema.version}; {schema.before_count} before, "
         f"{schema.after_count} after, {schema.new_count} new"
     )
-    match result.publication:
-        case api.PublicationState.PUBLISHED:
-            lines += _field("Wrote: ", result.destination)
-        case api.PublicationState.REFUSED:
-            lines.append("Not published; review the failed guards.")
+    if result.published:
+        lines += _field("Output: ", result.destination)
     if result.output_failure:
         lines += _field("Output: ", result.output_failure.message)
     lines.append(f"Remediation exit {command_exit(result.outcome_kind)}.")
@@ -285,7 +235,7 @@ def _stage_detail(stage: api.StageResult) -> str:
         case api.Refused(error=error) | api.Crashed(error=error):
             return error.message
         case api.Skipped(reason=reason, stage=producer):
-            return reason.value + (f": {producer.value}" if producer else "")
+            return reason.meaning + (f" Producer: {producer.label}." if producer else "")
         case api.NotApplicable(reason=reason):
             return reason
     if stage.report:
@@ -302,10 +252,11 @@ def _stage_detail(stage: api.StageResult) -> str:
 def _stage_lines(stages: Iterable[api.StageResult], *, indent: str = "") -> list[str]:
     lines = []
     for stage in stages:
-        status = stage.outcome.status
-        if stage.name is api.Stage.AUDIT_SOURCE and isinstance(stage.outcome, api.Passed):
-            status = "observed"
-        lines += _field(f"{indent}- {stage.name.value}: {status}; ", _stage_detail(stage))
+        lines += _field(
+            f"{indent}- {stage.name.label}. Completion: {stage.completion.label}. "
+            f"Gate: {stage.gate.label}. ",
+            _stage_detail(stage),
+        )
         if isinstance(stage.outcome, api.Refused | api.Crashed):
             error = stage.outcome.error
             lines += [indent + line for line in _recovery_lines(error.problems, error.remedy)]
@@ -318,11 +269,10 @@ def render_run(
     *,
     output_failure: api.RunOutputFailure | api.RunInterrupted | None = None,
 ) -> str:
-    status = (
-        f"{record.failed_stage.label} failed."
-        if record.failed_stage
-        else "The selected run stages completed."
-    )
+    gate = record.recorded_gate.label
+    status = f"Run gate: {gate}."
+    if record.failed_stage:
+        status += f" First blocker: {record.failed_stage.label}."
     lines = [status, *_field("Evidence saved at ", directory), f"Profile: {record.profile.value}"]
     lines += _stage_lines(record.stages)
     lines += _field("Review: ", str(directory) + "/REVIEW.html")
@@ -339,7 +289,10 @@ def render_run(
 
 
 def render_batch(record: api.BatchRecord, directory) -> str:
-    lines = [f"Profile: {record.profile.value}"]
+    lines = [
+        f"Batch {record.status} (exit {command_exit(record.outcome_kind)}).",
+        f"Profile: {record.profile.value}",
+    ]
     for item in record.items:
         facts = [item.status]
         if item.outcome_kind is not None:
@@ -361,12 +314,15 @@ def render_batch(record: api.BatchRecord, directory) -> str:
     if record.recovery:
         lines.append(remedy_hint(record.recovery))
     lines += _field("Evidence: ", directory)
-    lines.append(f"Batch {record.status} (exit {command_exit(record.outcome_kind)}).")
     return "\n".join(lines)
 
 
 def render_doctor(info: api.DoctorResult) -> str:
-    lines = [f"odfa11y: {info.odfa11y}; Python: {info.python}", f"Platform: {info.platform}"]
+    lines = [
+        f"Environment probe exit {command_exit(info.outcome_kind)}.",
+        f"odfa11y: {info.odfa11y}; Python: {info.python}",
+        f"Platform: {info.platform}",
+    ]
     lines += [f"{name}: {version}" for name, version in info.libraries.items()]
     for tool in (info.toolchain.libreoffice, info.toolchain.verapdf):
         if tool:
@@ -379,6 +335,5 @@ def render_doctor(info: api.DoctorResult) -> str:
         lines += _field("  Related rules: ", ", ".join(result.related_rules))
         if result.reason:
             lines += _field("  Reason: ", result.reason)
-    lines.append(f"Environment probe exit {command_exit(info.outcome_kind)}.")
     lines.append("Scope: dependency identities and scoped experiments; no conformance verdict.")
     return "\n".join(lines)
