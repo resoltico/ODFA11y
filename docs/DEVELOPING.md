@@ -125,7 +125,7 @@ uv run --no-sync python -m tools.check reference
 
 One generator derives CLI/options, rules, plan fields, schemas, glossary and the
 [native capability probe catalogue](CAPABILITIES.md) from their code owners. Generation
-does not run native tools. Use `odfa11y doctor --format json` to measure the actual installed
+does not run native tools. Use `odfa11y --json doctor` to measure the actual installed
 tools; retain the result with the document qualification evidence.
 
 ## Native document fixtures
@@ -153,7 +153,9 @@ may retain useful scratch evidence; these settings are not an operating-system s
 and notices, rebuilds from the extracted source archive byte-for-byte, then verifies an
 isolated installed wheel with locked hashed runtime dependencies. The
 [root-only examples](../tools/core_examples.py) run outside the checkout under that installed
-interpreter, with import and normative-schema provenance checks.
+interpreter, with import and normative-schema provenance checks. The release gate also
+invokes the installed console script and module outside the checkout and resolves the
+CLI envelope's payload schemas from the wheel without network access.
 
 The sdist contains build metadata, README, project/commercial/third-party notices and
 runtime source/resources. Contributor tests, tools, CI files, locks and docs are checkout

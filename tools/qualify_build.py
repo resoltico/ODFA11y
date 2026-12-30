@@ -18,6 +18,7 @@ from tools.release_artifacts import ReleaseArtifacts, capture_distributions, dis
 from tools.source_inventory import read_resolved_source
 
 ROOT = Path(__file__).resolve().parents[1]
+CLI_SMOKE = "tools/installed_cli_examples.py"
 SMOKE = """import hashlib
 import importlib.metadata
 import json
@@ -112,6 +113,7 @@ def qualification_inputs(root: Path, manifest: bytes) -> dict[str, bytes]:
         "pyproject.toml": manifest,
         "uv.lock": read_resolved_source(root, "uv.lock"),
         "tools/core_examples.py": read_resolved_source(root, "tools/core_examples.py"),
+        CLI_SMOKE: read_resolved_source(root, CLI_SMOKE),
     }
 
 
@@ -183,6 +185,11 @@ def qualify(
         (smoke / "expected.json").write_text(json.dumps(project))
         (smoke / "smoke.py").write_text(SMOKE)
         _run([str(python), "-I", str(smoke / "smoke.py"), str(smoke / "expected.json")], smoke)
+        cli_smoke = work / "cli"
+        cli_smoke.mkdir()
+        script = cli_smoke / Path(CLI_SMOKE).name
+        script.write_bytes(inputs[CLI_SMOKE])
+        _run([str(python), "-I", str(script)], cli_smoke)
     except BaseException:
         sys.stderr.write(f"Qualification evidence retained at {work}\n")
         raise
