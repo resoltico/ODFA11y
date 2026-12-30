@@ -119,3 +119,26 @@ def test_foreign_summary_discovered_at_commit_is_preserved(
     assert refused.recovery is None
     assert refused.publications["batch-summary"] == "unpublished"
     assert summary.read_bytes() == foreign
+
+
+def test_summary_reader_and_writer_apply_the_same_exact_byte_ceiling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest, target = _batch(tmp_path, "target")
+    current = (target / "batch.json").read_bytes()
+    record = api.batch(manifest, target, profile=api.Profile.SOURCE, resume=True)
+    summary = record.summary(json.loads(current)["journal_sha256"])
+    adjacent = tmp_path / "adjacent"
+    adjacent.mkdir()
+    monkeypatch.setattr(_summary, "MAX_SUMMARY_BYTES", len(current) - 1)
+    with pytest.raises(api.IoFailure, match="size limit"):
+        _summary.publish_summary(adjacent, summary)
+    with pytest.raises(api.OutputOccupied, match="unsafe"):
+        _summary.observe_summary(target, summary)
+    assert not (adjacent / "batch.json").exists()
+    assert (target / "batch.json").read_bytes() == current
+
+    monkeypatch.setattr(_summary, "MAX_SUMMARY_BYTES", len(current))
+    _summary.publish_summary(adjacent, summary)
+    assert _summary.observe_summary(adjacent, summary) is _summary.SummaryCheckpoint.CURRENT
+    assert (adjacent / "batch.json").read_bytes() == current
