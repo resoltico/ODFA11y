@@ -133,10 +133,10 @@ def _final(draft: ReviewDraft) -> JsonObject:
         "policy": draft.policy,
         "manifest_sha256": draft.manifest_sha256,
         "artifact_sha256": draft.artifact_sha256,
-        "reviewer": draft.reviewer,
-        "reviewed_at": draft.reviewed_at,
+        "reviewer": draft.reviewer or "",
+        "reviewed_at": draft.reviewed_at or "",
         "decision": draft.decision,
-        "rationale": draft.rationale,
+        "rationale": draft.rationale or "",
         "answers": {key: value for key, value in draft.answers.items() if value is not None},
         "exceptions": {key: value for key, value in draft.exceptions.items() if value is not None},
     }
@@ -193,14 +193,10 @@ def finalize_review(
         raise DetachedRecordProblem(
             "draft-malformed", "The review draft has invalid fields."
         ) from error
-    if supplied.decision is None or not all((
-        supplied.reviewer,
-        supplied.reviewed_at,
-        supplied.rationale,
-    )):
+    if supplied.decision is None:
         raise DetachedRecordProblem(
             "review-unanswered",
-            "Declare the reviewer, UTC time, rationale and decision explicitly.",
+            "Declare the review decision explicitly.",
         )
     final = _final(supplied)
     evaluate_review(

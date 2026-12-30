@@ -259,6 +259,8 @@ The version 1 declaration records the manifest, PDF and report digests and the
 operator's tool, scope and privacy statements. Verification evaluates the attachment
 binding and detached review independently. The verification result identifies the
 primary blocker and its next action. When a bound review fails assessment, finalization
-and verification report the same exact missing or unknown identifiers. Human output
+and verification report the same exact missing or unknown identifiers. Binding verifies
+the selected manifest and candidate PDF. Assessment separately checks the reviewer, UTC
+timestamp, rationale and recorded answers. Human output
 shows a bounded sample. Machine output carries the typed differences. An attachment neither evaluates the
 report's content nor establishes the native validation stage or human approval.
