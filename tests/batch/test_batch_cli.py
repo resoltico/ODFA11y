@@ -46,6 +46,10 @@ def test_batch_cli_publishes_json_and_returns_aggregate_status(
     summary = response["payload"]
     sealed = json.loads((tmp_path / "out" / "batch.json").read_text())
     assert response["outcome_kind"] == sealed.pop("outcome_kind")
+    assert sealed.pop("schema_version") == 3
+    assert summary.pop("schema_version") == 4
+    assert summary.pop("cleanup_failure") is None
+    assert summary.pop("unmeasured_ids") == []
     assert summary == sealed
     assert summary["status"] == "failed"
     assert summary["items"][0]["status"] == "recorded"

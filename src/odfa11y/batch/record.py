@@ -2,20 +2,22 @@
 """Immutable batch snapshots derive acceptance from runs and preparation failures."""
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Literal
 lazy from pathlib import Path
 
 from odfa11y.batch.journal import CompletedRun
 from odfa11y.contracts import JsonProperty, record_dict
-from odfa11y.errors import RemedyAction
+from odfa11y.errors import InvalidOption, RemedyAction
 from odfa11y.evidence.failure import RecordedFailure, RecordedRemedy
 from odfa11y.publish import publish_file
 from odfa11y.run.record import RunRecord, StageResult
 from odfa11y.status import CommitObservation, OutcomeKind, Profile, WarningPolicy, combine_statuses
 lazy from odfa11y.contracts import JsonObject
 lazy from odfa11y.progress import ProgressDeliveryFailure, Stage
+
+BATCH_RESULT_VERSION = 4
 
 
 class JournalWork(StrEnum):
@@ -96,6 +98,8 @@ class BatchRecord:
     failure: RecordedFailure | None = None
     summary_failure: RecordedFailure | None = None
     _progress_failures: tuple[ProgressDeliveryFailure, ...] = ()
+    _unmeasured_ids: tuple[str, ...] = field(default=(), compare=False)
+    _cleanup_failure: RecordedFailure | None = field(default=None, compare=False)
 
     _root_commit: CommitObservation = field(default=CommitObservation.NOT_REQUESTED, compare=False)
     _blocked: bool = field(default=False, compare=False)
@@ -112,7 +116,9 @@ class BatchRecord:
         """Report the initialized root, item evidence, and each summary write separately."""
         if any(item.evidence is not None for item in self.items):
             items = CommitObservation.COMMITTED
-        elif any(item._checkpoint_failure or item.status == "interrupted" for item in self.items):
+        elif self.unmeasured_ids or any(
+            item._checkpoint_failure or item.status == "interrupted" for item in self.items
+        ):
             items = CommitObservation.UNKNOWN
         else:
             items = CommitObservation.UNPUBLISHED
@@ -128,6 +134,16 @@ class BatchRecord:
         return self._progress_failures
 
     @property
+    def unmeasured_ids(self) -> tuple[str, ...]:
+        """Items whose retained checkpoint was not observed in this invocation."""
+        return self._unmeasured_ids
+
+    @property
+    def cleanup_failure(self) -> RecordedFailure | None:
+        """Invocation-local failure after the batch reached an observed result."""
+        return self._cleanup_failure
+
+    @property
     def strict(self) -> bool:
         return self.warning_policy.strict
 
@@ -136,14 +152,23 @@ class BatchRecord:
         item_outcomes = (item.outcome_kind or OutcomeKind.PASSED for item in self.items)
         return combine_statuses((
             *item_outcomes,
-            *(failure.outcome_kind for failure in (self.failure, self.summary_failure) if failure),
+            *(
+                item._checkpoint_failure.outcome_kind
+                for item in self.items
+                if item._checkpoint_failure is not None
+            ),
+            *(
+                failure.outcome_kind
+                for failure in (self.failure, self.summary_failure, self.cleanup_failure)
+                if failure
+            ),
         ))
 
     @JsonProperty
     def status(self) -> Literal["running", "completed", "failed", "interrupted"]:
         if self._interrupted:
             return "interrupted"
-        if self.failure or self.summary_failure or self._complete:
+        if self.failure or self.summary_failure or self.cleanup_failure or self._complete:
             return "failed" if self.outcome_kind else "completed"
         return "running"
 
@@ -171,6 +196,10 @@ class BatchRecord:
             minimum = self._minimum_evidence_bytes
             detail = f"Set the evidence byte limit to at least {minimum} bytes."
             return RecordedRemedy(RemedyAction.RESUME_BATCH, detail=detail)
+        if self.unmeasured_ids:
+            return RecordedRemedy(
+                RemedyAction.RESUME_BATCH, detail="Reconcile the unmeasured batch checkpoints."
+            )
         if self._journal_work:
             detail = " ".join(
                 work.meaning for work in dict.fromkeys(kind for _, kind in self._journal_work)
@@ -184,10 +213,26 @@ class BatchRecord:
         return None
 
     def as_dict(self) -> JsonObject:
-        """Serialize summary facts without duplicating the per-run evidence records."""
-        return record_dict(self)
+        """Serialize the live batch result, including invocation-only observations."""
+        cleanup = record_dict(self.cleanup_failure) if self.cleanup_failure is not None else None
+        return {
+            **record_dict(self),
+            "schema_version": BATCH_RESULT_VERSION,
+            "unmeasured_ids": list(self.unmeasured_ids),
+            "cleanup_failure": cleanup,
+        }
+
+    def summary_dict(self) -> JsonObject:
+        """Project the durable v3 summary from a fully observed batch."""
+        if self.unmeasured_ids or self._blocked:
+            message = "A blocked or incompletely observed batch cannot publish a summary."
+            raise InvalidOption(message)
+        return record_dict(replace(self, _cleanup_failure=None))
+
+    def summary_bytes(self) -> bytes:
+        return (json.dumps(self.summary_dict(), indent=2, sort_keys=True) + "\n").encode("utf-8")
 
     def publish(self, output: Path) -> None:
         """Atomically replace batch.json while retaining the previous valid snapshot on failure."""
-        payload = (json.dumps(self.as_dict(), indent=2, sort_keys=True) + "\n").encode("utf-8")
+        payload = self.summary_bytes()
         publish_file(output / "batch.json", lambda stream: stream.write(payload), replace=True)

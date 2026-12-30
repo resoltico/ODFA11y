@@ -39,6 +39,7 @@ from odfa11y.application.verify_evidence import (
     verify_evidence,
 )
 from odfa11y.batch import BatchRecord
+from odfa11y.batch.record import BATCH_RESULT_VERSION
 from odfa11y.decisions import Decision, DecisionKind, DecisionScope, OpenDecision, decode_answer
 from odfa11y.errors import (
     DocumentRefusal,
@@ -98,6 +99,7 @@ from odfa11y.targets import Fingerprint, Target, TargetPath
 from odfa11y.version import __version__
 
 __all__ = [
+    "BATCH_RESULT_VERSION",
     "WORKFLOW_OPTIONS",
     "ArtifactRepresentation",
     "AuditCheck",

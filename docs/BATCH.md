@@ -103,18 +103,22 @@ manifest digest.
 
 A damaged or foreign destination blocks continuation. The response identifies
 the conflict and retains independently verified final items, including ones
-after the blocker. An unverified item is refused and stays out of the pending
-and remaining lists. A conflict limited to staging can block continuation
-while the independently verified final bundle remains recorded. The command
-leaves the existing summary and item files in place when reconciliation finds
-a conflict.
+after the blocker. An item whose evidence fails verification is refused.
+Cancellation ends a read-only scan immediately. The live version 4 batch
+result preserves observations already made and lists unchecked items in
+`unmeasured_ids`, separate from pending execution. The version 3 summary and
+item evidence stay intact when the scan stops or finds a conflict. A later
+private cleanup failure appears as `cleanup_failure` and contributes to the
+command outcome alongside the original blocker.
 
 Follow the reported recovery action after a recoverable stop. A batch whose
 items are all recorded can still need `--resume` to write the terminal
-checkpoint, retire its staging receipt, or refresh its summary. That work
-preserves the sealed item bytes and can be required even when `remaining_ids`
-is empty. Resume retries missing, uncommitted items and retains terminal
-preparation refusals.
+checkpoint, retire its staging receipt, or refresh a missing or stale summary.
+An interrupted retry preserves a summary-repair action already established
+by the matched scan. An already-current summary needs no repair. Checkpoint
+work preserves the sealed item bytes and can be required even when
+`remaining_ids` is empty. Resume retries missing, uncommitted items and retains
+terminal preparation refusals.
 
 `--wall-time` is a cooperative invocation budget. Preparation checks it during input capture
 and before and after tool discovery. Native version probes, conversion and validation receive

@@ -23,7 +23,7 @@ integrity = api.verify_evidence("evidence")
 | `export` | `ExportResult`: published PDF; validation remains a separate request. |
 | `compare` | `ComparisonResult`: fidelity report, inspection outcome, and requested representation state. |
 | `run` | `RunRecord`: profile, typed stage outcomes, decisions and established facts. |
-| `batch` | `BatchRecord`: recorded profile, item outcomes, pending and remaining IDs, and evidence references. |
+| `batch` | `BatchRecord`: live item observations, unmeasured IDs, recovery, cleanup failure and evidence references. |
 | `verify_evidence` | `VerificationResult`: bundle integrity, record format, completeness, review binding and disposition. |
 | `prepare_review`, `finalize_review`, `prepare_attachment` | `OutputReceipt`: detached file destination, media type and publication state. |
 | `doctor` | `DoctorResult`: tool identities, scoped measurements and unavailable operations. |
@@ -58,3 +58,6 @@ and a source-bound `Plan.for_source`; target decisions require the current domai
 `check_plan(source, reviewed)` compiles the reviewed answers without applying them. [Executable examples](../tools/core_examples.py) use this facade and qualify
 an installed wheel outside the checkout. Low-level model/native calls leave guard policy,
 publication and native isolation to their caller.
+
+`BatchRecord.as_dict()` returns the live version 4 result. `BatchRecord.summary_dict()`
+projects the durable version 3 summary from a fully observed batch that can publish.

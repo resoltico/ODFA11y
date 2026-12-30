@@ -545,7 +545,7 @@ def _batch_parser(root: TerminalParser, commands) -> None:
         "run",
         "Execute batch items and retain a resumable journal.",
         "odfa11y batch run batch.toml --output-dir batch-evidence",
-        Leaf(commands._batch, ("batch",)),
+        Leaf(commands._batch, ("batch-result",)),
     )
     _batch_file(parser)
     _run_options(parser)

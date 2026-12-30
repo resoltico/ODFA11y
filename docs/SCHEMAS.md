@@ -24,6 +24,7 @@ Registered facts and decisions are closed vocabularies.
 | `output-receipt` | 1 | [output-receipt.schema.json](../src/odfa11y/schemas/output-receipt.schema.json) |
 | `rule-explanation` | 1 | [rule-explanation.schema.json](../src/odfa11y/schemas/rule-explanation.schema.json) |
 | `batch` | 3 | [batch.schema.json](../src/odfa11y/schemas/batch.schema.json) |
+| `batch-result` | 4 | [batch-result.schema.json](../src/odfa11y/schemas/batch-result.schema.json) |
 | `bulk-plan` | 2 | [bulk-plan.schema.json](../src/odfa11y/schemas/bulk-plan.schema.json) |
 | `batch-preview` | 1 | [batch-preview.schema.json](../src/odfa11y/schemas/batch-preview.schema.json) |
 | `evidence-verification` | 6 | [evidence-verification.schema.json](../src/odfa11y/schemas/evidence-verification.schema.json) |

@@ -293,6 +293,28 @@ def render_batch(record: api.BatchRecord, directory) -> str:
         f"Batch {record.status} (exit {command_exit(record.outcome_kind)}).",
         f"Profile: {record.profile.value}",
     ]
+    lines += _batch_item_lines(record)
+    if record.failure:
+        lines += _field("Batch stopped: ", record.failure.message)
+    if record.summary_failure:
+        lines += _field("Summary publication: ", record.summary_failure.message)
+    if record.cleanup_failure:
+        lines += _field("Cleanup diagnostic: ", record.cleanup_failure.message)
+    if record.unmeasured_ids:
+        lines += _field("Unmeasured: ", ", ".join(record.unmeasured_ids))
+    if record.remaining_ids:
+        lines += _field("Remaining: ", ", ".join(record.remaining_ids))
+    if record.recovery:
+        lines.append(remedy_hint(record.recovery))
+    if record.publications["batch-root"] is api.CommitObservation.UNPUBLISHED:
+        lines += _field("Unpublished batch destination: ", directory)
+    else:
+        lines += _field("Evidence: ", directory)
+    return "\n".join(lines)
+
+
+def _batch_item_lines(record: api.BatchRecord) -> list[str]:
+    lines = []
     for item in record.items:
         facts = [item.status]
         if item.outcome_kind is not None:
@@ -305,19 +327,7 @@ def render_batch(record: api.BatchRecord, directory) -> str:
             lines += _field("  Reason: ", item.error.message)
             lines += _recovery_lines(item.error.problems, item.error.remedy)
         lines += _stage_lines(item.stages, indent="  ")
-    if record.failure:
-        lines += _field("Batch stopped: ", record.failure.message)
-    if record.summary_failure:
-        lines += _field("Summary publication: ", record.summary_failure.message)
-    if record.remaining_ids:
-        lines += _field("Remaining: ", ", ".join(record.remaining_ids))
-    if record.recovery:
-        lines.append(remedy_hint(record.recovery))
-    if record.publications["batch-root"] is api.CommitObservation.UNPUBLISHED:
-        lines += _field("Unpublished batch destination: ", directory)
-    else:
-        lines += _field("Evidence: ", directory)
-    return "\n".join(lines)
+    return lines
 
 
 def render_doctor(info: api.DoctorResult) -> str:

@@ -17,6 +17,8 @@ from referencing import Registry, Resource
 EXECUTABLE = Path(sys.executable).with_name("odfa11y.exe" if os.name == "nt" else "odfa11y")
 CLI_CONTRACT = "odfa11y-cli/3"
 ENVELOPE_VERSION = 3
+BATCH_RESULT_VERSION = 4
+BATCH_SUMMARY_VERSION = 3
 FINDINGS = 2
 
 
@@ -143,6 +145,27 @@ def _check_batch(source: str) -> None:
     )
     _require((Path("plans") / "guide.toml").is_file(), "Batch generation produced no plan.")
 
+    result = _envelope(
+        _invoke(
+            "--json",
+            "batch",
+            "run",
+            "batch.toml",
+            "--profile",
+            "source",
+            "--output-dir",
+            "batch-evidence",
+        ),
+        code=0,
+        kind="result",
+    )
+    live = result["payload"]
+    summary = json.loads((Path("batch-evidence") / "batch.json").read_bytes())
+    _require(live["schema_version"] == BATCH_RESULT_VERSION, live)
+    _require(summary["schema_version"] == BATCH_SUMMARY_VERSION, summary)
+    _require(live["unmeasured_ids"] == [] and live["cleanup_failure"] is None, live)
+    _require(live["items"] == summary["items"], result)
+
 
 def _check_native_target_policy() -> None:
     config = _envelope(
@@ -189,6 +212,7 @@ def main() -> None:
     )
     value = _envelope(version, code=0, kind="version")
     _require(value["cli_contract"] == CLI_CONTRACT, value)
+    _require(value["capabilities"]["batch"] == "batch-result/4", value)
     _require(value["version"] == distribution("odfa11y").version, value)
     _envelope(_invoke("--json", "evidence", "unlisted", "--help"), code=4, kind="invocation-error")
     _check_machine_help()

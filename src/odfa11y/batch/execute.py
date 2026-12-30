@@ -29,6 +29,7 @@ from odfa11y.batch.journal import (
     write_json,
 )
 from odfa11y.batch.record import BatchItemResult, BatchRecord, JournalWork
+from odfa11y.batch.summary import SummaryCheckpoint, observe_summary
 from odfa11y.budget import Budget, BudgetExceeded, EvidenceBudgetExceeded
 from odfa11y.capture import MAX_SOURCE_BYTES, CapturedSource, capture_source
 from odfa11y.contracts import JsonObject, record_dict
@@ -113,6 +114,14 @@ class _ItemCheckpoint:
     def byte_count(self) -> int:
         retained = self.promotion.evidence if self.promotion else self.terminal_evidence
         return retained.byte_count if retained else 0
+
+
+@dataclass(frozen=True, slots=True)
+class _CheckpointScan:
+    items: tuple[_ItemCheckpoint, ...] = ()
+    blocker: RecordedFailure | None = None
+    stopped: KeyboardInterrupt | BudgetExceeded | None = None
+    unmeasured_ids: tuple[str, ...] = ()
 
 
 def execute(
@@ -236,15 +245,13 @@ def _after_batch_cleanup(
     result: BatchRecord, output: Path, error: OSError | OdfA11yError | KeyboardInterrupt
 ) -> BatchRecord:
     observed = _stop_failure(error, output)
-    if result.failure is None:
-        failure = replace(observed, message=f"Batch cleanup failed. {observed.message}")
-    else:
-        failure = replace(
-            result.failure,
-            problems=(*result.failure.problems, f"Batch cleanup failed. {observed.message}"),
-        )
+    cleanup_failure = replace(
+        observed, message=f"Batch cleanup failed. {observed.message}", remedy=None
+    )
     return replace(
-        result, failure=failure, _blocked=result._blocked or isinstance(error, OutputOccupied)
+        result,
+        _cleanup_failure=cleanup_failure,
+        _blocked=result._blocked or isinstance(error, OutputOccupied),
     )
 
 
@@ -320,21 +327,19 @@ def _execute_items(
     admitted = False
     notify = run.observer
     try:
-        checkpoints, blocker = _project_remaining(run, identity, prepared)
-        if blocker is not None:
-            return _blocked_batch(record, tuple(item.result for item in checkpoints), blocker)
-        if (retained := sum(checkpoint.byte_count for checkpoint in checkpoints)) > 0:
-            run.budget.retain(retained)
+        scan = _project_remaining(run, identity, prepared, check_deadline=True)
+        if scan.stopped is not None:
+            return _finish_stopped(run, record, (), scan, error=scan.stopped, write_summary=False)
+        checkpoints = scan.items
+        if scan.blocker is not None:
+            return _blocked_batch(record, tuple(item.result for item in checkpoints), scan.blocker)
+        first_summary = not resume and _untouched(run)
+        if not first_summary:
+            record = _observe_summary(run, record, checkpoints)
+        record = _start_items(run, record, checkpoints, first_summary=first_summary)
         admitted = True
-        if not resume and _untouched(run):
-            initial = _publish_summary(record, run.output)
-            record = replace(record, _initial_summary_commit=initial._summary_commit)
-            if initial.summary_failure is not None:
-                return replace(
-                    initial,
-                    _initial_summary_commit=initial._summary_commit,
-                    _summary_commit=CommitObservation.NOT_REQUESTED,
-                )
+        if record.summary_failure is not None:
+            return record
         for item, checkpoint in zip(prepared, checkpoints, strict=True):
             run.budget.check_time()
             id_ = item.item.id
@@ -355,7 +360,7 @@ def _execute_items(
     except (KeyboardInterrupt, OdfA11yError, OSError) as error:
         offset = len(completed)
         prior = checkpoints[offset:] if checkpoints is not None else None
-        remaining, conflict = _after_stop(
+        remaining = _after_stop(
             run,
             identity,
             prepared[offset:],
@@ -367,27 +372,56 @@ def _execute_items(
             record,
             tuple(completed),
             remaining,
-            conflict=conflict,
             error=error,
-            write_summary=admitted and (not resume or advanced or remaining != prior),
+            write_summary=admitted and (not resume or advanced or remaining.items != prior),
         )
     else:
-        result = replace(record, items=tuple(completed), _complete=True)
+        result = replace(record, items=tuple(completed), _complete=True, _summary_pending=False)
     return _publish_summary(result, run.output)
+
+
+def _start_items(
+    run: _Execution,
+    record: BatchRecord,
+    checkpoints: tuple[_ItemCheckpoint, ...],
+    *,
+    first_summary: bool,
+) -> BatchRecord:
+    """Admit retained evidence before attempting any summary write."""
+    if (retained := sum(checkpoint.byte_count for checkpoint in checkpoints)) > 0:
+        run.budget.retain(retained)
+    if not first_summary:
+        return record
+    initial = _publish_summary(record, run.output)
+    return replace(
+        initial,
+        _initial_summary_commit=initial._summary_commit,
+        _summary_commit=CommitObservation.NOT_REQUESTED,
+    )
+
+
+def _observe_summary(
+    run: _Execution, record: BatchRecord, checkpoints: tuple[_ItemCheckpoint, ...]
+) -> BatchRecord:
+    items = tuple(checkpoint.result for checkpoint in checkpoints)
+    final = all(item.status in {"recorded", "refused"} for item in items)
+    expected = replace(record, items=items, _complete=final)
+    summary = observe_summary(run.output, expected)
+    return replace(record, _summary_pending=summary is not SummaryCheckpoint.CURRENT)
 
 
 def _finish_stopped(
     run: _Execution,
     record: BatchRecord,
     completed: tuple[BatchItemResult, ...],
-    remaining: tuple[_ItemCheckpoint, ...],
+    scan: _CheckpointScan,
     *,
-    conflict: RecordedFailure | None,
     error: OSError | OdfA11yError | KeyboardInterrupt,
     write_summary: bool,
 ) -> BatchRecord:
     failure = _stop_failure(error, run.output)
     interrupted = isinstance(error, KeyboardInterrupt | BudgetExceeded)
+    conflict = scan.blocker
     if conflict is not None and conflict != failure:
         strongest = (
             failure.outcome_kind
@@ -397,7 +431,8 @@ def _finish_stopped(
         failure = replace(
             conflict, outcome_kind=strongest, problems=(*conflict.problems, failure.message)
         )
-    observed = (*completed, *(checkpoint.result for checkpoint in remaining))
+    observed = (*completed, *(checkpoint.result for checkpoint in scan.items))
+    record = replace(record, _unmeasured_ids=scan.unmeasured_ids)
     if conflict is not None or isinstance(error, OutputOccupied):
         return _blocked_batch(replace(record, _interrupted=interrupted), observed, failure)
     result = replace(
@@ -407,14 +442,14 @@ def _finish_stopped(
         _interrupted=interrupted,
         _journal_work=tuple(
             (checkpoint.result.id, checkpoint.journal_work)
-            for checkpoint in remaining
+            for checkpoint in scan.items
             if checkpoint.journal_work is not None
         ),
         _minimum_evidence_bytes=(
             error.required_bytes if isinstance(error, EvidenceBudgetExceeded) else None
         ),
     )
-    if not write_summary:
+    if not write_summary or scan.unmeasured_ids:
         return replace(result, _summary_commit=CommitObservation.NOT_REQUESTED)
     return _publish_summary(replace(result, _summary_pending=True), run.output)
 
@@ -439,14 +474,14 @@ def _after_stop(
     prior: tuple[_ItemCheckpoint, ...] | None,
     *,
     refresh: bool,
-) -> tuple[tuple[_ItemCheckpoint, ...], RecordedFailure | None]:
+) -> _CheckpointScan:
     if prior is None:
-        return _project_remaining(run, identity, pending)
+        return _CheckpointScan(unmeasured_ids=tuple(item.item.id for item in pending))
     if not refresh:
-        return prior, None
+        return _CheckpointScan(prior)
     # Only the in-flight item can have advanced since the matched scan.
-    current, conflict = _project_remaining(run, identity, pending[:1])
-    return (*current, *prior[1:]), conflict
+    current = _project_remaining(run, identity, pending[:1])
+    return replace(current, items=(*current.items, *prior[1:]))
 
 
 def _untouched(run: _Execution) -> bool:
@@ -500,26 +535,43 @@ def _project_remaining(
     run: _Execution,
     identity: str,
     items: tuple[PreparedItem, ...],
-) -> tuple[tuple[_ItemCheckpoint, ...], RecordedFailure | None]:
+    *,
+    check_deadline: bool = False,
+) -> _CheckpointScan:
     """Observe every independent item without advancing its journal."""
     results = []
-    conflict = None
-    for item in items:
-        id_ = item.item.id
-        binding = digest_of({"batch": identity, "id": id_})
-        try:
-            observed = _project_item(run, item, binding)
-        except (OSError, OdfA11yError) as error:
-            # A conflicting destination provides no completion evidence.
-            failure = _checkpoint_failure(error, run.output)
-            observed = _ItemCheckpoint(BatchItemResult(id_, _checkpoint_failure=failure))
-        if (failure := observed.result._checkpoint_failure) is not None and (
-            conflict is None
-            or (conflict.code != "output-occupied" and failure.code == "output-occupied")
-        ):
-            conflict = failure
-        results.append(observed)
-    return tuple(results), conflict
+    try:
+        for item in items:
+            if check_deadline:
+                run.budget.check_time()
+            binding = digest_of({"batch": identity, "id": item.item.id})
+            results.append(_measure_checkpoint(run, item, binding))
+        return _CheckpointScan(tuple(results), _scan_blocker(results))
+    except (KeyboardInterrupt, BudgetExceeded) as error:
+        unmeasured = tuple(pending.item.id for pending in items[len(results) :])
+        return _CheckpointScan(tuple(results), _scan_blocker(results), error, unmeasured)
+
+
+def _measure_checkpoint(run: _Execution, item: PreparedItem, binding: str) -> _ItemCheckpoint:
+    try:
+        return _project_item(run, item, binding)
+    except BudgetExceeded:
+        raise
+    except (OSError, OdfA11yError) as error:
+        # A conflicting destination provides no completion evidence.
+        failure = _checkpoint_failure(error, run.output)
+        return _ItemCheckpoint(BatchItemResult(item.item.id, _checkpoint_failure=failure))
+
+
+def _scan_blocker(items: list[_ItemCheckpoint]) -> RecordedFailure | None:
+    first = None
+    for checkpoint in items:
+        if (failure := checkpoint.result._checkpoint_failure) is not None:
+            if failure.code == "output-occupied":
+                return failure
+            if first is None:
+                first = failure
+    return first
 
 
 def _project_item(run: _Execution, item: PreparedItem, binding: str) -> _ItemCheckpoint:

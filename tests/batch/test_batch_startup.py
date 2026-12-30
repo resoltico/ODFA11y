@@ -194,8 +194,9 @@ def test_cleanup_after_returned_batch_preserves_observed_publications(
     monkeypatch.setattr(runner, "capture_source", fail_cleanup)
     record = api.batch(manifest, output, profile=api.Profile.SOURCE)
     assert record.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
-    assert record.failure is not None
-    assert "Batch cleanup failed" in record.failure.message
+    assert record.failure is None
+    assert record.cleanup_failure is not None
+    assert "Batch cleanup failed" in record.cleanup_failure.message
     assert record.publications["batch-root"] == "committed"
     assert record.publications["batch-items"] == "committed"
     assert record.publications["batch-summary"] == "committed"

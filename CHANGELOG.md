@@ -20,7 +20,7 @@
 - Read version 6 verification results for recorded readiness, current disposition, exact review IDs and permitted recovery.
 - Request `--sarif FILE` or `--sarif -` with `--source-root ROOT`. Accept the recorded inspection exit on successful SARIF 2.1.0 invocations too.
 - Select a destination with `plan create --output` and `plan format --output`. Use `--output -` for raw TOML on human stdout.
-- Read version 3 batch summaries for lifecycle, per-item outcomes and remaining work. Resume with the exact original manifest and inputs.
+- Read the live batch-result/4 payload for unmeasured IDs and cleanup failures. Stored batch summaries remain version 3.
 - Use `batch run`, `batch preview` or `batch generate-plans`. Give native tools and execution limits only to `batch run`.
 - Use `remediate preview` for guarded in-memory edits and `remediate publish --output FILE` to write the candidate.
 - Have injected exporters write the supplied private destination and return `NativeConversion`. The workflow admits the resulting PDF before use.
@@ -37,7 +37,7 @@
 - Prepare an indented detached review, finalize an explicit approval or early rejection, and bind an external validator report without replacing production checks.
 - Review each required warning exception alongside its exact finding. Blocked offline checklists show these observations for reference.
 - Resume interrupted batches without repeating matching sealed items. Resume can finalize journal or summary work after all items settle.
-- Keep verified batch items visible when resume encounters damaged or foreign evidence. A batch budget refusal preserves prior checkpoints.
+- Preserve verified batch observations and summary-repair guidance when a matched resume is interrupted or blocked. A budget refusal preserves prior checkpoints.
 - Preserve competing directories at plan or item publication.
 - Review generic Writer graphic alternatives and link labels with nearby prose. Read and print all grouped wording and contrast observations in the offline review sheet.
 - Measure registered language membership and bounded text contrast. Supply a versioned standards coverage map and profile-specific publication review.

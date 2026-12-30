@@ -18,7 +18,7 @@ SCHEMA_VERSION = 3
 CAPABILITIES = {
     "sarif": "sarif-stdout/2",
     "evidence": "detached-evidence/4",
-    "batch": "batch-summary/3",
+    "batch": f"batch-result/{api.BATCH_RESULT_VERSION}",
 }
 
 type Publications = dict[str, api.CommitObservation]
