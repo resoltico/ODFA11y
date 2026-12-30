@@ -13,14 +13,12 @@ from typing import Literal
 from odfa11y.application.io_errors import OutputReceipt, observe_publication, translate_io
 from odfa11y.application.native import NativeTools
 from odfa11y.application.report_output import (
-    SARIF_MEDIA_TYPE,
     ArtifactRepresentation,
     SarifRequest,
     represent_sarif,
 )
 from odfa11y.application.tools import Tools
 from odfa11y.audit.export import acquire_export, native_export_settings
-from odfa11y.budget import Cancelled
 from odfa11y.capture import capture_source
 from odfa11y.contracts import JsonObject, JsonProperty, record_dict
 from odfa11y.errors import (
@@ -362,21 +360,16 @@ def compare(
             result = replace(result, secondary_failure=_comparison_cleanup_failure(result, exc))
     if sarif is None:
         return result
-    try:
-        representation = represent_sarif(
-            sarif,
-            (result.report,) if result.report is not None else (),
-            approved,
-            inputs,
-            result.inspection_outcome,
-            inspection_failure=result._error,
-            excluded_directory=destination,
-            checkpoint=checkpoint,
-        )
-    except Cancelled as error:
-        # Difference images may already be visible. Do not lose their receipt
-        # when the independently requested SARIF delivery stops before staging.
-        representation = ArtifactRepresentation(SARIF_MEDIA_TYPE, error.as_record())
+    representation = represent_sarif(
+        sarif,
+        (result.report,) if result.report is not None else (),
+        approved,
+        inputs,
+        result.inspection_outcome,
+        inspection_failure=result._error,
+        excluded_directory=destination,
+        checkpoint=checkpoint,
+    )
     return replace(result, representation=representation)
 
 

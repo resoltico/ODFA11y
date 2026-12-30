@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from odfa11y.application.io_errors import FileTarget, OutputReceipt, publish_output
+from odfa11y.budget import Cancelled
 from odfa11y.errors import Failure, InvalidOption, IoFailure, OdfA11yError
 from odfa11y.report.command import local_failure
 from odfa11y.report.json import render_json
@@ -25,14 +26,14 @@ class ArtifactRepresentation:
     failure: Failure | None = None
     output: OutputReceipt | None = None
     _payload: bytes | None = None
-    _named_preparation_failed: bool = False
+    _named_unpublished: bool = False
 
     @property
     def commit_observation(self) -> CommitObservation:
         """Distinguish named delivery from an in-memory representation."""
         if self.output is not None:
             return self.output.commit_observation
-        if self._named_preparation_failed:
+        if self._named_unpublished:
             return CommitObservation.UNPUBLISHED
         return CommitObservation.NOT_REQUESTED
 
@@ -105,6 +106,13 @@ def deliver_artifact(
     return ArtifactRepresentation(media_type, failure, output=receipt)
 
 
+def withheld_sarif(request: SarifRequest, failure: Failure | None = None) -> ArtifactRepresentation:
+    """Record that no SARIF was produced, retaining any named destination intent."""
+    return ArtifactRepresentation(
+        SARIF_MEDIA_TYPE, failure, _named_unpublished=request.output is not None
+    )
+
+
 def represent_sarif(
     request: SarifRequest,
     reports: tuple[Report, ...],
@@ -118,7 +126,10 @@ def represent_sarif(
 ) -> ArtifactRepresentation:
     """Build findings or a diagnostic-only log. Only the adapter supplies process codes."""
     if checkpoint is not None:
-        checkpoint()
+        try:
+            checkpoint()
+        except Cancelled as error:
+            return withheld_sarif(request, error.as_record())
     if inspection_failure is not None:
         return _diagnostic_sarif(
             request,
@@ -180,11 +191,7 @@ def _diagnostic_sarif(
         payload = _encode_sarif(fallback)
     except OdfA11yError, OSError, UnicodeError:
         failure = IoFailure("A diagnostic-only SARIF representation could not be prepared.")
-        return ArtifactRepresentation(
-            SARIF_MEDIA_TYPE,
-            failure.as_record(),
-            _named_preparation_failed=request.output is not None,
-        )
+        return withheld_sarif(request, failure.as_record())
     return deliver_artifact(
         payload,
         SARIF_MEDIA_TYPE,

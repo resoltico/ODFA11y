@@ -114,7 +114,11 @@ def publish_evidence(
     artifacts["run.json"] = JsonArtifact(ledger.as_dict(), byte_limit=run_record.MAX_RUN_BYTES)
     artifacts["REVIEW.html"] = HtmlArtifact(lambda: render_review(review, redactor))
     sealed = False
-    private_commit = CommitObservation.NOT_REQUESTED
+    private_commit = (
+        CommitObservation.UNPUBLISHED
+        if state.private_validator_report is not None
+        else CommitObservation.NOT_REQUESTED
+    )
     try:
         with step(state.observer, Step.PUBLISH_EVIDENCE):
             write_bundle(
