@@ -257,6 +257,36 @@ def test_cleanup_failure_has_independent_diagnostic_and_effective_exit(
         assert payload["cleanup_failure"] is None
 
 
+def test_requested_stop_and_failed_capture_cleanup_retain_completed_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = _inputs(tmp_path, "first")
+    output = tmp_path / "out"
+    request = api.CancelRequest()
+    original_capture = runner.capture_source
+
+    @contextmanager
+    def fail_capture_cleanup(path, **kwargs):
+        with original_capture(path, **kwargs) as snapshot:
+            yield snapshot
+        if path == manifest:
+            request.request()
+            message = "Controlled private capture cleanup failure."
+            raise OSError(errno.EIO, message)
+
+    monkeypatch.setattr(runner, "capture_source", fail_capture_cleanup)
+    result = api.batch(manifest, output, profile=api.Profile.SOURCE, checkpoint=request.check)
+    assert request.observed
+    assert result.status == "interrupted"
+    assert result.summary is not None
+    assert result.summary.to_bytes() == (output / "batch.json").read_bytes()
+    assert result.publications["batch-summary"] is api.CommitObservation.COMMITTED
+    assert result.cleanup_failure is not None
+    assert "private capture cleanup" in result.cleanup_failure.message
+    assert result.cleanup_failure.problems == ("Command interrupted.",)
+    assert result.recovery is None
+
+
 def test_item_cleanup_failure_contributes_without_reclassifying_verified_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
