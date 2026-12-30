@@ -2,6 +2,8 @@
 """Write to one passed POSIX output descriptor at a time for the standalone CLI."""
 
 import os
+import select
+import signal
 import socket
 import sys
 from array import array
@@ -14,6 +16,7 @@ ACK = b"K"
 LENGTH_BYTES = 8
 _FD_BYTES = array("i").itemsize
 _CHUNK_BYTES = 64 * 1024
+_WRITE_SLICE_BYTES = 4096
 
 
 class _ProtocolError(Exception):
@@ -70,14 +73,19 @@ def _receive_length(channel: socket.socket) -> int:
 
 def _write_request(channel: socket.socket, descriptor: int, expected_parent: int) -> None:
     left = _receive_length(channel)
+    output = select.poll()
+    output.register(descriptor, select.POLLOUT)
     while left:
         data = channel.recv(min(left, _CHUNK_BYTES))
         if not data:
             raise _ProtocolError
         view = memoryview(data)
         while view:
+            # Wait in a syscall that cannot advance output while the job is
+            # stopped. Readiness is not a reservation against another writer.
+            output.poll()
             _check_parent(expected_parent)
-            written = os.write(descriptor, view)
+            written = os.write(descriptor, view[:_WRITE_SLICE_BYTES])
             if not written:
                 raise _ProtocolError
             view = view[written:]
@@ -104,6 +112,10 @@ def _serve(channel_fd: int, lifeline: int, expected_parent: int) -> None:
 
 def main() -> int:
     """Acknowledge delivered requests and exit on transport failure."""
+    # Stay in the invoking job for kernel stop/continue. SIGINT and SIGTERM
+    # belong to the CLI, which records the stop and reaps this worker.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     try:
         socket_fd, lifeline, parent = map(int, sys.argv[1:])
         _serve(socket_fd, lifeline, parent)

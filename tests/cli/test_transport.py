@@ -145,7 +145,10 @@ def test_broken_pipe_is_a_transport_failure_without_a_traceback() -> None:
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX raw output wait and parent SIGTERM")
 @pytest.mark.parametrize("pending", [False, True])
-def test_full_response_pipe_cancellation_does_not_replay(pending: bool) -> None:
+@pytest.mark.parametrize("event", [signal.SIGINT, signal.SIGTERM])
+def test_full_response_pipe_cancellation_does_not_replay(
+    pending: bool, event: signal.Signals
+) -> None:
     child_script = """
 import json
 import os
@@ -158,7 +161,8 @@ from odfa11y import api
 from odfa11y.cli import transport, writer
 
 cancel = api.CancelRequest()
-signal.signal(signal.SIGTERM, lambda *_: cancel.request())
+for event in (signal.SIGINT, signal.SIGTERM):
+    signal.signal(event, lambda *_: cancel.request())
 alarms = 0
 def alarm(*_):
     global alarms
@@ -210,13 +214,14 @@ raise SystemExit(code)
             stdout=write,
             stderr=subprocess.PIPE,
             pass_fds=(mark, gate),
+            start_new_session=True,
         ) as process:
             try:
                 assert select.select([ready], [], [], 10)[0]
                 assert os.read(ready, 5) == b"ready"
                 sleep(0.1)
                 assert os.get_blocking(write)
-                process.send_signal(signal.SIGTERM)
+                os.killpg(process.pid, event)
                 if pending:
                     os.write(release, b"x")
                 _, diagnostic = process.communicate(timeout=5)
@@ -329,8 +334,9 @@ raise SystemExit(console_main())
             os.close(fd)
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX parent death and pipe EOF")
-def test_force_killed_cli_releases_full_pipe_before_reader_drains() -> None:
+@pytest.mark.skipif(os.name != "posix", reason="POSIX job suspension and parent death")
+@pytest.mark.parametrize("kill_owner", [False, True])
+def test_blocking_output_worker_obeys_job_and_owner_lifetime(kill_owner: bool) -> None:
     script = """
 import os
 import sys
@@ -352,6 +358,7 @@ raise SystemExit(console_main())
     output_polls.register(read, select.POLLHUP)
     owner = None
     helper_pid = None
+    stopped = False
     filled = 0
     try:
         os.set_blocking(write, False)
@@ -363,6 +370,7 @@ raise SystemExit(console_main())
             [sys.executable, "-c", script, str(ready)],
             stdout=write,
             pass_fds=(ready,),
+            start_new_session=True,
         )
         os.close(write)
         write = None
@@ -370,19 +378,32 @@ raise SystemExit(console_main())
         helper_pid = int(os.read(watched, 32))
         assert not output_polls.poll(100)
         assert owner.poll() is None
-        owner.kill()
-        assert owner.wait(timeout=5) == -signal.SIGKILL
-
-        # POLLHUP while the buffer is still full proves that no output
-        # descriptor remains open. Reading only afterward forbids late bytes.
-        deadline = monotonic() + 3
-        while not output_polls.poll(0) and monotonic() < deadline:
-            sleep(0.01)
-        assert output_polls.poll(0) == [(read, select.POLLHUP)]
-        helper_pid = None
+        assert os.getpgid(helper_pid) == owner.pid
         with io.FileIO(read, "rb", closefd=False) as sink:
-            assert sink.readall() == b"x" * filled
+            if kill_owner:
+                owner.kill()
+                assert owner.wait(timeout=5) == -signal.SIGKILL
+                # Check closure while all the original bytes are still queued.
+                deadline = monotonic() + 3
+                while not output_polls.poll(0) and monotonic() < deadline:
+                    sleep(0.01)
+                assert output_polls.poll(0) == [(read, select.POLLHUP)]
+                assert sink.readall() == b"x" * filled
+            else:
+                os.killpg(owner.pid, signal.SIGSTOP)
+                stopped = True
+                _, status = os.waitpid(owner.pid, os.WUNTRACED)
+                assert os.WIFSTOPPED(status)
+                assert sink.read(filled) == b"x" * filled
+                assert not select.select([read], [], [], 0.3)[0]
+                os.killpg(owner.pid, signal.SIGCONT)
+                stopped = False
+                assert owner.wait(timeout=5) == 0
+                assert assert_discovery_schema(sink.readall().decode())["kind"] == "version"
+        helper_pid = None
     finally:
+        if owner is not None and stopped:
+            os.killpg(owner.pid, signal.SIGCONT)
         if owner is not None and owner.poll() is None:
             owner.kill()
             owner.wait(timeout=5)
