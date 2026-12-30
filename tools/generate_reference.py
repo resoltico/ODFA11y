@@ -425,6 +425,8 @@ def cli_reference() -> str:
         "Delivery failure can leave a partial response. Stdout is written at most once.",
         "Interrupted terminal progress can leave a partial line. A separate cancellation notice "
         "can still reach usable stderr.",
+        "The console owns terminal encoding for progress and diagnostics. Embedded callers "
+        "keep ownership of their text streams and of any interrupted write buffer.",
         "Help and refusal text can fall back to plain text if layout fails.",
         "A diagnostic layout failure can use plain stderr while ready raw stdout is delivered.",
         "Human audit and compare `--width` applies to results, usage and help once parsed.",

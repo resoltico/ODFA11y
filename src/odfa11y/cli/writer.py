@@ -4,7 +4,7 @@
 import io
 import os
 import sys
-from collections.abc import Callable, Generator
+from collections.abc import Buffer, Callable, Generator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -18,6 +18,7 @@ class OutputUnavailable(Exception):
 @dataclass(slots=True)
 class _Delivery:
     owned: tuple[TextIO | None, ...]
+    terminal_stream: TextIO | None = None
     failed: list[TextIO] = field(default_factory=list)
     interrupted_progress: TextIO | None = None
 
@@ -35,6 +36,60 @@ class _Delivery:
                     os.dup2(sink, descriptor)
                 finally:
                     os.close(sink)
+
+
+@contextmanager
+def _terminal_writes(delivery: _Delivery, stream: TextIO | None) -> Generator[None]:
+    """Bypass the process terminal's byte buffer while preserving its text encoder."""
+    if (
+        not isinstance(stream, io.TextIOWrapper)
+        or not any(stream is owned for owned in delivery.owned)
+        or not stream.isatty()
+    ):
+        yield
+        return
+
+    buffer = stream.buffer
+    raw = buffer.raw if isinstance(buffer, io.BufferedWriter | io.BufferedRandom) else buffer
+    attributes = getattr(buffer, "__dict__", None)
+    if not isinstance(raw, io.RawIOBase) or attributes is None or "write" in attributes:
+        yield
+        return
+
+    raw_write = raw.write
+    write_through = stream.write_through
+
+    def write(data: Buffer) -> int:
+        size = memoryview(data).nbytes
+        if raw_write(data) != size:
+            raise OutputUnavailable
+        return size
+
+    try:
+        # Flush any startup text through the original stream before changing delivery.
+        stream.reconfigure(write_through=True)
+    except OSError, ValueError:
+        delivery.abandon(stream)
+        yield
+        return
+
+    try:
+        # TextIOWrapper keeps its active encoder and newline translation. Each
+        # encoded write goes directly to the raw terminal rather than waiting
+        # in a byte buffer that could replay interrupted progress.
+        buffer.write = write
+        delivery.terminal_stream = stream
+        try:
+            yield
+        finally:
+            del buffer.write
+    finally:
+        if not any(stream is target for target in delivery.failed):
+            try:
+                stream.reconfigure(write_through=write_through)
+            except (OSError, ValueError) as error:
+                delivery.abandon(stream)
+                raise OutputUnavailable from error
 
 
 _delivery: ContextVar[_Delivery | None] = ContextVar("cli_delivery", default=None)
@@ -55,9 +110,11 @@ def delivery(*, process_owned: bool) -> Generator[None]:
         if process_owned
         else ()
     )
-    token = _delivery.set(_Delivery(owned))
+    current = _Delivery(owned)
+    token = _delivery.set(current)
     try:
-        yield
+        with _terminal_writes(current, sys.stderr):
+            yield
     finally:
         _delivery.reset(token)
 
@@ -106,44 +163,26 @@ def err(text: str, *, end: str = "\n", flush: bool = False) -> None:
 
 def progress(text: str, *, stream: TextIO) -> None:
     """Emit one optional line without treating cancellation as failure of stderr."""
-    raw = _unbuffered_terminal_sink(stream)
+    delivery = _delivery.get()
     began = False
 
     def write(value: str) -> int:
         nonlocal began
-        if raw is None:
-            began = True
-            return stream.write(value)
-        encoded = value.replace("\n", os.linesep).encode(
-            stream.encoding or "utf-8", stream.errors or "strict"
-        )
         began = True
-        _complete_write(raw.write, encoded)
-        return len(value)
+        return stream.write(value)
 
     with _writing(stream, abandon_on_interrupt=False):
         try:
-            if raw is not None:
-                # Preserve earlier text output without buffering this optional line.
-                stream.flush()
             _complete_write(write, text + "\n")
-            if raw is None:
-                stream.flush()
+            stream.flush()
         except KeyboardInterrupt:
-            if began and (delivery := _delivery.get()) is not None:
-                # The interrupted line may be partial. Separate the next diagnostic.
-                delivery.interrupted_progress = stream
+            if began and delivery is not None:
+                if stream is not delivery.terminal_stream:
+                    # Only the caller can decide how to recover its interrupted text buffer.
+                    delivery.abandon(stream)
+                else:
+                    delivery.interrupted_progress = stream
             raise
-
-
-def _unbuffered_terminal_sink(stream: TextIO) -> io.RawIOBase | None:
-    if isinstance(stream, io.TextIOWrapper):
-        buffer = stream.buffer
-        if isinstance(buffer, io.BufferedWriter | io.BufferedRandom):
-            buffer = buffer.raw
-        if isinstance(buffer, io.RawIOBase):
-            return buffer
-    return None
 
 
 def utf8(data: bytes) -> None:
