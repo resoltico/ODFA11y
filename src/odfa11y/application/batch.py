@@ -24,7 +24,7 @@ from odfa11y.batch.record import BatchRecord
 from odfa11y.budget import Budget, BudgetExceeded
 from odfa11y.capture import capture_source
 from odfa11y.contracts import JsonObject, JsonProperty, record_dict
-from odfa11y.errors import Failure, IoFailure, OdfA11yError
+from odfa11y.errors import Failure, IoFailure, OdfA11yError, OutputOccupied, Remedy, RemedyAction
 from odfa11y.native.tools import ResolvedTools
 from odfa11y.pdf.validation import PdfTarget
 from odfa11y.plans import Plan
@@ -222,9 +222,15 @@ def bulk_plan(batch_file: Path, destination: Path) -> BulkPlan:
                 )
                 return BulkPlan((), tuple(refused), failure, _commit=CommitObservation.UNPUBLISHED)
         try:
-            publish_directory(stage, destination)
+            publish_directory(stage, destination, exclusive=True)
         except CommittedOutputFailure as error:
             return BulkPlan(tuple(written), tuple(refused), error.as_record())
+        except OutputOccupied as error:
+            failure = replace(
+                error.as_record(),
+                remedy=Remedy(RemedyAction.CHOOSE_BATCH_ROOT, destination.name),
+            )
+            return BulkPlan((), tuple(refused), failure, _commit=CommitObservation.UNPUBLISHED)
         except PublicationInterruption as error:
             failure = Failure("bulk-plan-interrupted", str(error), OutcomeKind.EXECUTION_FAILURE)
             return BulkPlan(tuple(written), tuple(refused), failure)

@@ -25,6 +25,7 @@ class BatchItemResult:
     _result: RunRecord | CompletedRun | RecordedFailure | None = None
     _started: bool = False
     _interrupted: bool = False
+    _checkpoint_failure: RecordedFailure | None = None
 
     @property
     def stages(self) -> tuple[StageResult, ...]:
@@ -33,6 +34,8 @@ class BatchItemResult:
 
     @JsonProperty
     def error(self) -> RecordedFailure | None:
+        if self._checkpoint_failure is not None:
+            return self._checkpoint_failure
         return self._result if isinstance(self._result, RecordedFailure) else None
 
     @JsonProperty
@@ -51,7 +54,8 @@ class BatchItemResult:
     def outcome_kind(self) -> OutcomeKind | None:
         if self._interrupted:
             return OutcomeKind.EXECUTION_FAILURE
-        return self._result.outcome_kind if self._result is not None else None
+        observation = self._result or self._checkpoint_failure
+        return observation.outcome_kind if observation is not None else None
 
     @JsonProperty
     def status(self) -> Literal["pending", "running", "recorded", "refused", "interrupted"]:
@@ -60,6 +64,8 @@ class BatchItemResult:
             return "interrupted"
         if self._result is not None:
             return "refused" if isinstance(self._result, RecordedFailure) else "recorded"
+        if self._checkpoint_failure is not None:
+            return "refused"
         return "running" if self._started else "pending"
 
 
@@ -77,6 +83,7 @@ class BatchRecord:
     _progress_failures: tuple[ProgressDeliveryFailure, ...] = ()
 
     _root_commit: CommitObservation = field(default=CommitObservation.NOT_REQUESTED, compare=False)
+    _blocked: bool = field(default=False, compare=False)
     _summary_commit: CommitObservation = field(default=CommitObservation.UNKNOWN, compare=False)
     _initial_summary_commit: CommitObservation = field(
         default=CommitObservation.NOT_REQUESTED, compare=False
@@ -87,7 +94,7 @@ class BatchRecord:
         """Report the initialized root, item evidence, and each summary write separately."""
         if any(item.evidence is not None for item in self.items):
             items = CommitObservation.COMMITTED
-        elif any(item.status == "interrupted" for item in self.items):
+        elif any(item._checkpoint_failure or item.status == "interrupted" for item in self.items):
             items = CommitObservation.UNKNOWN
         else:
             items = CommitObservation.UNPUBLISHED
@@ -128,7 +135,9 @@ class BatchRecord:
 
     @JsonProperty
     def pending_ids(self) -> tuple[str, ...]:
-        return tuple(item.id for item in self.items if not item._started)
+        return tuple(
+            item.id for item in self.items if not item._started and item._checkpoint_failure is None
+        )
 
     @JsonProperty
     def remaining_ids(self) -> tuple[str, ...]:
@@ -139,10 +148,12 @@ class BatchRecord:
     @JsonProperty
     def recovery(self) -> RecordedRemedy | None:
         if (
-            self._root_commit is not CommitObservation.UNPUBLISHED
-            and (self.failure is not None or self.summary_failure is not None)
-            and (self.failure is None or self.failure.code != "output-occupied")
-            and self.remaining_ids
+            self._root_commit is CommitObservation.COMMITTED
+            and not self._blocked
+            and (
+                self.summary_failure is not None
+                or (self.failure is not None and self.remaining_ids)
+            )
         ):
             return RecordedRemedy(RemedyAction.RESUME_BATCH)
         return None
