@@ -49,6 +49,9 @@ def test_public_summary_agrees_with_published_checkpoint(tmp_path: Path) -> None
     assert summary.journal_sha256 == identity
     assert summary.to_bytes() == (target / "batch.json").read_bytes()
     assert durable["items"] == live["items"]
+    resumed = api.batch(manifest, target, profile=api.Profile.SOURCE, resume=True)
+    assert resumed.summary == summary
+
     live_validator = Draft202012Validator(read_schema("batch-result"))
     summary_validator = Draft202012Validator(read_schema("batch"))
     live_validator.validate(live)

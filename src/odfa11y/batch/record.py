@@ -18,6 +18,7 @@ lazy from odfa11y.progress import ProgressDeliveryFailure, Stage
 BATCH_RESULT_VERSION: Literal[4] = 4
 
 type BatchStatus = Literal["running", "completed", "failed", "interrupted"]
+type BatchItemStatus = Literal["pending", "running", "recorded", "refused", "interrupted"]
 
 
 class JournalWork(StrEnum):
@@ -75,7 +76,7 @@ class BatchItemResult:
         return observation.outcome_kind if observation is not None else None
 
     @JsonProperty
-    def status(self) -> Literal["pending", "running", "recorded", "refused", "interrupted"]:
+    def status(self) -> BatchItemStatus:
         """Describe invocation lifetime, deriving acceptance from its actual result."""
         if self._interrupted:
             return "interrupted"
@@ -87,12 +88,24 @@ class BatchItemResult:
 
 
 @dataclass(frozen=True, slots=True)
+class BatchItemSummary:
+    """The item facts retained in the durable summary."""
+
+    id: str
+    error: RecordedFailure | None
+    evidence: str | None
+    failed_stage: Stage | None
+    outcome_kind: OutcomeKind | None
+    status: BatchItemStatus
+
+
+@dataclass(frozen=True, slots=True)
 class BatchSummary:
     """A durable checkpoint projection bound to the immutable journal identity."""
 
     journal_sha256: Annotated[str, Pattern(r"^[0-9a-f]{64}$")]
     profile: Profile
-    items: tuple[BatchItemResult, ...]
+    items: tuple[BatchItemSummary, ...]
     warning_policy: WarningPolicy
     failure: RecordedFailure | None
     summary_failure: RecordedFailure | None
