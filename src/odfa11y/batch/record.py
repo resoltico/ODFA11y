@@ -2,13 +2,13 @@
 """Immutable batch snapshots derive acceptance from runs and preparation failures."""
 
 import json
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Annotated, Literal
 
 from odfa11y.batch.journal import CompletedRun
 from odfa11y.contracts import JsonProperty, Pattern, record_dict
-from odfa11y.errors import InvalidOption, RemedyAction
+from odfa11y.errors import RemedyAction
 from odfa11y.evidence.failure import RecordedFailure, RecordedRemedy
 from odfa11y.run.record import RunRecord, StageResult
 from odfa11y.status import CommitObservation, OutcomeKind, Profile, WarningPolicy, combine_statuses
@@ -124,6 +124,7 @@ class BatchRecord:
     _progress_failures: tuple[ProgressDeliveryFailure, ...] = ()
     _unmeasured_ids: tuple[str, ...] = field(default=(), compare=False)
     _cleanup_failure: RecordedFailure | None = field(default=None, compare=False)
+    _summary: BatchSummary | None = field(default=None, compare=False, repr=False)
 
     _root_commit: CommitObservation = field(default=CommitObservation.NOT_REQUESTED, compare=False)
     _blocked: bool = field(default=False, compare=False)
@@ -240,22 +241,9 @@ class BatchRecord:
         """Serialize this live result."""
         return record_dict(self)
 
-    def summary(self, identity: str) -> BatchSummary:
-        """Project the durable checkpoint from a fully observed batch."""
-        if self.unmeasured_ids or self._blocked:
-            message = "A blocked or incompletely observed batch cannot publish a summary."
-            raise InvalidOption(message)
-        observed = replace(self, _cleanup_failure=None)
-        return BatchSummary(
-            journal_sha256=identity,
-            profile=observed.profile,
-            items=observed.items,
-            warning_policy=observed.warning_policy,
-            failure=observed.failure,
-            summary_failure=observed.summary_failure,
-            outcome_kind=observed.outcome_kind,
-            status=observed.status,
-            pending_ids=observed.pending_ids,
-            remaining_ids=observed.remaining_ids,
-            recovery=observed.recovery,
-        )
+    @property
+    def summary(self) -> BatchSummary | None:
+        """Return the summary established by this invocation, when available."""
+        if self._blocked or self.unmeasured_ids:
+            return None
+        return self._summary

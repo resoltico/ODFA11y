@@ -3,14 +3,17 @@
 
 import importlib
 import json
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from odfa11y import api
 from odfa11y.cli import main
 from tests.batch.test_batch_reconciliation import _arguments, _durable_files, _inputs
 from tests.fixtures.plans import plan_header
+from tests.fixtures.schema import read_schema
 from tests.fixtures.writer import make_minimal_odt
 
 _runner = importlib.import_module("odfa11y.batch.execute")
@@ -28,6 +31,54 @@ def _batch(root: Path, folder: str, *, missing_title: bool = False) -> tuple[Pat
     status = api.batch(manifest, output, profile=api.Profile.SOURCE).outcome_kind
     assert status is (api.OutcomeKind.ERRORS if missing_title else api.OutcomeKind.PASSED)
     return manifest, output
+
+
+def test_public_summary_agrees_with_published_checkpoint(tmp_path: Path) -> None:
+    manifest = _inputs(tmp_path, "item")
+    target = tmp_path / "output"
+    record = api.batch(manifest, target, profile=api.Profile.SOURCE)
+    live = record.as_dict()
+    summary = record.summary
+    assert summary is not None
+    durable = summary.as_dict()
+    manifest_identity = json.loads((target / ".journal" / "batch.json").read_bytes())
+    identity = sha256(json.dumps(manifest_identity, sort_keys=True).encode("utf-8")).hexdigest()
+
+    assert record.schema_version == live["schema_version"] == 4
+    assert summary.schema_version == durable["schema_version"] == 4
+    assert summary.journal_sha256 == identity
+    assert summary.to_bytes() == (target / "batch.json").read_bytes()
+    assert durable["items"] == live["items"]
+    live_validator = Draft202012Validator(read_schema("batch-result"))
+    summary_validator = Draft202012Validator(read_schema("batch"))
+    live_validator.validate(live)
+    summary_validator.validate(durable)
+    assert not live_validator.is_valid(durable)
+    assert not summary_validator.is_valid(live)
+    assert not summary_validator.is_valid({**durable, "journal_sha256": "bad"})
+
+
+def test_cancelled_checkpoint_scan_has_no_public_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = _inputs(tmp_path, "first", "second")
+    target = tmp_path / "output"
+    initial = api.batch(manifest, target, profile=api.Profile.SOURCE)
+    assert initial.summary is not None
+    before = _durable_files(target)
+    verify = _runner.verified_run
+
+    def stop_before_second(directory: Path, **binding):
+        if directory.name == "second":
+            raise KeyboardInterrupt
+        return verify(directory, **binding)
+
+    monkeypatch.setattr(_runner, "verified_run", stop_before_second)
+    stopped = api.batch(manifest, target, profile=api.Profile.SOURCE, resume=True)
+    assert [item.evidence for item in stopped.items] == ["first"]
+    assert stopped.unmeasured_ids == ("second",)
+    assert stopped.summary is None
+    assert _durable_files(target) == before
 
 
 def test_foreign_summary_with_identical_topology_keeps_its_bytes(tmp_path: Path, capsys) -> None:
@@ -75,6 +126,7 @@ def test_unbound_predecessor_and_noninteger_version_refuse_without_writes(
     assert refused.failure is not None
     assert message in refused.failure.message
     assert refused.recovery is None
+    assert refused.summary is None
     assert refused.publications["batch-summary"] == "not-requested"
     assert _durable_files(target) == before
 
@@ -91,6 +143,8 @@ def test_current_bound_summary_is_not_rewritten_on_healthy_resume(
     monkeypatch.setattr(_runner, "publish_summary", unexpected_write)
     resumed = api.batch(manifest, target, profile=api.Profile.SOURCE, resume=True)
     assert resumed.status == "completed"
+    assert resumed.summary is not None
+    assert resumed.summary.to_bytes() == (target / "batch.json").read_bytes()
     assert resumed.publications["batch-summary"] == "not-requested"
     assert _durable_files(target) == before
 
@@ -117,6 +171,7 @@ def test_foreign_summary_discovered_at_commit_is_preserved(
     assert refused.summary_failure is not None
     assert refused.summary_failure.code == "output-occupied"
     assert refused.recovery is None
+    assert refused.summary is None
     assert refused.publications["batch-summary"] == "unpublished"
     assert summary.read_bytes() == foreign
 
@@ -127,7 +182,8 @@ def test_summary_reader_and_writer_apply_the_same_exact_byte_ceiling(
     manifest, target = _batch(tmp_path, "target")
     current = (target / "batch.json").read_bytes()
     record = api.batch(manifest, target, profile=api.Profile.SOURCE, resume=True)
-    summary = record.summary(json.loads(current)["journal_sha256"])
+    summary = record.summary
+    assert summary is not None
     adjacent = tmp_path / "adjacent"
     adjacent.mkdir()
     monkeypatch.setattr(_summary, "MAX_SUMMARY_BYTES", len(current) - 1)

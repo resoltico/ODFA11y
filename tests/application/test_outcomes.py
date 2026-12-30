@@ -7,7 +7,6 @@ lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 import pytest
-from jsonschema import Draft202012Validator
 
 from odfa11y.batch.record import BatchRecord
 from odfa11y.cli import main
@@ -18,7 +17,6 @@ from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules
 from odfa11y.status import OutcomeKind, Profile, combine_statuses
 from tests.fixtures.records import batch_item
-from tests.fixtures.schema import read_schema
 
 
 @pytest.mark.parametrize(
@@ -42,25 +40,7 @@ def test_exit_precedence_is_independent_of_numeric_order(
         items=tuple(batch_item(str(i), status) for i, status in enumerate(statuses)),
     )
     assert command_exit(batch.outcome_kind) == expected
-
-
-def test_batch_result_and_bound_summary_own_separate_typed_contracts() -> None:
-    result = BatchRecord(profile=Profile.SOURCE, items=(batch_item("one", 0),))
-    identity = "ab" * 32
-    summary = result.summary(identity)
-    live_payload, summary_payload = result.as_dict(), summary.as_dict()
-    live_validator = Draft202012Validator(read_schema("batch-result"))
-    summary_validator = Draft202012Validator(read_schema("batch"))
-
-    assert result.schema_version == live_payload["schema_version"] == 4
-    assert summary.schema_version == summary_payload["schema_version"] == 4
-    assert summary_payload["journal_sha256"] == identity
-    assert summary_payload["items"] == live_payload["items"]
-    live_validator.validate(live_payload)
-    summary_validator.validate(summary_payload)
-    assert not live_validator.is_valid(summary_payload)
-    assert not summary_validator.is_valid(live_payload)
-    assert not summary_validator.is_valid({**summary_payload, "journal_sha256": "bad"})
+    assert batch.summary is None
 
 
 def test_every_input_order_retains_execution_failure() -> None:

@@ -28,7 +28,7 @@ from odfa11y.batch.journal import (
     verified_run,
     write_json,
 )
-from odfa11y.batch.record import BatchItemResult, BatchRecord, JournalWork
+from odfa11y.batch.record import BatchItemResult, BatchRecord, BatchSummary, JournalWork
 from odfa11y.batch.summary import SummaryCheckpoint, observe_summary, publish_summary
 from odfa11y.budget import Budget, BudgetExceeded, EvidenceBudgetExceeded
 from odfa11y.capture import MAX_SOURCE_BYTES, CapturedSource, capture_source
@@ -93,6 +93,29 @@ class _Execution:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "identity", digest_of(self.shape))
+
+    def project_summary(self, record: BatchRecord) -> BatchSummary:
+        """Project one observed checkpoint after initialization or resume matching."""
+        if (
+            record._root_commit is not CommitObservation.COMMITTED
+            or record._blocked
+            or record.unmeasured_ids
+        ):
+            message = "A batch summary requires an established, fully observed checkpoint."
+            raise RuntimeError(message)
+        return BatchSummary(
+            journal_sha256=self.identity,
+            profile=record.profile,
+            items=record.items,
+            warning_policy=record.warning_policy,
+            failure=record.failure,
+            summary_failure=record.summary_failure,
+            outcome_kind=record.outcome_kind,
+            status=record.status,
+            pending_ids=record.pending_ids,
+            remaining_ids=record.remaining_ids,
+            recovery=record.recovery,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -396,7 +419,11 @@ def _finish_items(
 ) -> BatchRecord:
     result = replace(record, items=completed, _complete=True, _summary_pending=False)
     if not write_summary:
-        return replace(result, _summary_commit=CommitObservation.NOT_REQUESTED)
+        return replace(
+            result,
+            _summary=run.project_summary(result),
+            _summary_commit=CommitObservation.NOT_REQUESTED,
+        )
     return _publish_summary(run, result)
 
 
@@ -415,6 +442,7 @@ def _start_items(
     initial = _publish_summary(run, record)
     return replace(
         initial,
+        _summary=None,
         _initial_summary_commit=initial._summary_commit,
         _summary_commit=CommitObservation.NOT_REQUESTED,
     )
@@ -426,7 +454,7 @@ def _observe_summary(
     items = tuple(checkpoint.result for checkpoint in checkpoints)
     final = all(item.status in {"recorded", "refused"} for item in items)
     expected = replace(record, items=items, _complete=final)
-    summary = observe_summary(run.output, expected.summary(run.identity))
+    summary = observe_summary(run.output, run.project_summary(expected))
     return replace(record, _summary_pending=summary is not SummaryCheckpoint.CURRENT)
 
 
@@ -514,12 +542,14 @@ def _untouched(run: _Execution) -> bool:
 
 
 def _publish_summary(run: _Execution, record: BatchRecord) -> BatchRecord:
+    summary = run.project_summary(record)
     try:
-        publish_summary(run.output, record.summary(run.identity))
+        publish_summary(run.output, summary)
     except (CommittedOutputFailure, PublicationInterruption) as error:
         return replace(
             record,
             summary_failure=_stop_failure(error, run.output),
+            _summary=summary,
             _summary_commit=CommitObservation.COMMITTED,
         )
     except KeyboardInterrupt as error:
@@ -535,7 +565,7 @@ def _publish_summary(run: _Execution, record: BatchRecord) -> BatchRecord:
             _blocked=isinstance(error, OutputOccupied),
             _summary_commit=CommitObservation.UNPUBLISHED,
         )
-    return replace(record, _summary_commit=CommitObservation.COMMITTED)
+    return replace(record, _summary=summary, _summary_commit=CommitObservation.COMMITTED)
 
 
 def _stop_failure(
