@@ -14,7 +14,8 @@ Commit records visibility. Check the output receipt for durability details.
 A named output withheld by cancellation is unpublished, even if staging never began.
 Verify any committed or unknown output before retrying an internal failure.
 Human and raw response failures report known publication facts on stderr when available.
-Delivery failure can leave a partial response. Stdout is written at most once.
+The CLI attempts to deliver at most one response on stdout. An attempt can use multiple writes.
+Delivery failure can leave a partial response. The CLI ends the attempt without a replacement.
 Interrupted terminal progress can leave a partial line. A separate cancellation notice can still reach usable stderr.
 The console adapts terminal delivery only for interactive progress and restores the terminal before the final response.
 The console owns terminal encoding for progress and diagnostics. Embedded callers keep ownership of their text streams and of any interrupted write buffer.
