@@ -19,6 +19,7 @@ from odfa11y.evidence import (
     write_bundle,
 )
 from odfa11y.evidence.bundle import BundleCommitInterrupted, EvidenceSizeExceeded
+from odfa11y.evidence.failure import RecordedFailure
 from odfa11y.native.tools import Toolchain
 from odfa11y.odf import Detection
 from odfa11y.pdf.validation import MAX_REPORT_BYTES, label_retained_job
@@ -34,7 +35,6 @@ from odfa11y.run.ledger import (
     InapplicableStage,
     LedgerStage,
     ObservedStage,
-    RecordedStageFailure,
     RemediatedStage,
     ReportObservation,
     RunLedger,
@@ -192,13 +192,13 @@ def _ledger(
         if stage.remediation is not None:
             observation = RemediationObservation.from_result(stage.remediation)
             failure = (
-                RecordedStageFailure.observe(outcome.failure)
+                RecordedFailure.observe(outcome.failure)
                 if observation.accepted and isinstance(outcome, Refused | Crashed)
                 else None
             )
             entry = RemediatedStage(observation, failure)
         elif isinstance(outcome, Refused | Crashed):
-            entry = FailedStage(outcome.status, RecordedStageFailure.observe(outcome.failure))
+            entry = FailedStage(outcome.status, RecordedFailure.observe(outcome.failure))
         elif isinstance(outcome, Skipped):
             entry = SkippedStage(outcome.reason, outcome.stage)
         elif isinstance(outcome, NotApplicable):

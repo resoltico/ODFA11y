@@ -680,3 +680,51 @@ def test_summary_write_failure_does_not_replace_previous_snapshot_or_hide_item(
     assert check_bundle(output / "one") == []
     assert summary.read_bytes() == initial
     assert json.loads(summary.read_bytes())["items"][0]["status"] == "pending"
+
+
+@pytest.mark.parametrize(
+    ("action", "expected_remedy"),
+    [
+        (
+            api.RemedyAction.INSTALL_TOOL,
+            {"action": "install-tool", "target": "LibreOffice", "detail": None},
+        ),
+        (api.RemedyAction.CHOOSE_BATCH_ROOT, None),
+    ],
+)
+def test_retained_batch_failure_uses_portable_recovery_vocabulary(
+    tmp_path: Path, action: api.RemedyAction, expected_remedy: dict[str, str | None] | None
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    (tmp_path / "plan.toml").write_text(plan_header(source), encoding="utf-8")
+    manifest = write_batch_file(tmp_path, [("one", "source.odt", "plan.toml")])
+    output = tmp_path / "evidence"
+
+    def refuse(_requested: str | Path | None) -> str:
+        message = "Controlled office selection failure."
+        raise api.ToolFailure(message, remedy=api.Remedy(action, "LibreOffice"))
+
+    native = replace(native_fakes(), locate=refuse)
+    result = api.batch(manifest, output, native_tools=native)
+    assert result.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
+    journal = output / ".journal" / "one.terminal.json"
+    summary = output / "batch.json"
+    journal_before, summary_before = journal.read_bytes(), summary.read_bytes()
+    terminal = json.loads(journal_before)
+    assert terminal["schema_version"] == 1
+    assert terminal["outcome"] == {
+        "code": "tool-failed",
+        "message": "Controlled office selection failure.",
+        "outcome_kind": "execution-failure",
+        "problems": [],
+        "details": "",
+        "remedy": expected_remedy,
+    }
+    assert json.loads(summary_before)["schema_version"] == 3
+    assert json.loads(summary_before)["items"][0]["error"] == terminal["outcome"]
+    assert_record_schema(result)
+
+    resumed = api.batch(manifest, output, native_tools=native, resume=True)
+    assert resumed == result
+    assert journal.read_bytes() == journal_before
+    assert summary.read_bytes() == summary_before
