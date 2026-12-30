@@ -142,7 +142,7 @@ def test_fresh_publisher_preserves_resume_that_won_journal_ownership(
 
     def resume_first(staged: Path, destination: Path, *, exclusive: bool = False) -> None:
         write(staged, destination, exclusive=exclusive)
-        if exclusive:
+        if destination == output:
             resumed = api.batch(manifest, output, profile=api.Profile.SOURCE, resume=True)
             assert resumed.items[0].status == "recorded"
             prior.append((output / "batch.json").read_bytes())
@@ -162,7 +162,7 @@ def test_late_item_collision_retains_root_without_inviting_resume(
 
     def occupy_item(staged: Path, destination: Path, *, exclusive: bool = False) -> None:
         write(staged, destination, exclusive=exclusive)
-        if exclusive:
+        if destination == output:
             target = output / "one"
             target.mkdir()
             (target / "foreign").write_bytes(b"belongs to another writer")
@@ -172,7 +172,7 @@ def test_late_item_collision_retains_root_without_inviting_resume(
     assert result.failure is not None
     assert result.failure.code == "output-occupied"
     assert result.publications["batch-root"] == "committed"
-    assert result.publications["batch-items"] == "unpublished"
+    assert result.publications["batch-items"] == "unknown"
     assert result.recovery is None
     assert (output / "one" / "foreign").read_bytes() == b"belongs to another writer"
 

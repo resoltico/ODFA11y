@@ -411,7 +411,8 @@ def test_only_one_concurrent_fresh_batch_can_create_its_root(tmp_path: Path, mon
     original = module.publish_directory
 
     def race(staged, destination, *, exclusive=False):
-        if exclusive:
+        if destination == output:
+            assert exclusive
             assert (staged / ".journal" / "batch.json").is_file()
             synchronize.wait()
         return original(staged, destination, exclusive=exclusive)
@@ -534,8 +535,10 @@ def test_resume_preserves_sealed_item_at_promotion_boundaries(
         altered = evidence / "manifest.json"
         altered.write_bytes(original["manifest.json"] + b"\n")
         assert api.verify_evidence(evidence).completeness == "passed"
-        with pytest.raises(OutputOccupied, match="promotion receipt"):
-            api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observe)
+        refused = api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observe)
+        assert refused.failure is not None
+        assert "promotion receipt" in refused.failure.message
+        assert refused.recovery is None
         assert altered.read_bytes() == original["manifest.json"] + b"\n"
         assert receipt.exists()
         assert not final.exists()
@@ -543,8 +546,10 @@ def test_resume_preserves_sealed_item_at_promotion_boundaries(
     if boundary == "corruption":
         altered = evidence / "run.json"
         altered.write_bytes(b"corrupt")
-        with pytest.raises(OutputOccupied, match="intact published evidence"):
-            api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observe)
+        refused = api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observe)
+        assert refused.failure is not None
+        assert "intact published evidence" in refused.failure.message
+        assert refused.recovery is None
         assert altered.read_bytes() == b"corrupt"
         assert receipt.exists()
         altered.write_bytes(original["run.json"])
@@ -565,17 +570,23 @@ def test_resume_preserves_sealed_item_at_promotion_boundaries(
 def _interrupt_at_batch_promotion(manifest, output, staged, boundary, monkeypatch) -> None:
     runner = importlib.import_module("odfa11y.batch.execute")
     publish = runner.publish_directory
+    verify = runner._verified
+    interrupted = False
 
     def stop_at_promotion(source, destination, *, exclusive=False):
-        if exclusive:
-            return publish(source, destination, exclusive=True)
+        if destination == output:
+            return publish(source, destination, exclusive=exclusive)
         if boundary in {"after-move", "missing-receipt"}:
-            publish(source, destination)
+            publish(source, destination, exclusive=exclusive)
         raise KeyboardInterrupt
 
     def stop_during_verification(path, item, binding):
+        nonlocal interrupted
         assert path == staged
-        raise KeyboardInterrupt
+        if not interrupted:
+            interrupted = True
+            raise KeyboardInterrupt
+        return verify(path, item, binding)
 
     with monkeypatch.context() as patch:
         if boundary == "verify":
@@ -590,8 +601,10 @@ def _interrupt_at_batch_promotion(manifest, output, staged, boundary, monkeypatc
 def _refused_without_promotion_receipt(manifest, output, receipt, observer) -> None:
     receipt_bytes = receipt.read_bytes()
     receipt.unlink()
-    with pytest.raises(OutputOccupied, match="missing its promotion receipt"):
-        api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observer)
+    refused = api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observer)
+    assert refused.failure is not None
+    assert "missing its promotion receipt" in refused.failure.message
+    assert refused.recovery is None
     receipt.write_bytes(receipt_bytes)
 
 

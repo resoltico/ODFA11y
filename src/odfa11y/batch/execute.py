@@ -89,6 +89,20 @@ class _Execution:
     budget: Budget
 
 
+@dataclass(frozen=True, slots=True)
+class _Promotion:
+    directory: Path
+    completed: CompletedRun
+    receipt: CompletedRun | None
+
+
+@dataclass(frozen=True, slots=True)
+class _ItemCheckpoint:
+    result: BatchItemResult
+    terminal: CompletedRun | RecordedFailure | None = None
+    promoted: CompletedRun | None = None
+
+
 def execute(
     batch_file: str | Path,
     output_dir: str | Path,
@@ -127,12 +141,8 @@ def execute(
                 "items": [item.identity() for item in prepared],
             }
             budget.check_time()
-            if resume and previous != shape:
-                message = (
-                    "Batch bytes, options or execution context changed. Restore the original "
-                    "inputs, tools and locale or choose a fresh batch output."
-                )
-                raise OutputOccupied(message)
+            if resume:
+                _require_identity(shape, previous)
             run = _Execution(output, journal, shape, runner, on_progress, budget)
             record = BatchRecord(profile, warning_policy=warning_policy)
             if resume:
@@ -194,6 +204,7 @@ def _initialize(
         # Acquire the journal lock after rename. A resume that wins this
         # gap owns the checkpoint, including when startup stops here.
         _own(lifetime, run.journal)
+        _require_identity(run.shape, _read_identity(run.journal))
     except (OSError, OdfA11yError, KeyboardInterrupt) as error:
         if isinstance(error, OutputOccupied) and commit is CommitObservation.UNPUBLISHED:
             remedy = Remedy(RemedyAction.CHOOSE_BATCH_ROOT, run.output.name)
@@ -203,6 +214,7 @@ def _initialize(
             failure=_stop_failure(error, run.output),
             _interrupted=isinstance(error, KeyboardInterrupt | BudgetExceeded),
             _root_commit=commit,
+            _blocked=isinstance(error, OutputOccupied),
             _summary_commit=CommitObservation.NOT_REQUESTED,
         )
     return replace(record, _root_commit=commit)
@@ -219,7 +231,9 @@ def _after_batch_cleanup(
             result.failure,
             problems=(*result.failure.problems, f"Batch cleanup failed. {observed.message}"),
         )
-    return replace(result, failure=failure)
+    return replace(
+        result, failure=failure, _blocked=result._blocked or isinstance(error, OutputOccupied)
+    )
 
 
 def _capture(
@@ -270,6 +284,15 @@ def _read_identity(journal: Path) -> object:
     return current
 
 
+def _require_identity(expected: JsonObject, actual: object) -> None:
+    if expected != actual:
+        message = (
+            "Batch bytes, options or execution context changed. Restore the original "
+            "inputs, tools and locale or choose a fresh batch output."
+        )
+        raise OutputOccupied(message)
+
+
 def _execute_items(
     run: _Execution,
     prepared: tuple[PreparedItem, ...],
@@ -279,8 +302,13 @@ def _execute_items(
 ) -> BatchRecord:
     identity = digest_of(run.shape)
     completed = []
+    checkpoints = None
+    in_flight = None
     notify = run.observer
     try:
+        checkpoints, blocker = _project_remaining(run, identity, prepared)
+        if blocker is not None:
+            return _blocked_batch(record, tuple(item.result for item in checkpoints), blocker)
         if not resume and _untouched(run):
             initial = _publish_summary(record, run.output)
             record = replace(record, _initial_summary_commit=initial._summary_commit)
@@ -290,26 +318,32 @@ def _execute_items(
                     _initial_summary_commit=initial._summary_commit,
                     _summary_commit=CommitObservation.NOT_REQUESTED,
                 )
-        for item in prepared:
+        for item, checkpoint in zip(prepared, checkpoints, strict=True):
             run.budget.check_time()
             id_ = item.item.id
+            in_flight = len(completed)
             with step(notify, Step.BATCH_ITEM, item=id_) as progress:
                 observer = (
                     (lambda event, identity=id_: notify(replace(event, item=identity)))
                     if notify
                     else None
                 )
-                result = _process_item(
-                    run, item, digest_of({"batch": identity, "id": id_}), observer
-                )
+                binding = digest_of({"batch": identity, "id": id_})
+                result = _process_item(run, item, checkpoint, binding, observer)
                 completed.append(BatchItemResult(id_, result, _started=True))
                 if isinstance(result, RecordedFailure):
                     progress.state = StepState.FAILED
     except (KeyboardInterrupt, OdfA11yError, OSError) as error:
-        if resume and isinstance(error, OutputOccupied):
-            raise
-        remaining, conflict = _project_remaining(run, identity, prepared[len(completed) :])
+        offset = len(completed)
+        remaining, conflict = _after_stop(
+            run,
+            identity,
+            prepared[offset:],
+            checkpoints[offset:] if checkpoints is not None else None,
+            refresh=in_flight == offset,
+        )
         failure = _stop_failure(error, run.output)
+        interrupted = isinstance(error, KeyboardInterrupt | BudgetExceeded)
         if conflict is not None and conflict != failure:
             strongest = (
                 failure.outcome_kind
@@ -319,15 +353,48 @@ def _execute_items(
             failure = replace(
                 conflict, outcome_kind=strongest, problems=(*conflict.problems, failure.message)
             )
+        observed = (*completed, *(checkpoint.result for checkpoint in remaining))
+        if conflict is not None or isinstance(error, OutputOccupied):
+            return _blocked_batch(replace(record, _interrupted=interrupted), observed, failure)
         result = replace(
             record,
-            items=(*completed, *remaining),
+            items=observed,
             failure=failure,
-            _interrupted=isinstance(error, KeyboardInterrupt | BudgetExceeded),
+            _interrupted=interrupted,
         )
     else:
         result = replace(record, items=tuple(completed), _complete=True)
     return _publish_summary(result, run.output)
+
+
+def _blocked_batch(
+    record: BatchRecord, items: tuple[BatchItemResult, ...], failure: RecordedFailure
+) -> BatchRecord:
+    """Keep the reconciled view in memory when the journal cannot safely advance."""
+    return replace(
+        record,
+        items=items,
+        failure=replace(failure, remedy=None),
+        _blocked=True,
+        _summary_commit=CommitObservation.NOT_REQUESTED,
+    )
+
+
+def _after_stop(
+    run: _Execution,
+    identity: str,
+    pending: tuple[PreparedItem, ...],
+    prior: tuple[_ItemCheckpoint, ...] | None,
+    *,
+    refresh: bool,
+) -> tuple[tuple[_ItemCheckpoint, ...], RecordedFailure | None]:
+    if prior is None:
+        return _project_remaining(run, identity, pending)
+    if not refresh:
+        return prior, None
+    # Only the in-flight item can have advanced since the matched scan.
+    current, conflict = _project_remaining(run, identity, pending[:1])
+    return (*current, *prior[1:]), conflict
 
 
 def _untouched(run: _Execution) -> bool:
@@ -358,6 +425,7 @@ def _publish_summary(record: BatchRecord, output: Path) -> BatchRecord:
         return replace(
             record,
             summary_failure=_stop_failure(error, output),
+            _blocked=isinstance(error, OutputOccupied),
             _summary_commit=CommitObservation.UNPUBLISHED,
         )
     return replace(record, _summary_commit=CommitObservation.COMMITTED)
@@ -380,8 +448,8 @@ def _project_remaining(
     run: _Execution,
     identity: str,
     items: tuple[PreparedItem, ...],
-) -> tuple[tuple[BatchItemResult, ...], RecordedFailure | None]:
-    """Recover durable outcomes without consuming the stopped invocation's budget."""
+) -> tuple[tuple[_ItemCheckpoint, ...], RecordedFailure | None]:
+    """Observe every independent item without advancing its journal."""
     results = []
     conflict = None
     for item in items:
@@ -391,37 +459,65 @@ def _project_remaining(
             observed = _project_item(run, item, binding)
         except (OSError, OdfA11yError) as error:
             # A conflicting destination provides no completion evidence.
-            if conflict is None or (
-                conflict.code != "output-occupied" and isinstance(error, OutputOccupied)
-            ):
-                conflict = _stop_failure(error, run.output)
-            results.append(BatchItemResult(id_))
-        else:
-            results.append(observed)
+            failure = _checkpoint_failure(error, run.output)
+            observed = _ItemCheckpoint(BatchItemResult(id_, _checkpoint_failure=failure))
+        if (failure := observed.result._checkpoint_failure) is not None and (
+            conflict is None
+            or (conflict.code != "output-occupied" and failure.code == "output-occupied")
+        ):
+            conflict = failure
+        results.append(observed)
     return tuple(results), conflict
 
 
-def _project_item(run: _Execution, item: PreparedItem, binding: str) -> BatchItemResult:
+def _project_item(run: _Execution, item: PreparedItem, binding: str) -> _ItemCheckpoint:
     id_ = item.item.id
     target = run.output / id_
     started = run.journal / (id_ + ".started.json")
+    workspace = run.journal / (id_ + ".work")
     entry = read_terminal(run.journal / (id_ + ".terminal.json"), binding)
     if entry is not None:
         _verify_terminal(target, item, binding, entry)
-        return BatchItemResult(id_, entry, _started=True)
+        observed = _final_item(run, id_, workspace, binding, entry)
+        return _ItemCheckpoint(observed, entry)
     if not (started.exists() or started.is_symlink()):
-        return BatchItemResult(id_)
+        _check_unstarted(target, workspace)
+        return _ItemCheckpoint(BatchItemResult(id_))
     _check_start(started, binding)
-    if not (target.exists() or target.is_symlink()):
-        return BatchItemResult(id_, _started=True, _interrupted=True)
-    receipt = _read_receipt(run.journal / (id_ + ".work"), binding)
-    completed = _verified_promotion(target, item, binding, receipt, require_receipt=True)
-    return BatchItemResult(id_, completed, _started=True)
+    promotion = _observe_promotion(item, binding, target, workspace)
+    if promotion is None or promotion.directory != target:
+        return _ItemCheckpoint(BatchItemResult(id_, _started=True, _interrupted=True))
+    observed = _final_item(run, id_, workspace, binding, promotion.completed, require_receipt=True)
+    return _ItemCheckpoint(observed, promoted=promotion.completed)
+
+
+def _final_item(
+    run: _Execution,
+    item_id: str,
+    workspace: Path,
+    binding: str,
+    result: CompletedRun | RecordedFailure,
+    *,
+    require_receipt: bool = False,
+) -> BatchItemResult:
+    observation = BatchItemResult(item_id, result, _started=True)
+    try:
+        if not _check_retirement(workspace, binding, result) and require_receipt:
+            message = "A promoted batch item is missing its promotion receipt."
+            raise OutputOccupied(message)
+    except (OSError, OdfA11yError) as error:
+        return replace(observation, _checkpoint_failure=_checkpoint_failure(error, run.output))
+    return observation
+
+
+def _checkpoint_failure(error: OSError | OdfA11yError, output: Path) -> RecordedFailure:
+    return replace(_stop_failure(error, output), remedy=None)
 
 
 def _process_item(
     run: _Execution,
     item: PreparedItem,
+    checkpoint: _ItemCheckpoint,
     binding: str,
     observer: ProgressObserver | None,
 ) -> RunRecord | CompletedRun | RecordedFailure:
@@ -430,13 +526,19 @@ def _process_item(
     record = run.journal / (id_ + ".terminal.json")
     started = run.journal / (id_ + ".started.json")
     workspace = run.journal / (id_ + ".work")
-    finished = read_terminal(record, binding)
-    if finished is not None:
-        _verify_terminal(target, item, binding, finished)
+    if (finished := checkpoint.terminal) is not None:
         _retire_workspace(workspace, binding, finished)
         if isinstance(finished, CompletedRun):
             _retain_existing(target, run.budget)
         return finished
+    if (promoted := checkpoint.promoted) is not None:
+        if not _check_retirement(workspace, binding, promoted):
+            message = "A promoted batch item is missing its promotion receipt."
+            raise OutputOccupied(message)
+        _retain_existing(target, run.budget)
+        terminal(record, binding, promoted)
+        _retire_workspace(workspace, binding, promoted)
+        return promoted
     if started.exists() or started.is_symlink():
         recovered = _recover(run, item, binding, target, started=started, workspace=workspace)
         if recovered is not None:
@@ -444,9 +546,7 @@ def _process_item(
             _retire_workspace(workspace, binding, recovered)
             return recovered
     else:
-        if target.exists() or target.is_symlink() or workspace.exists() or workspace.is_symlink():
-            message = "A batch item location is occupied without a journaled start."
-            raise OutputOccupied(message)
+        _check_unstarted(target, workspace)
         write_json(started, {"binding": binding})
     result = _run_item(item, workspace, target, binding, observer=observer, runner=run.runner)
     if isinstance(result, RecordedFailure):
@@ -456,6 +556,12 @@ def _process_item(
     terminal(record, binding, receipt)
     _retire_workspace(workspace, binding, receipt)
     return completed_run
+
+
+def _check_unstarted(target: Path, workspace: Path) -> None:
+    if target.exists() or target.is_symlink() or workspace.exists() or workspace.is_symlink():
+        message = "A batch item location is occupied without a journaled start."
+        raise OutputOccupied(message)
 
 
 def _recover(
@@ -468,28 +574,31 @@ def _recover(
     workspace: Path,
 ) -> CompletedRun | None:
     _check_start(started, binding)
-    receipt = _read_receipt(workspace, binding)
-    sealed = workspace / "bundle"
-    moved = target.exists() or target.is_symlink()
-    staged = sealed.exists() or sealed.is_symlink()
-    if moved and staged:
-        message = "Both staged and final batch evidence are occupied."
-        raise OutputOccupied(message)
-    if not (moved or staged):
-        if receipt is not None:
-            message = "The batch receipt has no matching sealed evidence."
-            raise OutputOccupied(message)
+    observation = _observe_promotion(item, binding, target, workspace)
+    if observation is None:
         if workspace.exists():
             shutil.rmtree(workspace)
         return None
-    directory = target if moved else sealed
-    completed = _verified_promotion(directory, item, binding, receipt, require_receipt=moved)
-    _retain_existing(directory, run.budget)
-    if staged:
-        if receipt is None:
-            terminal(workspace / "receipt.json", binding, completed)
-        publish_directory(sealed, target)
-    return completed
+    _retain_existing(observation.directory, run.budget)
+    if observation.directory != target:
+        if observation.receipt is None:
+            terminal(workspace / "receipt.json", binding, observation.completed)
+        _promote_item(observation.directory, target, item, binding, observation.completed)
+    return observation.completed
+
+
+def _promote_item(
+    staged: Path, target: Path, item: PreparedItem, binding: str, receipt: CompletedRun
+) -> None:
+    try:
+        publish_directory(staged, target, exclusive=True)
+    except CommittedOutputFailure:
+        raise
+    except OutputOccupied, IoFailure:
+        if staged.exists() or staged.is_symlink() or not (target.exists() or target.is_symlink()):
+            raise
+        # A concurrent promotion may have moved our exact staging directory.
+        _verified_promotion(target, item, binding, receipt, require_receipt=True)
 
 
 def _read_receipt(workspace: Path, binding: str) -> CompletedRun | None:
@@ -501,6 +610,27 @@ def _read_receipt(workspace: Path, binding: str) -> CompletedRun | None:
         message = "A batch promotion receipt must identify sealed evidence."
         raise OutputOccupied(message)
     return receipt
+
+
+def _observe_promotion(
+    item: PreparedItem, binding: str, target: Path, workspace: Path
+) -> _Promotion | None:
+    """Verify a promotion checkpoint without creating a receipt or moving evidence."""
+    receipt = _read_receipt(workspace, binding)
+    sealed = workspace / "bundle"
+    moved = target.exists() or target.is_symlink()
+    staged = sealed.exists() or sealed.is_symlink()
+    if moved and staged:
+        message = "Both staged and final batch evidence are occupied."
+        raise OutputOccupied(message)
+    if not (moved or staged):
+        if receipt is not None:
+            message = "The batch receipt has no matching sealed evidence."
+            raise OutputOccupied(message)
+        return None
+    directory = target if moved else sealed
+    completed = _verified_promotion(directory, item, binding, receipt, require_receipt=moved)
+    return _Promotion(directory, completed, receipt)
 
 
 def _verified_promotion(
@@ -521,19 +651,27 @@ def _verified_promotion(
     return completed
 
 
+def _check_retirement(
+    workspace: Path, binding: str, finished: CompletedRun | RecordedFailure
+) -> bool:
+    """Check that the only retained workspace artifact is the matching receipt."""
+    receipt = _read_receipt(workspace, binding)
+    if not workspace.exists():
+        return False
+    contents = {path.name for path in workspace.iterdir()}
+    if contents and (receipt != finished or contents != {"receipt.json"}):
+        message = "The batch workspace differs from its terminal journal record."
+        raise OutputOccupied(message)
+    return bool(contents)
+
+
 def _retire_workspace(
     workspace: Path, binding: str, finished: CompletedRun | RecordedFailure
 ) -> None:
-    receipt = _read_receipt(workspace, binding)
-    if not workspace.exists():
-        return
-    contents = {path.name for path in workspace.iterdir()}
-    if contents:
-        if receipt != finished or contents != {"receipt.json"}:
-            message = "The batch workspace differs from its terminal journal record."
-            raise OutputOccupied(message)
+    if _check_retirement(workspace, binding, finished):
         (workspace / "receipt.json").unlink()
-    workspace.rmdir()
+    if workspace.exists():
+        workspace.rmdir()
 
 
 def _check_start(started: Path, binding: str) -> None:
@@ -607,7 +745,7 @@ def _run_item(
             return _failure(prepared.item, target, error)
         receipt = _verified(staged, prepared, binding)
         terminal(receipt_path, binding, receipt)
-        publish_directory(staged, target)
+        _promote_item(staged, target, prepared, binding, receipt)
         return result, receipt
     finally:
         if not (staged.exists() or staged.is_symlink() or receipt_path.exists()):

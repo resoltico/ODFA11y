@@ -36,7 +36,8 @@
 - Copy the bundled source with `example copy` for the installed-wheel walkthrough.
 - Prepare an indented detached review, finalize an explicit approval or early rejection, and bind an external validator report without replacing production checks.
 - Review each required warning exception alongside its exact finding. Blocked offline checklists show these observations for reference.
-- Resume interrupted batches without repeating a matching sealed item, including one awaiting promotion. Optional invocation budgets limit elapsed work and staged evidence bytes.
+- Resume interrupted batches without repeating matching sealed items. Use resume to repair a failed final summary even after all items settle.
+- Keep verified batch items visible when a matched resume encounters damaged or foreign evidence. Plan and item publication preserve destinations that appear during commit.
 - Review generic Writer graphic alternatives and link labels with nearby prose. Read and print all grouped wording and contrast observations in the offline review sheet.
 - Measure registered language membership and bounded text contrast. Supply a versioned standards coverage map and profile-specific publication review.
 - Use the qualified macOS Writer stack for PDF/UA-2 production export. The native exporter omits PDF outline bookmarks in this mode.

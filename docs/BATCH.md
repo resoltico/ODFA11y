@@ -26,8 +26,9 @@ The output root must not exist, even empty or linked. Linked ancestors and input
 the proposed output refuse before creation. Repeated read-only sources and hard-linked
 plans are allowed. Startup publishes the new root and its journal identity in a
 single exclusive operation. An existing root, including one created by a
-concurrent writer, stays in place. Items execute serially with independent
-captures and destinations.
+concurrent writer, stays in place. Each item requires an absent destination
+when its bundle is promoted, including on recovery. Items execute serially
+with independent captures and destinations.
 
 `batch.json` records the selected profile, lifecycle, pending and remaining IDs, typed item outcomes,
 failures and relative evidence references. A preparation failure appears there alone:
@@ -71,8 +72,9 @@ fresh batch when an earlier run ignored a timeout that the current profile
 refuses.
 
 `odfa11y batch generate-plans manifest.toml --output-dir plans` creates fresh source-bound
-question files under their item IDs. It does not apply answers or require an existing plan file
-for each entry.
+question files under their item IDs. The destination must be absent when the
+plans commit. Plan generation prepares unanswered questions without applying
+answers or requiring an existing plan file for each entry.
 
 Use `odfa11y --json batch preview manifest.toml` to check each plan against its
 source and show explicit answer deltas from an empty answer set. Use the separate
@@ -93,13 +95,24 @@ or required run contract changes. The manifest
 remains an explicit input. The hidden journal holds the immutable batch identity, staged
 bundles, promotion receipts and per-item terminal results. `batch.json` is a derived summary
 written when execution starts or stops. After a forced kill, its previous snapshot can lag
-the journal. Resume independently verifies a matching sealed bundle before or after its
-move to the final item directory. When a promotion receipt exists, its manifest digest
-must match. Resume promotes matching staged bytes without executing the item again.
-If an invocation stops after it has started execution, the derived summary retains
-all verified terminal items, including items it has yet to reach. An expiry before
-execution leaves the prior summary and journal unchanged. Resume retries a missing, uncommitted
-item and retains terminal preparation refusals.
+the journal. Once a resume identity matches, the command verifies existing
+item observations before continuing work. It adopts a matching bundle that
+already reached its final directory. It promotes matching sealed staging bytes
+only to an absent destination. A promotion receipt must match the bundle's
+manifest digest.
+
+A damaged or foreign destination blocks continuation. The response identifies
+the conflict and retains independently verified final items, including ones
+after the blocker. An unverified item is refused and stays out of the pending
+and remaining lists. A conflict limited to staging can block continuation
+while the independently verified final bundle remains recorded. The command
+leaves the existing summary and item files in place when reconciliation finds
+a conflict.
+
+Follow the reported recovery action after a recoverable stop. A batch whose
+items are all recorded can still need `--resume` to refresh its summary after
+a failed final write. That repair preserves the sealed item bytes. A missing,
+uncommitted item is retried and terminal preparation refusals are retained.
 
 `--wall-time` is a cooperative invocation budget. Preparation checks it during input capture
 and before and after tool discovery. Native version probes, conversion and validation receive
