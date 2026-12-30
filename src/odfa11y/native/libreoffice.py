@@ -12,13 +12,20 @@ from pathlib import Path
 from typing import BinaryIO
 
 from odfa11y.errors import OutputOccupied, Remedy, RemedyAction, ToolFailure, ToolUnavailable
-from odfa11y.native.process import find_executable, identify_running_or_by_file, run_bounded
+from odfa11y.native.process import (
+    Checkpoint,
+    bind_runner,
+    find_executable,
+    identify_running_or_by_file,
+    run_bounded,
+)
 from odfa11y.native.tools import LibreOffice
 from odfa11y.publish import publish_file
 from odfa11y.tool_identity import ToolIdentity
 from odfa11y.tool_timeout import Timeout
 
 MINIMUM_LIBREOFFICE_VERSION = (26, 8)
+EXPORT_COPY_CHUNK_BYTES = 64 * 1024
 
 EXPORT_OPTIONS: dict[str, dict[str, str]] = {
     "PDFUACompliance": {"type": "boolean", "value": "true"},
@@ -39,7 +46,9 @@ def pdf_export_options(*, pdf2: bool = False) -> dict[str, dict[str, str]]:
     }
 
 
-def find_soffice(requested: str | Path | None = None) -> str:
+def find_soffice(
+    requested: str | Path | None = None, *, checkpoint: Checkpoint | None = None
+) -> str:
     """Locate LibreOffice; preparation identifies and checks the selected executable.
 
     Returns
@@ -53,7 +62,7 @@ def find_soffice(requested: str | Path | None = None) -> str:
         No executable was found for the requested or default selection.
 
     """
-    return find_executable(requested, ("soffice", "libreoffice"))
+    return find_executable(requested, ("soffice", "libreoffice"), checkpoint=checkpoint)
 
 
 def require_supported_version(identity: ToolIdentity) -> None:
@@ -70,7 +79,11 @@ def require_supported_version(identity: ToolIdentity) -> None:
 
 
 def identify_soffice(
-    executable: str, *, timeout: float = Timeout.DEFAULT, env: Mapping[str, str] | None = None
+    executable: str,
+    *,
+    timeout: float = Timeout.DEFAULT,
+    env: Mapping[str, str] | None = None,
+    checkpoint: Checkpoint | None = None,
 ) -> ToolIdentity:
     """Report LibreOffice's version.
 
@@ -83,7 +96,12 @@ def identify_soffice(
 
     """
     return identify_running_or_by_file(
-        "LibreOffice", executable, ("--version",), timeout=timeout, env=env
+        "LibreOffice",
+        executable,
+        ("--version",),
+        timeout=timeout,
+        env=env,
+        checkpoint=checkpoint,
     )
 
 
@@ -115,7 +133,11 @@ class NativeConversion:
 
 
 def export_pdfua(
-    source: str | Path, destination_pdf: str | Path, settings: ExportSettings
+    source: str | Path,
+    destination_pdf: str | Path,
+    settings: ExportSettings,
+    *,
+    checkpoint: Checkpoint | None = None,
 ) -> NativeConversion:
     """Run LibreOffice with the fixed PDF/UA options into the supplied file slot.
 
@@ -137,6 +159,8 @@ def export_pdfua(
         LibreOffice fails, times out, or returns without producing a PDF.
 
     """
+    if checkpoint is not None:
+        checkpoint()
     Timeout(settings.timeout)
     source = Path(source).resolve()
     destination = Path(destination_pdf).absolute()
@@ -177,7 +201,8 @@ def export_pdfua(
             cache.mkdir(mode=0o700)
             environment["XDG_CACHE_HOME"] = str(cache.resolve())
         try:
-            completed = run_bounded(command, timeout=settings.timeout, env=environment)
+            runner = bind_runner(run_bounded, checkpoint)
+            completed = runner(command, timeout=settings.timeout, env=environment)
         except subprocess.TimeoutExpired as exc:
             msg = f"LibreOffice PDF/UA export timed out after {settings.timeout} s"
             raise ToolFailure(msg) from exc
@@ -193,13 +218,18 @@ def export_pdfua(
                 message,
                 details=f"stdout: {completed.stdout}\nstderr: {completed.stderr}",
             )
-        _publish(produced, destination)
+        _publish(produced, destination, checkpoint)
     return NativeConversion(completed.stdout, completed.stderr)
 
 
-def _publish(produced: Path, destination: Path) -> None:
+def _publish(produced: Path, destination: Path, checkpoint: Checkpoint | None) -> None:
     def write(stream: BinaryIO) -> None:
         with produced.open("rb") as source:
-            shutil.copyfileobj(source, stream)
+            if checkpoint is None:
+                shutil.copyfileobj(source, stream)
+                return
+            while chunk := source.read(EXPORT_COPY_CHUNK_BYTES):
+                checkpoint()
+                stream.write(chunk)
 
-    publish_file(destination, write, replace=True)
+    publish_file(destination, write, replace=True, recheck=checkpoint)

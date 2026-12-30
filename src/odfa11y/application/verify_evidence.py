@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Load verified run evidence and independently assess requested detached records."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
@@ -127,18 +128,22 @@ class VerifiedEvidence:
     review: RunReview
 
 
-def inspect_evidence(root: Path) -> VerificationResult | VerifiedEvidence:
+def inspect_evidence(
+    root: Path, *, checkpoint: Callable[[], None] | None = None
+) -> VerificationResult | VerifiedEvidence:
     """Load an intact evidence snapshot or report the failed inspection phase."""
-    manifest, problems = inspect_bundle(root)
+    manifest, problems = inspect_bundle(root, checkpoint=checkpoint)
     if manifest is None or problems:
         return VerificationResult(tuple(problems), "failed")
     result = VerificationResult((), "passed", manifest_sha256=manifest.sha256)
     try:
-        run = read_run(root, manifest)
+        run = read_run(root, manifest, checkpoint=checkpoint)
     except PackageError as error:
         return replace(result, problems=(error.message,), run_format="failed")
-    if problems := check_run_artifacts(root, run, manifest):
+    if problems := check_run_artifacts(root, run, manifest, checkpoint=checkpoint):
         return replace(result, problems=tuple(problems), run_format="passed", completeness="failed")
+    if checkpoint is not None:
+        checkpoint()
     projection = project_review(run, manifest.files.keys())
     candidate = run.artifact(ArtifactRole.CANDIDATE_PDF)
     return VerifiedEvidence(
@@ -167,14 +172,15 @@ def verify_evidence(
     *,
     review: str | Path | None = None,
     external_validator: tuple[Path, Path] | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> VerificationResult:
     """Check the bundle once, then evaluate each explicitly selected detached record."""
-    snapshot = inspect_evidence(Path(directory))
+    snapshot = inspect_evidence(Path(directory), checkpoint=checkpoint)
     if isinstance(snapshot, VerificationResult):
         return snapshot
     candidate = snapshot.run.artifact(ArtifactRole.CANDIDATE_PDF)
-    reviewed = _selected_review(review, snapshot, candidate)
-    attached = _selected_attachment(external_validator, snapshot.manifest, candidate)
+    reviewed = _selected_review(review, snapshot, candidate, checkpoint)
+    attached = _selected_attachment(external_validator, snapshot.manifest, candidate, checkpoint)
     decision = _distribution(snapshot.review.readiness, reviewed, attached)
     detached_problems = tuple(
         selected.problem
@@ -200,26 +206,35 @@ def verify_evidence(
 
 
 def _selected_review(
-    review: str | Path | None, snapshot: VerifiedEvidence, candidate: str | None
+    review: str | Path | None,
+    snapshot: VerifiedEvidence,
+    candidate: str | None,
+    checkpoint: Callable[[], None] | None,
 ) -> SelectedReview:
     if review is None:
         return None
     try:
         return evaluate_review(
-            read_review(Path(review)), snapshot.manifest, candidate, snapshot.review
+            read_review(Path(review), checkpoint=checkpoint),
+            snapshot.manifest,
+            candidate,
+            snapshot.review,
         )
     except DetachedRecordProblem as error:
         return error
 
 
 def _selected_attachment(
-    selected: tuple[Path, Path] | None, manifest: CheckedManifest, candidate: str | None
+    selected: tuple[Path, Path] | None,
+    manifest: CheckedManifest,
+    candidate: str | None,
+    checkpoint: Callable[[], None] | None,
 ) -> SelectedAttachment:
     if selected is None:
         return None
     descriptor, payload = selected
     try:
-        return check_attachment(descriptor, payload, manifest, candidate)
+        return check_attachment(descriptor, payload, manifest, candidate, checkpoint=checkpoint)
     except DetachedRecordProblem as error:
         return error
 

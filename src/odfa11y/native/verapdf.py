@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Protocol
 
 from odfa11y.errors import ToolFailure
-from odfa11y.native.process import find_executable, run_bounded
+from odfa11y.native.process import Checkpoint, bind_runner, find_executable, run_bounded
 from odfa11y.native.tools import VeraPdf
 from odfa11y.tool_timeout import Timeout
 
@@ -19,7 +19,9 @@ class ValidationOutput:
     returncode: int
 
 
-def find_verapdf(requested: str | Path | None = None) -> str:
+def find_verapdf(
+    requested: str | Path | None = None, *, checkpoint: Checkpoint | None = None
+) -> str:
     """Locate the veraPDF executable.
 
     Returns
@@ -28,7 +30,7 @@ def find_verapdf(requested: str | Path | None = None) -> str:
         The executable path.
 
     """
-    return find_executable(requested, ("verapdf",))
+    return find_executable(requested, ("verapdf",), checkpoint=checkpoint)
 
 
 def run_verapdf(
@@ -38,6 +40,7 @@ def run_verapdf(
     flavour: str,
     timeout: float,
     max_report_bytes: int,
+    checkpoint: Checkpoint | None = None,
 ) -> ValidationOutput:
     """Run the selected validator and return complete XML output and bounded diagnostics.
 
@@ -55,11 +58,12 @@ def run_verapdf(
         "0",
         str(Path(pdf).resolve()),
     ]
+    runner = bind_runner(run_bounded, checkpoint)
     try:
         if tool.locale is None:
-            completed = run_bounded(command, timeout=timeout, max_output=max_report_bytes)
+            completed = runner(command, timeout=timeout, max_output=max_report_bytes)
         else:
-            completed = run_bounded(
+            completed = runner(
                 command,
                 timeout=timeout,
                 max_output=max_report_bytes,

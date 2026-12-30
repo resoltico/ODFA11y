@@ -5,15 +5,22 @@ import os
 import shutil
 import stat
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
 from odfa11y.application.io_errors import OutputReceipt, observe_publication, translate_io
 from odfa11y.application.native import NativeTools
-from odfa11y.application.report_output import ArtifactRepresentation, SarifRequest, represent_sarif
+from odfa11y.application.report_output import (
+    SARIF_MEDIA_TYPE,
+    ArtifactRepresentation,
+    SarifRequest,
+    represent_sarif,
+)
 from odfa11y.application.tools import Tools
 from odfa11y.audit.export import acquire_export, native_export_settings
+from odfa11y.budget import Cancelled
 from odfa11y.capture import capture_source
 from odfa11y.contracts import JsonObject, JsonProperty, record_dict
 from odfa11y.errors import (
@@ -71,13 +78,14 @@ def compare_documents(
     on_progress: ProgressObserver | None = None,
     native_tools: NativeTools | None = None,
     approved: SarifSources | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> Report:
     """Capture each input once and render ODF inputs with one resolved LibreOffice."""
-    operations = native_tools or NativeTools()
+    operations = (native_tools or NativeTools()).bind(checkpoint)
     source, candidate = Path(source), Path(candidate)
     with (
-        capture_source(source) as left,
-        capture_source(candidate) as right,
+        capture_source(source, checkpoint=checkpoint) as left,
+        capture_source(candidate, checkpoint=checkpoint) as right,
         tempfile.TemporaryDirectory(prefix="odfa11y-compare-") as scratch,
     ):
         work = Path(scratch)
@@ -117,11 +125,18 @@ def compare_documents(
                 continue
             rendered = work / (name + ".pdf")
             with step(on_progress, kind):
-                artifact = acquire_export(operations.export, item.path, rendered, prepared)
+                artifact = acquire_export(
+                    operations.export, item.path, rendered, prepared, checkpoint=checkpoint
+                )
             paths.append(artifact.path)
         with step(on_progress, Step.COMPARE_FIDELITY):
             report = compare_pdfs(
-                paths[0], paths[1], policy, diff_dir=diff_dir, render=operations.render
+                paths[0],
+                paths[1],
+                policy,
+                diff_dir=diff_dir,
+                render=operations.render,
+                checkpoint=checkpoint,
             ).report
         report.subject = f"{candidate.name} vs {source.name}"
         report.sources = (candidate, source)
@@ -236,14 +251,25 @@ def _check_difference_directory(destination: Path, inputs: tuple[Path, ...]) -> 
     require_empty_directory(destination)
 
 
-def _publish_differences(staged: Path, destination: Path, inputs: tuple[Path, ...]) -> None:
+def _publish_differences(
+    staged: Path,
+    destination: Path,
+    inputs: tuple[Path, ...],
+    checkpoint: Callable[[], None] | None,
+) -> None:
     _check_difference_directory(destination, inputs)
     destination.parent.mkdir(parents=True, exist_ok=True)
     sibling = staging_sibling(destination)
     try:
-        shutil.copytree(staged, sibling)
+
+        def copy(source: str, target: str) -> str:
+            if checkpoint is not None:
+                checkpoint()
+            return shutil.copy2(source, target)
+
+        shutil.copytree(staged, sibling, copy_function=copy)
         _check_difference_directory(destination, inputs)
-        publish_directory(sibling, destination)
+        publish_directory(sibling, destination, checkpoint=checkpoint)
     finally:
         if sibling.exists():
             shutil.rmtree(sibling)
@@ -261,8 +287,11 @@ def compare(
     sarif: SarifRequest | None = None,
     observer: ProgressObserver | None = None,
     native_tools: NativeTools | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> ComparisonResult:
     """Compare captured inputs and publish complete requested outputs independently."""
+    if checkpoint is not None:
+        checkpoint()
     source, candidate = Path(source), Path(candidate)
     inputs = (
         (candidate, source, Path(plan)) if isinstance(plan, str | Path) else (candidate, source)
@@ -278,7 +307,7 @@ def compare(
         if sarif is not None:
             approved = preflight_sarif((candidate, source), sarif.source_root)
         policy = (
-            (plan if isinstance(plan, Plan) else load_plan(plan)).fidelity
+            (plan if isinstance(plan, Plan) else load_plan(plan, checkpoint=checkpoint)).fidelity
             if plan is not None
             else Pagination.SAME()
         )
@@ -293,12 +322,13 @@ def compare(
                 on_progress=observer,
                 native_tools=native_tools,
                 approved=approved,
+                checkpoint=checkpoint,
             )
             receipt = (
                 observe_publication(
                     destination,
                     "inode/directory",
-                    lambda: _publish_differences(differences, destination, inputs),
+                    lambda: _publish_differences(differences, destination, inputs, checkpoint),
                 )
                 if destination is not None and differences is not None and differences.is_dir()
                 else None
@@ -332,15 +362,21 @@ def compare(
             result = replace(result, secondary_failure=_comparison_cleanup_failure(result, exc))
     if sarif is None:
         return result
-    representation = represent_sarif(
-        sarif,
-        (result.report,) if result.report is not None else (),
-        approved,
-        inputs,
-        result.inspection_outcome,
-        inspection_failure=result._error,
-        excluded_directory=destination,
-    )
+    try:
+        representation = represent_sarif(
+            sarif,
+            (result.report,) if result.report is not None else (),
+            approved,
+            inputs,
+            result.inspection_outcome,
+            inspection_failure=result._error,
+            excluded_directory=destination,
+            checkpoint=checkpoint,
+        )
+    except Cancelled as error:
+        # Difference images may already be visible. Do not lose their receipt
+        # when the independently requested SARIF delivery stops before staging.
+        representation = ArtifactRepresentation(SARIF_MEDIA_TYPE, error.as_record())
     return replace(result, representation=representation)
 
 

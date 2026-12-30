@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import cast
 
 from odfa11y.audit.package import PackageMeasurements
+from odfa11y.budget import Cancelled
 from odfa11y.contracts import record_dict
 from odfa11y.errors import IoFailure, OutputOccupied, PackageError
 from odfa11y.evidence import (
@@ -24,7 +25,7 @@ from odfa11y.native.tools import Toolchain
 from odfa11y.odf import Detection
 from odfa11y.pdf.validation import MAX_REPORT_BYTES, label_retained_job
 from odfa11y.progress import Stage, Step, step
-from odfa11y.publish import CommittedOutputFailure, publish_bytes
+from odfa11y.publish import CommittedOutputFailure, PublicationInterruption, publish_bytes
 from odfa11y.run import record as run_record
 from odfa11y.run.ledger import (
     ArtifactEntry,
@@ -56,7 +57,7 @@ from odfa11y.run.remediation import RemediationObservation
 from odfa11y.run.review_plan import RunReview, project_review
 from odfa11y.run.stage_policy import ledger_problem
 from odfa11y.run.state import CandidateValidation, RunState
-from odfa11y.status import Crashed, NotApplicable, Refused, Skipped
+from odfa11y.status import CommitObservation, Crashed, NotApplicable, Refused, Skipped
 
 
 def publish_evidence(
@@ -113,6 +114,7 @@ def publish_evidence(
     artifacts["run.json"] = JsonArtifact(ledger.as_dict(), byte_limit=run_record.MAX_RUN_BYTES)
     artifacts["REVIEW.html"] = HtmlArtifact(lambda: render_review(review, redactor))
     sealed = False
+    private_commit = CommitObservation.NOT_REQUESTED
     try:
         with step(state.observer, Step.PUBLISH_EVIDENCE):
             write_bundle(
@@ -120,12 +122,24 @@ def publish_evidence(
             )
             sealed = True
         if path := state.private_validator_report:
+            state.budget.check_cancellation()
+            private_commit = CommitObservation.UNKNOWN
             _publish_private_report(state, path, target, record)
+            private_commit = CommitObservation.COMMITTED
+            state.budget.check_cancellation()
     except CommittedOutputFailure as error:
         raise SealedRunSyncFailure(record, str(target), redactor.text(error.message)) from error
     except KeyboardInterrupt as interruption:
         if sealed or isinstance(interruption, BundleCommitInterrupted):
-            raise SealedRunInterruption(record, str(target)) from interruption
+            if sealed and isinstance(interruption, PublicationInterruption):
+                private_commit = CommitObservation.COMMITTED
+            elif private_commit is CommitObservation.UNKNOWN and isinstance(
+                interruption, Cancelled
+            ):
+                private_commit = CommitObservation.UNPUBLISHED
+            raise SealedRunInterruption(
+                record, str(target), requested_private_commit=private_commit
+            ) from interruption
         raise
     return record
 
@@ -277,7 +291,12 @@ def _publish_private_report(state: RunState, path: Path, target: Path, record: R
         message = "The primary evidence is sealed. No raw validator report was produced."
         raise PrivateValidatorReportError(record, str(target), message, unavailable=True)
     try:
-        publish_bytes(path, state.validation.report.raw_xml.encode("utf-8"), private=True)
+        publish_bytes(
+            path,
+            state.validation.report.raw_xml.encode("utf-8"),
+            private=True,
+            checkpoint=state.budget.checkpoint,
+        )
     except CommittedOutputFailure as error:
         redactor = Redactor.for_locations({"output": target, "private-report": path})
         message = (

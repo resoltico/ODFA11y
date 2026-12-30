@@ -5,6 +5,7 @@ import os
 import platform
 import shutil
 import sys
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import partial
@@ -129,10 +130,13 @@ def doctor(
     tools: Tools | None = None,
     observer: ProgressObserver | None = None,
     native_tools: NativeTools | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> DoctorResult:
     """Report dependency identities and every declared experiment without gating document runs."""
+    if checkpoint is not None:
+        checkpoint()
     selection = tools or Tools()
-    operations = native_tools or NativeTools()
+    operations = (native_tools or NativeTools()).bind(checkpoint)
     locale = NativeLocale.capture()
     office = validator = None
     first_error = None
@@ -153,6 +157,8 @@ def doctor(
     results = []
     for family in REGISTRY.values():
         for probe in family.probes:
+            if checkpoint is not None:
+                checkpoint()
             if office is None or office_error is not None:
                 results.append(
                     CapabilityResult.for_probe(
@@ -175,14 +181,18 @@ def doctor(
                     ExportSettings(probe.export_filter, office, selection.timeout),
                     observer=observer,
                     verapdf=validator,
-                    export=partial(acquire_export, operations.export),
+                    export=partial(acquire_export, operations.export, checkpoint=checkpoint),
                     validate=partial(validate_pdfua, validator=operations.validate),
                 )
                 results.append(execution.result)
                 first_error = first_error or execution.error
-    java = _java() if validator is not None and executable_digest(validator.executable) else None
+    java = (
+        _java(checkpoint)
+        if validator is not None and executable_digest(validator.executable, checkpoint=checkpoint)
+        else None
+    )
     executable_facts = tuple(
-        _observe(identity.name, path, command)
+        _observe(identity.name, path, command, checkpoint)
         for instance, command in ((office, "soffice"), (validator, "verapdf"))
         if instance is not None
         for path, identity in ((instance.executable, instance.identity),)
@@ -208,17 +218,23 @@ def doctor(
     )
 
 
-def _observe(name: str, executable: str, command: str) -> ObservedExecutable:
+def _observe(
+    name: str, executable: str, command: str, checkpoint: Callable[[], None] | None
+) -> ObservedExecutable:
     on_path = shutil.which(command)
     shadowed = on_path is not None and Path(on_path).resolve() != Path(executable).resolve()
-    return ObservedExecutable(name, Path(executable).name, executable_digest(executable), shadowed)
+    return ObservedExecutable(
+        name, Path(executable).name, executable_digest(executable, checkpoint=checkpoint), shadowed
+    )
 
 
-def _java() -> ToolIdentity | None:
+def _java(checkpoint: Callable[[], None] | None = None) -> ToolIdentity | None:
+    if checkpoint is not None:
+        checkpoint()
     home = os.environ.get("JAVA_HOME")
     path = (
         str(Path(home) / "bin" / ("java.exe" if os.name == "nt" else "java"))
         if home
         else shutil.which("java")
     )
-    return identify("Java", path, ("-version",), timeout=5) if path else None
+    return identify("Java", path, ("-version",), timeout=5, checkpoint=checkpoint) if path else None

@@ -3,7 +3,7 @@
 
 import hashlib
 import json
-from collections.abc import Set
+from collections.abc import Callable, Set
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import cache
@@ -112,12 +112,16 @@ def _run_validator() -> Validator:
     return Draft202012Validator(json.loads(resource.read_text(encoding="utf-8")))
 
 
-def read_run(root: Path, manifest: CheckedManifest) -> RunLedger:
+def read_run(
+    root: Path, manifest: CheckedManifest, *, checkpoint: Callable[[], None] | None = None
+) -> RunLedger:
     if "run.json" not in manifest.files:
         message = "The verified inventory lacks the required run.json record."
         raise PackageError(message)
     try:
-        record, digest = read_evidence_json(root / "run.json", run_record.MAX_RUN_BYTES)
+        record, digest = read_evidence_json(
+            root / "run.json", run_record.MAX_RUN_BYTES, checkpoint=checkpoint
+        )
     except (OSError, ValueError, RecursionError, PackageError) as error:
         message = "Cannot read the run record as bounded, unambiguous UTF-8 JSON."
         raise PackageError(message) from error
@@ -145,23 +149,33 @@ def read_run(root: Path, manifest: CheckedManifest) -> RunLedger:
     return decode(RunLedger, record, label="run ledger", error=PackageError)
 
 
-def check_run_artifacts(root: Path, run: RunLedger, manifest: CheckedManifest) -> list[str]:
+def check_run_artifacts(
+    root: Path,
+    run: RunLedger,
+    manifest: CheckedManifest,
+    *,
+    checkpoint: Callable[[], None] | None = None,
+) -> list[str]:
+    if checkpoint is not None:
+        checkpoint()
     problem = (
         ledger_problem(run, set(manifest.files))
-        or _candidate_schema_problem(root, run, manifest)
-        or _validation_problem(root, run, manifest)
+        or _candidate_schema_problem(root, run, manifest, checkpoint)
+        or _validation_problem(root, run, manifest, checkpoint)
     )
     return [problem] if problem else []
 
 
-def _candidate_schema_problem(root: Path, run: RunLedger, manifest: CheckedManifest) -> str | None:
+def _candidate_schema_problem(
+    root: Path, run: RunLedger, manifest: CheckedManifest, checkpoint: Callable[[], None] | None
+) -> str | None:
     candidate = run.artifact(ArtifactRole.CANDIDATE)
     stage = run.stage(Stage.REMEDIATE).outcome
     if candidate is None or not isinstance(stage, RemediatedStage):
         return None
     schema = stage.observation.schema.candidate
     try:
-        with capture_source(root / candidate) as captured:
+        with capture_source(root / candidate, checkpoint=checkpoint) as captured:
             if captured.digest != manifest.files[candidate]:
                 return "The retained ODF candidate changed during verification."
             version = declared_version(OdfDocument.open(captured.path))
@@ -172,7 +186,9 @@ def _candidate_schema_problem(root: Path, run: RunLedger, manifest: CheckedManif
     return None
 
 
-def _validation_problem(root: Path, run: RunLedger, manifest: CheckedManifest) -> str | None:
+def _validation_problem(
+    root: Path, run: RunLedger, manifest: CheckedManifest, checkpoint: Callable[[], None] | None
+) -> str | None:
     binding = run.stage(Stage.VALIDATE_PDF).outcome
     if not isinstance(binding, ValidatedStage):
         return None
@@ -186,7 +202,7 @@ def _validation_problem(root: Path, run: RunLedger, manifest: CheckedManifest) -
     if tool is None or tool.name != "veraPDF":
         return "The validation stage lacks a matching tool identity."
     try:
-        xml = read_evidence_bytes(root / retained, MAX_REPORT_BYTES)
+        xml = read_evidence_bytes(root / retained, MAX_REPORT_BYTES, checkpoint=checkpoint)
         if hashlib.sha256(xml).hexdigest() != binding.report_sha256:
             return "The validator report changed during verification."
         result = parse_validation(
@@ -260,9 +276,9 @@ class ReviewAssessmentProblem(DetachedRecordProblem):
         )
 
 
-def read_review(path: Path) -> object:
+def read_review(path: Path, *, checkpoint: Callable[[], None] | None = None) -> object:
     try:
-        value, _digest = read_evidence_json(path, MAX_REVIEW_BYTES)
+        value, _digest = read_evidence_json(path, MAX_REVIEW_BYTES, checkpoint=checkpoint)
     except DuplicateEvidenceKey as error:
         raise DetachedRecordProblem(
             "review-duplicate-key", "The detached review repeats a JSON key."
@@ -459,6 +475,8 @@ def check_attachment(
     payload: Path,
     manifest: CheckedManifest,
     candidate: str | None,
+    *,
+    checkpoint: Callable[[], None] | None = None,
 ) -> ExternalValidatorAttachment:
     """Bind the outside report as evidence of its receipt only."""
     if candidate is None:
@@ -466,7 +484,7 @@ def check_attachment(
             "attachment-prerequisite", "A verified candidate PDF is required."
         )
     try:
-        value, _digest = read_evidence_json(descriptor, MAX_REVIEW_BYTES)
+        value, _digest = read_evidence_json(descriptor, MAX_REVIEW_BYTES, checkpoint=checkpoint)
     except DuplicateEvidenceKey as error:
         raise DetachedRecordProblem(
             "attachment-duplicate-key", "The external report declaration repeats a JSON key."
@@ -481,7 +499,9 @@ def check_attachment(
         )
         for field in (attachment.tool, attachment.scope, attachment.privacy):
             field.encode("utf-8")
-        with capture_source(payload, limit=MAX_EXTERNAL_REPORT_BYTES) as captured:
+        with capture_source(
+            payload, limit=MAX_EXTERNAL_REPORT_BYTES, checkpoint=checkpoint
+        ) as captured:
             matches_report = captured.digest == attachment.report_sha256
     except (OSError, ValueError, RecursionError, PackageError) as error:
         raise DetachedRecordProblem(

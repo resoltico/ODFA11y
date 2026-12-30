@@ -8,6 +8,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Literal
 
+from odfa11y.budget import Cancelled
 from odfa11y.contracts import JsonObject, JsonProperty, record_dict
 from odfa11y.errors import Failure, InvalidOption, IoFailure, OdfA11yError
 from odfa11y.publish import (
@@ -115,15 +116,23 @@ def publish_output(
     replace: bool = False,
     private: bool = False,
     recheck: Callable[[], None] | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> OutputReceipt:
     """Publish a bounded payload and retain the commit fact across later failures."""
-    return observe_publication(
-        destination,
-        media_type,
-        lambda: publish_bytes(
-            destination, payload, replace=replace, private=private, recheck=recheck
-        ),
-    )
+
+    def commit() -> None:
+        if checkpoint is not None:
+            checkpoint()
+        publish_bytes(
+            destination,
+            payload,
+            replace=replace,
+            private=private,
+            recheck=recheck,
+            checkpoint=checkpoint,
+        )
+
+    return observe_publication(destination, media_type, commit)
 
 
 def observe_publication(
@@ -151,6 +160,8 @@ def observe_publication(
             "committed-secondary-failure",
             local_failure(error.as_record()),
         )
+    except Cancelled as error:
+        return OutputReceipt(str(destination), media_type, "failed", error.as_record())
     except (OdfA11yError, OSError) as exc:
         error = IoFailure.from_oserror(exc) if isinstance(exc, OSError) else exc
         failure = local_failure(error.as_record())
@@ -159,7 +170,16 @@ def observe_publication(
     return OutputReceipt(str(destination), media_type, "published")
 
 
-def copy_example(destination: Path) -> OutputReceipt:
+def copy_example(
+    destination: Path, *, checkpoint: Callable[[], None] | None = None
+) -> OutputReceipt:
     """Copy the bundled first-run Writer document to a fresh destination."""
+    if checkpoint is not None:
+        checkpoint()
     payload = files("odfa11y").joinpath("examples", "first-run.fodt").read_bytes()
-    return publish_output(destination, payload, "application/vnd.oasis.opendocument.text-flat-xml")
+    return publish_output(
+        destination,
+        payload,
+        "application/vnd.oasis.opendocument.text-flat-xml",
+        checkpoint=checkpoint,
+    )

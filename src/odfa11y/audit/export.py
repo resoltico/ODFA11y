@@ -35,18 +35,26 @@ class AdmittedPdf:
             message = "The admitted PDF changed during the operation."
             raise ToolFailure(message)
 
-    def publish(self, target: Path, *, replace: bool = False) -> Path:
+    def publish(
+        self,
+        target: Path,
+        *,
+        replace: bool = False,
+        checkpoint: Callable[[], None] | None = None,
+    ) -> Path:
         def copy(stream: BinaryIO) -> None:
             digest = hashlib.sha256()
             with self.path.open("rb") as source:
                 while chunk := source.read(64 * 1024):
                     stream.write(chunk)
                     digest.update(chunk)
+                    if checkpoint is not None:
+                        checkpoint()
             if digest.hexdigest() != self.sha256:
                 message = "The admitted PDF changed before publication."
                 raise ToolFailure(message)
 
-        return publish_file(target, copy, replace=replace)
+        return publish_file(target, copy, replace=replace, checkpoint=checkpoint)
 
 
 def acquire_export(

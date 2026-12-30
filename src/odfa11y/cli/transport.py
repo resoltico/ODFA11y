@@ -60,14 +60,17 @@ class Response:
         return command_exit(self.outcome)
 
     def _write_human(self, width: int | None) -> bool:
+        stopped = writer.stopped_operation()
         try:
             writer.finish_progress()
+            writer.check_response(stopped=stopped)
             text = (
                 _layout_human(self.text(), width, stderr=False, fallback=self.plain_text_fallback)
                 if self.raw is None and self.text is not None
                 else None
             )
             diagnostic_text, diagnostic_ready = self._prepare_diagnostic(width)
+            writer.check_response(stopped=stopped)
         except (Exception, KeyboardInterrupt) as error:
             message = (
                 "Response preparation interrupted."
@@ -79,14 +82,21 @@ class Response:
 
         # A delivery failure can follow a partial write. Keep diagnostics off stdout.
         try:
-            if self.raw:
-                writer.utf8(self.raw)
-            if text is not None:
-                writer.out(text)
-            if diagnostic_text is not None:
-                writer.err(diagnostic_text, flush=True)
-        except Exception, KeyboardInterrupt:
-            _human_transport_failure("Response delivery failed.", self.publications, width)
+            with writer.bounded_output(enabled=stopped):
+                if self.raw:
+                    writer.utf8(self.raw)
+                if text is not None:
+                    writer.out(text)
+                if diagnostic_text is not None:
+                    writer.check_response(stopped=stopped)
+                    writer.err(diagnostic_text, flush=True)
+        except (Exception, KeyboardInterrupt) as error:
+            message = (
+                "Response delivery interrupted."
+                if isinstance(error, api.Cancelled)
+                else "Response delivery failed."
+            )
+            _human_transport_failure(message, self.publications, width)
             return False
         return diagnostic_ready
 
@@ -161,7 +171,8 @@ def _human_transport_failure(message: str, publications: Publications, width: in
         diagnostic = _publication_diagnostic(message, publications)
         with suppress(Exception, KeyboardInterrupt):
             diagnostic = _layout_human(diagnostic, width, stderr=True)
-        writer.err(diagnostic, flush=True)
+        with writer.bounded_output():
+            writer.err(diagnostic, flush=True)
 
 
 def _scalars(value: Any) -> Any:
@@ -200,7 +211,8 @@ def _internal_failure(command: str | None, publications: Publications | None) ->
 
 
 def internal_error(command: str | None) -> int:
-    writer.utf8(_internal_failure(command, None))
+    with writer.bounded_output():
+        writer.utf8(_internal_failure(command, None))
     return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
 
 
@@ -225,13 +237,33 @@ def _write_frame(
     command: str | None = None,
     publications: Publications | None = None,
 ) -> bool:
+    stopped = writer.stopped_operation()
     try:
         writer.finish_progress()
+        writer.check_response(stopped=stopped)
         data = _encode(fields())
+        writer.check_response(stopped=stopped)
     except Exception, KeyboardInterrupt:
-        writer.utf8(_internal_failure(command, publications))
+        try:
+            with writer.bounded_output(enabled=writer.stopped_operation()):
+                writer.utf8(_internal_failure(command, publications))
+        except writer.OutputUnavailable, api.Cancelled:
+            if writer.stopped_operation():
+                _human_transport_failure("Response delivery failed.", publications or {}, None)
         return False
-    writer.utf8(data)
+    try:
+        with writer.bounded_output(enabled=stopped):
+            writer.utf8(data)
+    except (writer.OutputUnavailable, api.Cancelled) as error:
+        if writer.stopped_operation():
+            _human_transport_failure(
+                "Response delivery interrupted."
+                if isinstance(error, api.Cancelled)
+                else "Response delivery failed.",
+                publications or {},
+                None,
+            )
+        return False
     return True
 
 

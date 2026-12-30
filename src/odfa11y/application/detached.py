@@ -2,6 +2,7 @@
 """Explicit authoring of detached review and report binding records."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, Literal
@@ -65,8 +66,10 @@ class ReviewDraft:
     exceptions: dict[str, Annotated[str, Length(maximum=4096)] | None] = field(default_factory=dict)
 
 
-def _require_snapshot(directory: Path, *, ready: bool) -> tuple[VerifiedEvidence, str]:
-    snapshot = inspect_evidence(directory)
+def _require_snapshot(
+    directory: Path, *, ready: bool, checkpoint: Callable[[], None] | None
+) -> tuple[VerifiedEvidence, str]:
+    snapshot = inspect_evidence(directory, checkpoint=checkpoint)
     if isinstance(snapshot, VerificationResult):
         raise DetachedRecordProblem(
             "evidence-invalid",
@@ -152,11 +155,13 @@ def _final(draft: ReviewDraft) -> JsonObject:
 
 
 @translate_io
-def prepare_review(directory: str | Path, destination: str | Path) -> OutputReceipt:
+def prepare_review(
+    directory: str | Path, destination: str | Path, *, checkpoint: Callable[[], None] | None = None
+) -> OutputReceipt:
     """Write an unanswered draft after verifying the exact production bundle."""
     root, output = Path(directory), Path(destination)
     _destination(root, output)
-    snapshot, artifact = _require_snapshot(root, ready=True)
+    snapshot, artifact = _require_snapshot(root, ready=True, checkpoint=checkpoint)
     draft = _blueprint(snapshot, artifact)
     initial = _bound(record_dict(draft), MAX_DRAFT_BYTES, editable=True)
     minimum = replace(
@@ -175,20 +180,25 @@ def prepare_review(directory: str | Path, destination: str | Path) -> OutputRece
         initial,
         "application/json",
         private=True,
+        checkpoint=checkpoint,
         recheck=lambda: _destination(root, output),
     )
 
 
 @translate_io
 def finalize_review(
-    directory: str | Path, draft: str | Path, destination: str | Path
+    directory: str | Path,
+    draft: str | Path,
+    destination: str | Path,
+    *,
+    checkpoint: Callable[[], None] | None = None,
 ) -> OutputReceipt:
     """Validate an explicit decision against current evidence before writing it."""
     root, selected, output = Path(directory), Path(draft), Path(destination)
     _destination(root, output, selected)
-    snapshot, _artifact = _require_snapshot(root, ready=True)
+    snapshot, _artifact = _require_snapshot(root, ready=True, checkpoint=checkpoint)
     try:
-        value, _digest = read_evidence_json(selected, MAX_DRAFT_BYTES)
+        value, _digest = read_evidence_json(selected, MAX_DRAFT_BYTES, checkpoint=checkpoint)
     except DuplicateEvidenceKey as error:
         raise DetachedRecordProblem(
             "draft-duplicate-key", "The review draft repeats a JSON key."
@@ -226,6 +236,7 @@ def finalize_review(
         _bound(final, MAX_REVIEW_BYTES),
         "application/json",
         private=True,
+        checkpoint=checkpoint,
         recheck=lambda: _destination(root, output, selected),
     )
 
@@ -239,16 +250,19 @@ def prepare_attachment(
     tool: str,
     scope: str,
     privacy: str,
+    checkpoint: Callable[[], None] | None = None,
 ) -> OutputReceipt:
     """Bind the receipt of a detached report without evaluating its content."""
     root, selected, output = Path(directory), Path(report), Path(destination)
     _destination(root, output, selected)
-    snapshot, artifact = _require_snapshot(root, ready=False)
+    snapshot, artifact = _require_snapshot(root, ready=False, checkpoint=checkpoint)
     if not all(text.strip() for text in (tool, scope, privacy)):
         raise DetachedRecordProblem(
             "attachment-description", "Declare the tool, scope and privacy statement."
         )
-    with capture_source(selected, limit=MAX_EXTERNAL_REPORT_BYTES) as captured:
+    with capture_source(
+        selected, limit=MAX_EXTERNAL_REPORT_BYTES, checkpoint=checkpoint
+    ) as captured:
         value = record_dict(
             ExternalValidatorAttachment(
                 1, snapshot.manifest.sha256, artifact, captured.digest, tool, scope, privacy
@@ -260,5 +274,6 @@ def prepare_attachment(
         _bound(value, MAX_REVIEW_BYTES),
         "application/json",
         private=True,
+        checkpoint=checkpoint,
         recheck=lambda: _destination(root, output, selected),
     )

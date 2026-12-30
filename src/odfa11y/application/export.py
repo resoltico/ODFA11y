@@ -2,6 +2,7 @@
 """Capture an original document and explicitly publish its guarded native export."""
 
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -17,6 +18,7 @@ from odfa11y.odf import OdfDocument
 from odfa11y.progress import ProgressObserver, Step, step
 from odfa11y.publish import (
     CommittedOutputFailure,
+    PublicationCleanupFailure,
     PublicationInterruption,
     require_distinct,
     require_file_destination,
@@ -32,15 +34,19 @@ def export_document(
     replace: bool = False,
     on_progress: ProgressObserver | None = None,
     native_tools: NativeTools | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> Path:
     """Capture and parse once, resolve LibreOffice once, and publish with explicit replacement."""
     source, destination = Path(source), Path(destination)
-    operations = native_tools or NativeTools()
+    if checkpoint is not None:
+        checkpoint()
+    operations = (native_tools or NativeTools()).bind(checkpoint)
+    committed = False
     try:
         require_distinct(source, destination)
         require_file_destination(destination, replace=replace)
         with (
-            capture_source(source) as captured,
+            capture_source(source, checkpoint=checkpoint) as captured,
             tempfile.TemporaryDirectory(prefix="odfa11y-export-") as scratch,
         ):
             document = OdfDocument.open(captured.path)
@@ -54,9 +60,20 @@ def export_document(
             )
             staged = Path(scratch) / "export.pdf"
             with step(on_progress, Step.EXPORT_PDF):
-                artifact = acquire_export(operations.export, captured.path, staged, settings)
-                artifact.publish(destination, replace=replace)
+                artifact = acquire_export(
+                    operations.export, captured.path, staged, settings, checkpoint=checkpoint
+                )
+                if checkpoint is not None:
+                    checkpoint()
+                artifact.publish(destination, replace=replace, checkpoint=checkpoint)
+                committed = True
+    except KeyboardInterrupt as error:
+        if committed:
+            raise PublicationInterruption(destination) from error
+        raise
     except OSError as error:
+        if committed:
+            raise PublicationCleanupFailure(destination, error) from error
         raise IoFailure.from_oserror(error) from error
     else:
         return destination
@@ -100,6 +117,7 @@ def export(
     replace: bool = False,
     observer: ProgressObserver | None = None,
     native_tools: NativeTools | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> ExportResult:
     """Publish a guarded native export with caller-selected tools."""
     path = Path(destination)
@@ -111,6 +129,7 @@ def export(
             replace=replace,
             on_progress=observer,
             native_tools=native_tools,
+            checkpoint=checkpoint,
         )
     except CommittedOutputFailure as error:
         if error.destination != path:

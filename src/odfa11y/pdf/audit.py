@@ -2,6 +2,7 @@
 """Inspect parsed PDF objects for accessibility diagnostics."""
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Literal
@@ -66,7 +67,11 @@ class PdfInspection:
 
 
 def inspect_pdf(
-    pdf_path: str | Path, *, target: PdfTarget = PdfTarget.UA1, trace: bool = False
+    pdf_path: str | Path,
+    *,
+    target: PdfTarget = PdfTarget.UA1,
+    trace: bool = False,
+    checkpoint: Callable[[], None] | None = None,
 ) -> PdfInspection:
     """Inspect PDF accessibility markers without claiming full conformance.
 
@@ -79,7 +84,7 @@ def inspect_pdf(
     pdf_path = Path(pdf_path)
     report = Report(kind=ReportKind.PDF, subject=str(pdf_path), _sources=(pdf_path,))
     try:
-        return _inspect(pdf_path, report, target, trace=trace)
+        return _inspect(pdf_path, report, target, trace=trace, checkpoint=checkpoint)
     except (OSError, PyPdfError, ValueError, KeyError, RecursionError, ToolFailure) as exc:
         report.raise_(rules.PDF001, f"Cannot inspect PDF: {exc}")
     return PdfInspection(report, None)
@@ -89,12 +94,25 @@ def audit_pdfua(pdf_path: str | Path) -> Report:
     return inspect_pdf(pdf_path).report
 
 
-def _inspect(pdf_path: Path, report: Report, target: PdfTarget, *, trace: bool) -> PdfInspection:
+def _inspect(
+    pdf_path: Path,
+    report: Report,
+    target: PdfTarget,
+    *,
+    trace: bool,
+    checkpoint: Callable[[], None] | None,
+) -> PdfInspection:
+    if checkpoint is not None:
+        checkpoint()
     with open_pdf(pdf_path) as pdf:
         _audit_metadata(pdf, report, target)
         annotations = link_annotations(pdf)
+        if checkpoint is not None:
+            checkpoint()
         analysis = audit_structure(pdf.structure, report, annotations, pdf.contents, target=target)
-        _audit_content(pdf, report, analysis.described_graphics)
+        _audit_content(pdf, report, analysis.described_graphics, checkpoint)
+        if checkpoint is not None:
+            checkpoint()
         contrast = observe_contrast(pdf)
         report.measure(contrast)
         if contrast.below:
@@ -218,11 +236,17 @@ def _xmp_values(root: etree._Element, name: str) -> set[str]:
     }
 
 
-def _audit_content(reader: BoundedPdf, report: Report, graphics: int) -> None:
+def _audit_content(
+    reader: BoundedPdf, report: Report, graphics: int, checkpoint: Callable[[], None] | None
+) -> None:
     if not reader.pages:
         report.raise_(rules.PDF010, "PDF contains no pages.")
         return
-    text_chars = sum(len(reader.text(index)) for index in range(len(reader.pages)))
+    text_chars = 0
+    for index in range(len(reader.pages)):
+        if checkpoint is not None:
+            checkpoint()
+        text_chars += len(reader.text(index))
     report.measure(PdfMeasurements(text_character_count=text_chars))
     report.measure(PdfMeasurements(described_graphic_count=graphics))
     if not text_chars and not graphics:

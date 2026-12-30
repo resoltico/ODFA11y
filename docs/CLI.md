@@ -17,7 +17,10 @@ Delivery failure can leave a partial response. Stdout is written at most once.
 Interrupted terminal progress can leave a partial line. A separate cancellation notice can still reach usable stderr.
 The console adapts terminal delivery only for interactive progress and restores the terminal before the final response.
 The console owns terminal encoding for progress and diagnostics. Embedded callers keep ownership of their text streams and of any interrupted write buffer.
-Standalone entry points translate SIGTERM into command interruption. Embedded CLI calls use the host's signal handlers.
+Standalone entry points latch Ctrl+C and SIGTERM for cooperative cancellation. On Windows they also accept Ctrl+Break from the console.
+Cancellation is observed at safe work, native wait and delivery boundaries. A single library or filesystem call and caller-owned callbacks can take longer.
+After confirmed response delivery, a later cooperative stop preserves the exit status.
+Embedded CLI calls use the host's signal handlers.
 Help and refusal text can fall back to plain text if layout fails.
 A diagnostic layout failure can use plain stderr while ready raw stdout is delivered.
 Human audit and compare `--width` applies to results, usage and help once parsed.

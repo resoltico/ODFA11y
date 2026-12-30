@@ -3,11 +3,16 @@
 
 import json
 import os
+import select
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import tomllib
+from contextlib import suppress
 from pathlib import Path
+from time import monotonic, sleep
 from types import SimpleNamespace
 
 import pytest
@@ -15,8 +20,8 @@ from jsonschema import ValidationError
 from wcwidth import wcswidth
 
 from odfa11y import publish
-from odfa11y.api import CommitObservation, OutcomeKind, OutputReceipt
-from odfa11y.cli import commands, main, transport
+from odfa11y.api import Cancelled, CancelRequest, CommitObservation, OutcomeKind, OutputReceipt
+from odfa11y.cli import commands, main, transport, windows_output
 from tests.fixtures.pdf import text_pdf
 from tests.fixtures.schema import assert_cli_schema, assert_discovery_schema
 from tests.fixtures.writer import make_minimal_odt
@@ -135,6 +140,113 @@ def test_broken_pipe_is_a_transport_failure_without_a_traceback() -> None:
     _, stderr = process.communicate(timeout=10)
     assert process.returncode == 3
     assert not stderr
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX raw output wait and parent SIGTERM")
+@pytest.mark.parametrize("pending", [False, True])
+def test_full_response_pipe_cancellation_does_not_replay(pending: bool) -> None:
+    child_script = """
+import os
+import signal
+import sys
+
+from odfa11y import api
+from odfa11y.cli import transport, writer
+
+cancel = api.CancelRequest()
+signal.signal(signal.SIGTERM, lambda *_: cancel.request())
+ready, gate = map(int, sys.argv[1:3])
+prepare = sys.argv[3] == '1'
+if prepare:
+    os.write(ready, b'ready')
+    assert os.read(gate, 1) == b'x'
+else:
+    original = writer._raw_write
+    def marked(state, raw, write, data):
+        if raw.fileno() == 1:
+            def blocked(data):
+                os.write(ready, b'ready')
+                return write(data)
+            return original(state, raw, blocked, data)
+        return original(state, raw, write, data)
+    writer._raw_write = marked
+with writer.delivery(process_owned=True, cancel=cancel):
+    response = transport.Response(api.OutcomeKind.PASSED, lambda: {},
+                                  publications={'output': api.CommitObservation.COMMITTED})
+    raise SystemExit(response.write(machine=True, command='example copy'))
+"""
+    read, write = os.pipe()
+    ready, mark = os.pipe()
+    gate, release = os.pipe()
+    filled = 0
+    try:
+        os.set_blocking(write, False)
+        with suppress(BlockingIOError):
+            while True:
+                filled += os.write(write, b"x" * 4096)
+        os.set_blocking(write, True)
+        with subprocess.Popen(  # noqa: S603 Fixed interpreter and synthetic test arguments.
+            [sys.executable, "-c", child_script, str(mark), str(gate), str(int(pending))],
+            stdout=write,
+            stderr=subprocess.PIPE,
+            pass_fds=(mark, gate),
+        ) as process:
+            try:
+                assert select.select([ready], [], [], 10)[0]
+                assert os.read(ready, 5) == b"ready"
+                if not pending:
+                    sleep(0.1)
+                process.send_signal(signal.SIGTERM)
+                if pending:
+                    os.write(release, b"x")
+                _, diagnostic = process.communicate(timeout=5)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
+        assert process.returncode == 3
+        assert b"Committed outputs: output." in diagnostic
+        assert b"Verify output state before retrying." in diagnostic
+        os.set_blocking(read, False)
+        prefix = bytearray()
+        with suppress(BlockingIOError):
+            while True:
+                prefix.extend(os.read(read, 65536))
+        assert prefix == b"x" * filled
+    finally:
+        for descriptor in (read, write, ready, mark, gate, release):
+            os.close(descriptor)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows synchronous anonymous pipe I/O")
+@pytest.mark.parametrize("before_write", [False, True])
+def test_windows_pipe_cancellation_reaps_the_raw_worker(before_write: bool) -> None:
+    read, write = os.pipe()
+    existing = set(threading.enumerate())
+    deadline = monotonic() + 0.1
+    checks = 0
+
+    def check() -> None:
+        nonlocal checks
+        checks += 1
+        if checks == 2 if before_write else monotonic() >= deadline:
+            raise Cancelled
+
+    payload = b"x" * (8 * 1024 * 1024)
+    try:
+        try:
+            with pytest.raises(Cancelled):
+                windows_output.write_pipe(write, payload, check)
+            assert set(threading.enumerate()) == existing
+        finally:
+            os.close(write)
+        accepted = os.read(read, len(payload))
+        assert payload.startswith(accepted)
+        assert len(accepted) < len(payload)
+        if before_write:
+            assert not accepted
+    finally:
+        os.close(read)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX pipe descriptor inheritance")
@@ -344,6 +456,33 @@ def test_interrupted_or_partial_machine_delivery_makes_no_second_write(
     assert len(writes) == 1
     assert json.loads(writes[0])["kind"] == "version"
     assert not capsys.readouterr().err
+
+
+@pytest.mark.parametrize("cutoff", ["domain-stop", "completed-frame"])
+def test_response_preserves_the_outcome_already_established(cutoff, capsys, monkeypatch) -> None:
+    cancel = CancelRequest()
+    stopped = cutoff == "domain-stop"
+    if stopped:
+        cancel.request()
+        with pytest.raises(Cancelled):
+            cancel.check()
+    else:
+        send = transport.writer.utf8
+
+        def late_stop(data):
+            send(data)
+            cancel.request()
+
+        monkeypatch.setattr(transport.writer, "utf8", late_stop)
+    outcome = OutcomeKind.EXECUTION_FAILURE if stopped else OutcomeKind.PASSED
+    with transport.writer.delivery(process_owned=False, cancel=cancel):
+        response = transport.Response(outcome, lambda: {"established": cutoff})
+        assert response.write(machine=True, command="example copy") == (3 if stopped else 0)
+    stdout, stderr = capsys.readouterr()
+    assert not stderr
+    frame = json.loads(stdout)
+    assert frame["kind"] == "result"
+    assert frame["payload"] == {"established": cutoff}
 
 
 def test_interrupted_human_preparation_reports_the_actual_file_commit(

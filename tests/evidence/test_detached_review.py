@@ -845,8 +845,15 @@ def test_requested_review_and_attachment_are_assessed_independently(
     approved = review_document(api.verify_evidence(production))
     approval.write_text(json.dumps(approved), encoding="utf-8")
     report.write_bytes(b"Invented external validator observation")
-    kwargs = {"tool": "External reader", "scope": "Synthetic", "privacy": "No private data"}
-    assert api.prepare_attachment(production, report, declaration, **kwargs).state == "published"
+    receipt = api.prepare_attachment(
+        production,
+        report,
+        declaration,
+        tool="External reader",
+        scope="Synthetic",
+        privacy="No private data",
+    )
+    assert receipt.state == "published"
     valid = api.verify_evidence(
         production, review=approval, external_validator=(declaration, report)
     )

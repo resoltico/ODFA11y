@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Validate canonical bindings and order registered decisions for direct execution."""
 
+from collections.abc import Callable
+
 from odfa11y.decisions import Decision
 from odfa11y.errors import PlanError, Remedy, RemedyAction
 from odfa11y.families import require_spec
@@ -11,7 +13,11 @@ from odfa11y.remediate.document_ops import COMMON_KINDS
 
 
 def compile_decisions(
-    document: OdfDocument, plan: Plan, *, source_sha256: str | None = None
+    document: OdfDocument,
+    plan: Plan,
+    *,
+    source_sha256: str | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> tuple[Decision, ...]:
     """Check every answered binding before any edit and sort by registered dependency order."""
     kinds = registered_kinds()
@@ -24,6 +30,8 @@ def compile_decisions(
         )
     indices = {}
     for decision in plan.decisions:
+        if checkpoint is not None:
+            checkpoint()
         if kinds.get(decision.kind.id) is not decision.kind or decision.kind not in applicable:
             problems.append(f"Decision {decision.kind.id!r} does not apply to this document family")
             continue

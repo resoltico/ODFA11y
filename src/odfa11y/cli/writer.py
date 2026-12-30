@@ -3,12 +3,22 @@
 
 import io
 import os
+import signal
+import stat
 import sys
 from collections.abc import Buffer, Callable, Generator
 from contextlib import ExitStack, contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from time import monotonic
 from typing import TextIO
+
+from odfa11y import api
+
+lazy from . import windows_output
+
+_WAIT_TICK = 0.05
+_STOP_OUTPUT_TIME = 0.25
 
 
 class OutputUnavailable(Exception):
@@ -18,6 +28,8 @@ class OutputUnavailable(Exception):
 @dataclass(slots=True)
 class _Delivery:
     owned: tuple[TextIO | None, ...]
+    cancel: api.CancelRequest | None
+    output_deadline: float | None = None
     terminal_stream: TextIO | None = None
     failed: list[TextIO] = field(default_factory=list)
     interrupted_progress: TextIO | None = None
@@ -61,13 +73,18 @@ def _terminal_writes(delivery: _Delivery, stream: TextIO | None) -> Generator[No
 
     def write(data: Buffer) -> int:
         size = memoryview(data).nbytes
-        if raw_write(data) != size:
+        count = (
+            _raw_write(delivery, raw, raw_write, data)
+            if isinstance(raw, io.FileIO)
+            else raw_write(data)
+        )
+        if count != size:
             raise OutputUnavailable
         return size
 
     try:
         # Distinguish an actual startup write failure from a configuration fault.
-        with _writing(stream, abandon_on_interrupt=False):
+        with _writing(stream):
             stream.flush()
         try:
             stream.reconfigure(write_through=True)
@@ -98,7 +115,7 @@ _delivery: ContextVar[_Delivery | None] = ContextVar("cli_delivery", default=Non
 
 
 @contextmanager
-def delivery(*, process_owned: bool) -> Generator[None]:
+def delivery(*, process_owned: bool, cancel: api.CancelRequest | None = None) -> Generator[None]:
     """Distinguish process shutdown streams from an embedding caller's streams."""
     owned = (
         tuple(
@@ -112,7 +129,7 @@ def delivery(*, process_owned: bool) -> Generator[None]:
         if process_owned
         else ()
     )
-    current = _Delivery(owned)
+    current = _Delivery(owned, cancel)
     token = _delivery.set(current)
     try:
         with current.progress_scope:
@@ -121,13 +138,109 @@ def delivery(*, process_owned: bool) -> Generator[None]:
         _delivery.reset(token)
 
 
+def stopped_operation() -> bool:
+    """Whether an operation checkpoint already handled the requested stop."""
+    state = _delivery.get()
+    return bool(state and state.cancel and state.cancel.observed)
+
+
+def check_response(*, stopped: bool) -> None:
+    """Treat a new response interruption separately from a typed operation stop."""
+    state = _delivery.get()
+    if not stopped and state is not None and state.cancel is not None:
+        state.cancel.check()
+
+
+@contextmanager
+def bounded_output(*, enabled: bool = True) -> Generator[None]:
+    """Allow one response or diagnostic after cancellation under an independent deadline."""
+    state = _delivery.get()
+    if not enabled or state is None or state.cancel is None:
+        yield
+        return
+    previous = state.output_deadline
+    if previous is None:
+        state.output_deadline = monotonic() + _STOP_OUTPUT_TIME
+    try:
+        yield
+    finally:
+        state.output_deadline = previous
+
+
+def _raw_write(
+    state: _Delivery, raw: io.FileIO, write: Callable[[Buffer], int | None], data: Buffer
+) -> int | None:
+    cancel = state.cancel
+    if cancel is None:
+        return write(data)
+    deadline = state.output_deadline
+
+    def check() -> None:
+        if deadline is None:
+            cancel.check()
+        elif monotonic() >= deadline:
+            raise OutputUnavailable
+
+    if os.name == "nt":
+        descriptor = raw.fileno()
+        if stat.S_ISFIFO(os.fstat(descriptor).st_mode):
+            return windows_output.write_pipe(descriptor, data, check)
+        check()
+        return write(data)
+
+    def tick(_number: int, _frame: object) -> None:
+        if armed:
+            check()
+            signal.setitimer(signal.ITIMER_REAL, _WAIT_TICK)
+
+    # Reserve the timer only while inside an OS write. The ordinary standalone
+    # signal handlers remain latch-only, including during encoder and buffer work.
+    if signal.getitimer(signal.ITIMER_REAL) != (0.0, 0.0):
+        raise OutputUnavailable
+    previous = signal.signal(signal.SIGALRM, tick)
+    armed = True
+    try:
+        signal.setitimer(signal.ITIMER_REAL, _WAIT_TICK)
+        check()
+        return write(data)
+    finally:
+        armed = False
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+@contextmanager
+def _cancellable_file(state: _Delivery | None, stream: TextIO) -> Generator[None]:
+    if (
+        state is None
+        or state.cancel is None
+        or stream is state.terminal_stream
+        or not any(stream is target for target in state.owned)
+        or not isinstance(stream, io.TextIOWrapper)
+    ):
+        yield
+        return
+    buffer = stream.buffer
+    raw = buffer.raw if isinstance(buffer, io.BufferedWriter | io.BufferedRandom) else buffer
+    if not isinstance(raw, io.FileIO) or "write" in vars(raw):
+        yield
+        return
+    write = raw.write
+    raw.write = lambda data: _raw_write(state, raw, write, data)
+    try:
+        yield
+    finally:
+        del raw.write
+
+
 @contextmanager
 def _writing(target: TextIO | None, *, abandon_on_interrupt: bool = True) -> Generator[TextIO]:
     delivery = _delivery.get()
     if target is None or (delivery and any(target is stream for stream in delivery.failed)):
         raise OutputUnavailable
     try:
-        yield target
+        with _cancellable_file(delivery, target):
+            yield target
     except KeyboardInterrupt:
         if abandon_on_interrupt and delivery is not None:
             delivery.abandon(target)

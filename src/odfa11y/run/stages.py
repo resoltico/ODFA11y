@@ -100,6 +100,7 @@ def _remediate(state: RunState) -> tuple[RunState, StageResult]:
         state.decisions,
         plan=state.plan,
         source_audit=_input(state.source_audit),
+        checkpoint=state.budget.checkpoint,
     )
     if not isinstance(candidate, Candidate):
         message = "; ".join(item.message for item in candidate.result.violations)
@@ -181,10 +182,14 @@ def _export_candidate(state: RunState) -> tuple[RunState, StageResult]:
 
 def _audit_pdf(state: RunState) -> tuple[RunState, StageResult]:
     candidate_pdf = _input(state.candidate_pdf)
-    inspection = inspect_pdf(candidate_pdf.path, target=state.pdf_target, trace=True)
+    inspection = inspect_pdf(
+        candidate_pdf.path, target=state.pdf_target, trace=True, checkpoint=state.budget.checkpoint
+    )
     inspection.report.subject = "remediated.pdf"
     source_fonts = (
-        inspect_pdf(state.source_pdf.path, target=state.pdf_target).fonts
+        inspect_pdf(
+            state.source_pdf.path, target=state.pdf_target, checkpoint=state.budget.checkpoint
+        ).fonts
         if state.source_pdf
         else None
     )
@@ -230,6 +235,7 @@ def _fidelity(state: RunState) -> tuple[RunState, StageResult]:
         state.plan.fidelity,
         diff_dir=state.work / "diff",
         render=state.operations.render,
+        checkpoint=state.budget.checkpoint,
     )
     report = result.report
     report.subject = "remediated.pdf vs source.pdf"

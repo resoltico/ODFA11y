@@ -28,13 +28,16 @@ def _blocked_batch(manifest: str, output: str, ready: Event) -> None:
     original = runner.load_plan
     count = 0
 
-    def block_second(path: str | Path) -> Plan:
+    def block_second(path: str | Path, **options) -> Plan:
         nonlocal count
         count += 1
         if count == 2:
             ready.set()
-            multiprocessing.Event().wait(60)
-        return original(path)
+            checkpoint = options["checkpoint"]
+            hold = multiprocessing.Event()
+            while not hold.wait(0.02):
+                checkpoint()
+        return original(path, **options)
 
     patch = pytest.MonkeyPatch()
     patch.setattr(runner, "load_plan", block_second)
