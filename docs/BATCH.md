@@ -114,7 +114,10 @@ result preserves observations already made and lists unchecked items in
 `unmeasured_ids`, separate from pending execution. The existing summary and item evidence
 stay intact when the scan stops or finds a conflict. A later private cleanup failure
 appears as `cleanup_failure` and contributes to the
-command outcome alongside the original blocker.
+command outcome alongside the original blocker. Cleanup interruption affects the
+invocation status and preserves the established summary. If interruption stops
+preparation of a needed final summary, resume can finish that summary from the
+retained checkpoints.
 
 Follow the reported recovery action after a recoverable stop. A batch whose
 items are all recorded can still need `--resume` to write the terminal

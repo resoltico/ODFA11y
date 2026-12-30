@@ -4,6 +4,7 @@
 import errno
 import importlib
 import json
+from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 
@@ -152,6 +153,141 @@ def test_summary_failure_retains_the_projection_of_its_own_phase(
     if committed and not initial:
         assert resumed.publications["batch-summary"] is api.CommitObservation.NOT_REQUESTED
         assert after == retained
+
+
+@pytest.mark.parametrize("handoff", ["initial", "final", "current"])
+def test_summary_preparation_stop_retains_observed_publication_facts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handoff: str
+) -> None:
+    manifest = _inputs(tmp_path, "item")
+    target = tmp_path / "output"
+    path = target / "batch.json"
+    current = handoff == "current"
+    if current:
+        assert api.batch(manifest, target, profile=api.Profile.SOURCE).summary is not None
+    project = _runner._Execution.project_summary
+    calls = []
+
+    def interrupted_projection(execution, record):
+        calls.append(record.status)
+        if len(calls) == (1 if handoff == "initial" else 2):
+            raise KeyboardInterrupt
+        return project(execution, record)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(_runner._Execution, "project_summary", interrupted_projection)
+        stopped = api.batch(manifest, target, profile=api.Profile.SOURCE, resume=current)
+
+    assert stopped.status == "interrupted"
+    assert stopped.summary is None
+    assert stopped.summary_failure is not None
+    assert stopped.summary_failure.code == "batch-interrupted"
+    assert stopped.publications["batch-root"] is api.CommitObservation.COMMITTED
+    assert stopped.publications["batch-summary"] is api.CommitObservation.NOT_REQUESTED
+    assert stopped.publications["batch-initial-summary"] is (
+        api.CommitObservation.COMMITTED
+        if handoff == "final"
+        else api.CommitObservation.NOT_REQUESTED
+    )
+    if handoff == "initial":
+        assert not path.exists()
+        assert stopped.remaining_ids == ("item",)
+    else:
+        assert stopped.items[0].evidence == "item"
+        assert not stopped.remaining_ids
+        assert json.loads(path.read_bytes())["status"] == ("completed" if current else "running")
+    if current:
+        assert stopped.recovery is None
+    else:
+        assert stopped.recovery is not None
+        assert stopped.recovery.action is api.RemedyAction.RESUME_BATCH
+    before = _durable_files(target)
+    resumed = api.batch(manifest, target, profile=api.Profile.SOURCE, resume=True)
+    assert resumed.summary
+    assert resumed.summary.status == "completed"
+    assert resumed.summary.to_bytes() == path.read_bytes()
+    after = _durable_files(target)
+    assert all(after[name] == value for name, value in before.items() if name != Path("batch.json"))
+    if current:
+        assert after == before
+
+
+def test_interrupted_final_handoff_retains_the_confirmed_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = _inputs(tmp_path, "item")
+    target = tmp_path / "output"
+    assemble = _runner._summary_result
+    writes = _runner.publish_summary
+    statuses = []
+
+    def interrupted_handoff(record, summary, commit, *, initial, write, stop=None):
+        if not initial and stop is None:
+            assert commit is api.CommitObservation.COMMITTED
+            raise KeyboardInterrupt
+        return assemble(record, summary, commit, initial=initial, write=write, stop=stop)
+
+    def publish_once(directory, summary):
+        statuses.append(summary.status)
+        return writes(directory, summary)
+
+    monkeypatch.setattr(_runner, "_summary_result", interrupted_handoff)
+    monkeypatch.setattr(_runner, "publish_summary", publish_once)
+    result = api.batch(manifest, target, profile=api.Profile.SOURCE)
+    assert result.status == "interrupted"
+    assert result.publications["batch-summary"] is api.CommitObservation.COMMITTED
+    assert result.summary is not None
+    assert result.summary.to_bytes() == (target / "batch.json").read_bytes()
+    assert result.recovery is not None
+    assert result.recovery.action is api.RemedyAction.VERIFY_OUTPUT
+    assert statuses == ["running", "completed"]
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_capture_cleanup_interrupt_keeps_the_established_summary_and_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pending: bool
+) -> None:
+    manifest = _inputs(tmp_path, "item")
+    target = tmp_path / "output"
+    original_capture = _runner.capture_source
+    original_write = _runner.publish_summary
+
+    @contextmanager
+    def interrupt_capture_cleanup(path, **kwargs):
+        with original_capture(path, **kwargs) as snapshot:
+            yield snapshot
+        if path == manifest:
+            raise KeyboardInterrupt
+
+    def stop_after_initial(directory: Path, summary: api.BatchSummary) -> None:
+        original_write(directory, summary)
+        if pending and summary.status == "running":
+            raise publish.PublicationInterruption(directory / "batch.json")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(_runner, "capture_source", interrupt_capture_cleanup)
+        fault.setattr(_runner, "publish_summary", stop_after_initial)
+        stopped = api.batch(manifest, target, profile=api.Profile.SOURCE)
+
+    assert stopped.status == "interrupted"
+    assert stopped.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
+    assert stopped.cleanup_failure is not None
+    assert stopped.cleanup_failure.code == "batch-interrupted"
+    assert stopped.summary is not None
+    assert stopped.summary.status == ("running" if pending else "completed")
+    assert stopped.summary.to_bytes() == (target / "batch.json").read_bytes()
+    assert stopped.publications["batch-initial-summary"] is api.CommitObservation.COMMITTED
+    assert stopped.publications["batch-summary"] is (
+        api.CommitObservation.NOT_REQUESTED if pending else api.CommitObservation.COMMITTED
+    )
+    if pending:
+        assert stopped.recovery is not None
+        assert stopped.recovery.action is api.RemedyAction.RESUME_BATCH
+    else:
+        assert stopped.recovery is None
+    resumed = api.batch(manifest, target, profile=api.Profile.SOURCE, resume=True)
+    assert resumed.summary
+    assert resumed.summary.status == "completed"
 
 
 def test_cancelled_checkpoint_scan_has_no_public_summary(
