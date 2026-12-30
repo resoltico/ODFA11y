@@ -43,10 +43,8 @@ class _Delivery:
 @contextmanager
 def _terminal_writes(delivery: _Delivery, stream: TextIO | None) -> Generator[None]:
     """Bypass the process terminal's byte buffer while preserving its text encoder."""
-    if (
-        not isinstance(stream, io.TextIOWrapper)
-        or not any(stream is owned for owned in delivery.owned)
-        or not stream.isatty()
+    if not isinstance(stream, io.TextIOWrapper) or not any(
+        stream is owned for owned in delivery.owned
     ):
         yield
         return
@@ -163,6 +161,16 @@ def err(text: str, *, end: str = "\n", flush: bool = False) -> None:
         delivery.interrupted_progress = None
         text = "\n" + text
     _write(stream, text + end, flush=flush)
+
+
+def progress_terminal() -> TextIO | None:
+    """Discover the interactive stream for an optional progress observer."""
+    stream = sys.stderr
+    if stream is not None:
+        with suppress(OSError, ValueError):
+            if stream.isatty():
+                return stream
+    return None
 
 
 def finish_progress() -> None:

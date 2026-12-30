@@ -10,6 +10,7 @@ lazy from pathlib import Path
 
 import pytest
 
+from odfa11y import api
 from odfa11y.cli import console_main, main, writer
 from odfa11y.cli.progress import progress_callback
 from odfa11y.errors import IoFailure, OutputOccupied
@@ -69,6 +70,76 @@ def test_machine_formats_never_get_progress(
 def test_redirected_stderr_has_no_progress(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sys.stderr", io.StringIO())
     assert progress_callback("text") is None
+
+
+def test_unavailable_terminal_probe_disables_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unavailable() -> bool:
+        message = "Controlled terminal probe failure."
+        raise OSError(message)
+
+    terminal = Terminal()
+    monkeypatch.setattr(terminal, "isatty", unavailable)
+    monkeypatch.setattr(sys, "stderr", terminal)
+    assert progress_callback("text") is None
+    assert not terminal.getvalue()
+
+
+def test_interrupted_terminal_probe_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupted() -> bool:
+        raise KeyboardInterrupt
+
+    terminal = Terminal()
+    monkeypatch.setattr(terminal, "isatty", interrupted)
+    monkeypatch.setattr(sys, "stderr", terminal)
+    with pytest.raises(KeyboardInterrupt):
+        progress_callback("text")
+
+
+@pytest.mark.parametrize("quiet", [False, True])
+def test_closed_caller_stderr_does_not_prevent_source_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, quiet: bool
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    plan = tmp_path / "plan.toml"
+    plan.write_text(plan_header(source), encoding="utf-8")
+    output = tmp_path / "evidence"
+    log = tmp_path / "caller.log"
+    with log.open("w", encoding="utf-8") as stderr:
+        stderr.write("The caller owns this stream.")
+    arguments = [
+        "run",
+        str(source),
+        "--plan",
+        str(plan),
+        "--output-dir",
+        str(output),
+        "--profile",
+        "source",
+        *(["--quiet"] if quiet else []),
+    ]
+    with monkeypatch.context() as environment:
+        environment.setattr(sys, "stderr", stderr)
+        assert main(arguments) == 0
+        assert sys.stderr is stderr
+        assert stderr.closed
+    assert log.read_text(encoding="utf-8") == "The caller owns this stream."
+    assert api.verify_evidence(output).integrity == "passed"
+    assert "Evidence saved" in capsys.readouterr().out
+
+
+def test_closed_caller_stderr_still_fails_required_diagnostic_delivery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    source = tmp_path / "ordinary.txt"
+    source.write_text("An ordinary non-document fixture.", encoding="utf-8")
+    with (tmp_path / "caller.log").open("w", encoding="utf-8") as stderr:
+        pass
+    with monkeypatch.context() as environment:
+        environment.setattr(sys, "stderr", stderr)
+        assert main(["audit", str(source)]) == 3
+        assert sys.stderr is stderr
+        assert stderr.closed
+    assert "Audit found errors" in capsys.readouterr().out
 
 
 def test_progress_is_append_only_and_safe(monkeypatch: pytest.MonkeyPatch) -> None:
