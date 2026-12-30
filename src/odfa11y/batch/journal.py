@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 from odfa11y.contracts import JsonObject, decode, record_dict
-from odfa11y.errors import OutputOccupied, PackageError
+from odfa11y.errors import IoFailure, OutputOccupied, PackageError
 from odfa11y.evidence.failure import RecordedFailure
 from odfa11y.evidence.manifest import inspect_bundle, read_evidence_json
 from odfa11y.progress import Stage
@@ -39,8 +39,11 @@ def digest_of(value: JsonObject) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def write_json(path: Path, value: JsonObject) -> None:
+def write_json(path: Path, value: JsonObject, *, limit: int | None = None) -> None:
     encoded = (json.dumps(value, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    if limit is not None and len(encoded) > limit:
+        message = "The batch journal identity exceeds its readable size limit."
+        raise IoFailure(message)
     publish_bytes(path, encoded)
 
 

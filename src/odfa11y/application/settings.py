@@ -420,15 +420,20 @@ def execution_settings(
         message = "Select resolved workflow settings or explicit overrides for this request."
         raise InvalidOption(message)
     selected = settings if settings is not None else workflow_settings(overrides=overrides)
-    for name, applicability in selected.applicability.items():
-        explicit_inactive = not applicability.active and selected.origins[name] in {
-            "command-line",
-            "python",
-        }
-        if explicit_inactive or applicability.state is SettingState.UNQUALIFIED:
-            raise WorkflowSettingRefusal(applicability)
+    explicit = {
+        name for name, origin in selected.origins.items() if origin in {"command-line", "python"}
+    }
+    require_execution_options(selected, explicit)
     _require_native_host(selected.execution_pdf_target)
     return selected
+
+
+def require_execution_options(settings: WorkflowSettings, explicit: set[str]) -> None:
+    """Refuse explicit inactive overrides and unqualified workflow selections."""
+    for name, applicability in settings.applicability.items():
+        explicit_inactive = not applicability.active and name in explicit
+        if explicit_inactive or applicability.state is SettingState.UNQUALIFIED:
+            raise WorkflowSettingRefusal(applicability)
 
 
 def _validated(values: Mapping[str, object], config: Path | None = None) -> WorkflowSettings:

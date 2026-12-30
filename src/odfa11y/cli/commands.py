@@ -215,10 +215,11 @@ def _compare(args) -> Response:
 def _finding_response(args, result: api.AuditResult | api.ComparisonResult) -> Response:
     artifact = result.representation
     if args.sarif == "-":
+        payload = artifact.payload if artifact is not None else None
         return Response(
             result.outcome_kind,
-            diagnostic=lambda: _findings_diagnostic(result),
-            raw=artifact.payload if artifact and artifact.payload is not None else b"",
+            diagnostic=lambda: _raw_report_diagnostic(result, has_payload=bool(payload)),
+            raw=payload or b"",
         )
     return Response(
         result.outcome_kind,
@@ -235,6 +236,20 @@ def _finding_response(args, result: api.AuditResult | api.ComparisonResult) -> R
             }
         ),
     )
+
+
+def _raw_report_diagnostic(
+    result: api.AuditResult | api.ComparisonResult, *, has_payload: bool
+) -> str:
+    if not has_payload:
+        return _findings_diagnostic(result)
+    if not isinstance(result, api.ComparisonResult):
+        return ""
+    # The SARIF invocation already owns inspection and representation diagnostics.
+    lines = _output_diagnostics(None, result.difference_output, result.secondary_failure)
+    if lines and result.next_action:
+        lines.append(remedy_hint(result.next_action))
+    return "\n".join(lines)
 
 
 def _diagnostic(
@@ -278,12 +293,16 @@ def _output_diagnostics(
 ) -> list[str]:
     receipt = artifact.output if artifact else None
     failures = (
-        artifact.failure if artifact else None,
-        receipt.failure if receipt else None,
-        differences.failure if differences else None,
-        cleanup,
+        (None, artifact.failure) if artifact else (None, None),
+        (receipt.media_label, receipt.failure) if receipt else (None, None),
+        (differences.media_label, differences.failure) if differences else (None, None),
+        (None, cleanup),
     )
-    return [_diagnostic(failure, show_action=False) for failure in failures if failure]
+    return [
+        _diagnostic(failure, subject=subject, show_action=False)
+        for subject, failure in failures
+        if failure is not None
+    ]
 
 
 def _audit_item_diagnostic(item: api.AuditInput, *, details: bool) -> api.Failure | None:

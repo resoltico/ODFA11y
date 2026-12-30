@@ -24,7 +24,10 @@ Windows device names and unsafe/absolute paths refuse on every platform. See the
 
 The output root must not exist, even empty or linked. Linked ancestors and inputs inside
 the proposed output refuse before creation. Repeated read-only sources and hard-linked
-plans are allowed. Items execute serially with independent captures and destinations.
+plans are allowed. Startup publishes the new root and its journal identity in a
+single exclusive operation. An existing root, including one created by a
+concurrent writer, stays in place. Items execute serially with independent
+captures and destinations.
 
 `batch.json` records the selected profile, lifecycle, pending and remaining IDs, typed item outcomes,
 failures and relative evidence references. A preparation failure appears there alone:
@@ -36,10 +39,14 @@ The strongest
 
 CLI SIGINT/SIGTERM retains completed evidence and reports remaining work.
 `pending_ids` describes never-started work. `remaining_ids` also includes started
-but unfinished items, such as an interrupted item eligible for resume. Before a batch starts, preparation interruption and budget errors propagate to the
-caller. After that checkpoint, interruption or budget exhaustion returns a partial
-result with the stop reason and the work that remains. If the summary cannot be
-published, the active result includes the summary failure. The durable journal is
+but unfinished items, such as an interrupted item eligible for resume. Input
+preparation failures can refuse the command before initialization starts.
+Interruption during initialization reports whether the root committed. A later
+interruption or budget expiry retains the stop reason and the work that remains. If the summary cannot be
+published, the active result includes the summary failure. The command's publication
+observations distinguish batch-root initialization from item evidence and
+summary writes. An initialized root can be resumed even if execution did not
+reach its first summary. The durable journal is
 authoritative after forced termination.
 
 Progress events carry each item ID and fixed inner steps. Progress is interactive text
@@ -56,7 +63,12 @@ their durable exit status, failed stage and evidence reference. `batch.json` rem
 
 Set `schema_version = 2` and `contract = "serial-journal-1"` before the document tables.
 Each entry may specify `options = { warning_policy = "strict", timeout = 30 }`.
-Those are the only per-item overrides.
+Those are the only per-item overrides. A timeout applies to native work in the
+`pdf` and `production` profiles. A source-profile item that explicitly sets a
+timeout is refused. Other items can still complete, and the journal retains the
+refusal. Restore a matching manifest and execution context for resume. Start a
+fresh batch when an earlier run ignored a timeout that the current profile
+refuses.
 
 `odfa11y batch generate-plans manifest.toml --output-dir plans` creates fresh source-bound
 question files under their item IDs. It does not apply answers or require an existing plan file
@@ -86,8 +98,8 @@ move to the final item directory. When a promotion receipt exists, its manifest 
 must match. Resume promotes matching staged bytes without executing the item again.
 If an invocation stops after it has started execution, the derived summary retains
 all verified terminal items, including items it has yet to reach. An expiry before
-execution leaves the prior summary and journal unchanged. A missing
-uncommitted item is retried and a terminal preparation refusal is retained.
+execution leaves the prior summary and journal unchanged. Resume retries a missing, uncommitted
+item and retains terminal preparation refusals.
 
 `--wall-time` is a cooperative invocation budget. Preparation checks it during input capture
 and before and after tool discovery. Native version probes, conversion and validation receive
@@ -97,5 +109,6 @@ can finish after the deadline.
 `--evidence-bytes` limits staged
 artifact and manifest writes, counting verified evidence retained from prior invocations toward
 the same budget. An expired invocation can be resumed with a fresh budget. The manifest is limited
-to 1 MiB and 256 items. Captured input is limited to 256 MiB per source, 8 MiB per plan and 1 GiB
+to 1 MiB and 256 items. The staged journal identity must also fit its 1 MiB read limit before
+the batch root can commit. Captured input is limited to 256 MiB per source, 8 MiB per plan and 1 GiB
 in aggregate. Use a controlled local filesystem for journal and evidence ownership.

@@ -76,6 +76,7 @@ class BatchRecord:
     summary_failure: RecordedFailure | None = None
     _progress_failures: tuple[ProgressDeliveryFailure, ...] = ()
 
+    _root_commit: CommitObservation = field(default=CommitObservation.NOT_REQUESTED, compare=False)
     _summary_commit: CommitObservation = field(default=CommitObservation.UNKNOWN, compare=False)
     _initial_summary_commit: CommitObservation = field(
         default=CommitObservation.NOT_REQUESTED, compare=False
@@ -83,7 +84,7 @@ class BatchRecord:
 
     @property
     def publications(self) -> dict[str, CommitObservation]:
-        """Report item evidence and each summary write separately."""
+        """Report the initialized root, item evidence, and each summary write separately."""
         if any(item.evidence is not None for item in self.items):
             items = CommitObservation.COMMITTED
         elif any(item.status == "interrupted" for item in self.items):
@@ -91,6 +92,7 @@ class BatchRecord:
         else:
             items = CommitObservation.UNPUBLISHED
         return {
+            "batch-root": self._root_commit,
             "batch-items": items,
             "batch-summary": self._summary_commit,
             "batch-initial-summary": self._initial_summary_commit,
@@ -136,7 +138,12 @@ class BatchRecord:
 
     @JsonProperty
     def recovery(self) -> RecordedRemedy | None:
-        if (self.failure is not None or self.summary_failure is not None) and self.remaining_ids:
+        if (
+            self._root_commit is not CommitObservation.UNPUBLISHED
+            and (self.failure is not None or self.summary_failure is not None)
+            and (self.failure is None or self.failure.code != "output-occupied")
+            and self.remaining_ids
+        ):
             return RecordedRemedy(RemedyAction.RESUME_BATCH)
         return None
 

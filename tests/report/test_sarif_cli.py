@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Exercise SARIF through CLI dispatch and real document/PDF boundaries."""
 
+import importlib
 import json
+import os
 from dataclasses import replace
 lazy from pathlib import Path
 
@@ -466,3 +468,67 @@ def test_named_missing_source_has_own_failure_and_diagnostic_only_publication(
     assert not run["results"]
     assert run["invocations"][0]["exitCode"] == 3
     assert not run["invocations"][0]["executionSuccessful"]
+
+
+def _raw_comparison_args(directory: Path) -> list[str]:
+    source = text_pdf(directory / "source.pdf", [["Original text"]])
+    candidate = text_pdf(directory / "candidate.pdf", [["Changed text"]])
+    return ["compare", str(source), str(candidate), "--sarif", "-", "--source-root", str(directory)]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX directory modes do not deny Windows writes")
+def test_raw_sarif_preserves_bytes_and_reports_real_difference_permission_failure(
+    tmp_path, capsys
+) -> None:
+    arguments = _raw_comparison_args(tmp_path)
+    assert main(arguments) == 2
+    baseline = capsys.readouterr()
+    assert not baseline.err
+    (invocation,) = _run_log(baseline.out)["invocations"]
+    assert invocation == {"executionSuccessful": True, "exitCode": 2}
+
+    locked = tmp_path / "read-only"
+    locked.mkdir(mode=0o500)
+    try:
+        witness = locked / "permission-witness"
+        try:
+            witness.touch(exist_ok=False)
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("This process can write to a read-only directory")
+        destination = locked / "differences"
+        assert main([*arguments, "--diff-dir", str(destination)]) == 3
+        observed = capsys.readouterr()
+        assert observed.out == baseline.out
+        assert "Difference images: PermissionError" in observed.err
+        assert "Choose an absent or empty output directory" in observed.err
+        assert "Progress:" not in observed.err
+        assert not destination.exists()
+    finally:
+        locked.chmod(0o700)
+
+
+def test_raw_sarif_reports_post_commit_difference_failure_without_disclosing_paths(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    arguments = _raw_comparison_args(tmp_path)
+    destination = tmp_path / "differences"
+    comparison = importlib.import_module("odfa11y.application.compare")
+    original = comparison.publish_directory
+
+    def commit_then_fail(staged, output):
+        original(staged, output)
+        message = "Controlled sync failure for https://user:secret@example.test/"
+        raise publish.PublicationSyncFailure(output, OSError(message))
+
+    monkeypatch.setattr(comparison, "publish_directory", commit_then_fail)
+    assert main([*arguments, "--diff-dir", str(destination)]) == 3
+    observed = capsys.readouterr()
+    (invocation,) = _run_log(observed.out)["invocations"]
+    assert invocation == {"executionSuccessful": True, "exitCode": 2}
+    assert "Controlled sync failure" in observed.err
+    assert "Verify the committed output before retrying." in observed.err
+    assert "user:secret" not in observed.out + observed.err
+    assert str(tmp_path) not in observed.out + observed.err
+    assert list(destination.glob("*.png"))

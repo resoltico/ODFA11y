@@ -51,8 +51,7 @@ class Response:
         elif self.raw is not None:
             if self.raw:
                 writer.utf8(self.raw)
-            else:
-                self._diagnose(width)
+            self._diagnose(width)
         else:
             if self.text:
                 write_human(self.text(), width)

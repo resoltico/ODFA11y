@@ -6,6 +6,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from filelock import FileLock
 from filelock import Timeout as LockTimeout
@@ -30,7 +31,15 @@ from odfa11y.batch.record import BatchItemResult, BatchRecord
 from odfa11y.budget import Budget, BudgetExceeded
 from odfa11y.capture import MAX_SOURCE_BYTES, CapturedSource, capture_source
 from odfa11y.contracts import JsonObject, record_dict
-from odfa11y.errors import Failure, IoFailure, OdfA11yError, OutputOccupied, PackageError
+from odfa11y.errors import (
+    Failure,
+    IoFailure,
+    OdfA11yError,
+    OutputOccupied,
+    PackageError,
+    Remedy,
+    RemedyAction,
+)
 from odfa11y.evidence.failure import RecordedFailure
 from odfa11y.evidence.manifest import read_evidence_json
 from odfa11y.evidence.redact import Redactor
@@ -46,6 +55,8 @@ from odfa11y.status import CommitObservation, OutcomeKind, Profile, WarningPolic
 
 MAX_CAPTURE_BYTES = 1024 * 1024 * 1024
 JOURNAL_CONTRACT = "schema-diagnostics-journal"
+
+type ItemCheck = Callable[[ItemOptions], None]
 
 type ItemRunner = Callable[
     [CapturedSource, Path, Path, str, ProgressObserver | None, ItemOptions], RunRecord
@@ -84,6 +95,7 @@ def execute(
     *,
     on_progress: ProgressObserver | None = None,
     runner: ItemRunner,
+    check_item: ItemCheck,
     profile: Profile,
     warning_policy: WarningPolicy,
     options: Callable[[], JsonObject],
@@ -92,43 +104,54 @@ def execute(
 ) -> BatchRecord:
     """Retain completed runs and preparation refusals through failure or interruption."""
     batch_file, output = Path(batch_file), Path(output_dir)
-    with ExitStack() as lifetime:
-        captured = lifetime.enter_context(
-            capture_source(batch_file, limit=MAX_BATCH_BYTES, checkpoint=budget.check_time)
-        )
-        items = load_batch_file(captured.path, base=batch_file.parent)
-        preflight(batch_file, output, items, resume=resume)
-        budget.check_time()
-        journal = _journal(output, resume=True) if resume else None
-        previous = None
-        if journal is not None:
-            _own(lifetime, journal)
-            previous = _read_identity(journal)
-        prepared = _capture(items, output, lifetime, budget)
-        shape: JsonObject = {
-            "contract": JOURNAL_CONTRACT,
-            "manifest": captured.digest,
-            "options": options(),
-            "items": [item.identity() for item in prepared],
-        }
-        budget.check_time()
-        if journal is None:
-            journal = _journal(output, resume=False)
-            _own(lifetime, journal)
-        if previous is None:
-            write_json(journal / "batch.json", shape)
-        elif previous != shape:
-            message = (
-                "Batch bytes, options or execution context changed. Restore the original "
-                "inputs, tools and locale or choose a fresh batch output."
+    result = None
+    try:
+        with ExitStack() as lifetime:
+            captured = lifetime.enter_context(
+                capture_source(batch_file, limit=MAX_BATCH_BYTES, checkpoint=budget.check_time)
             )
-            raise OutputOccupied(message)
-        return _execute_items(
-            _Execution(output, journal, shape, runner, on_progress, budget),
-            prepared,
-            BatchRecord(profile, warning_policy=warning_policy),
-            resume=resume,
-        )
+            items = load_batch_file(captured.path, base=batch_file.parent)
+            preflight(batch_file, output, items, resume=resume)
+            budget.check_time()
+            journal = output / ".journal"
+            previous = None
+            if resume:
+                _check_journal(journal)
+                _own(lifetime, journal)
+                previous = _read_identity(journal)
+            prepared = _capture(items, output, lifetime, budget, check_item)
+            shape: JsonObject = {
+                "contract": JOURNAL_CONTRACT,
+                "manifest": captured.digest,
+                "options": options(),
+                "items": [item.identity() for item in prepared],
+            }
+            budget.check_time()
+            if resume and previous != shape:
+                message = (
+                    "Batch bytes, options or execution context changed. Restore the original "
+                    "inputs, tools and locale or choose a fresh batch output."
+                )
+                raise OutputOccupied(message)
+            run = _Execution(output, journal, shape, runner, on_progress, budget)
+            record = BatchRecord(profile, warning_policy=warning_policy)
+            if resume:
+                record = replace(record, _root_commit=CommitObservation.COMMITTED)
+            else:
+                pending = replace(record, items=tuple(BatchItemResult(item.id) for item in items))
+                record = _initialize(
+                    run, pending, lifetime, lambda: preflight(batch_file, output, items)
+                )
+            result = (
+                record
+                if record.failure is not None
+                else _execute_items(run, prepared, record, resume=resume)
+            )
+    except (OSError, OdfA11yError, KeyboardInterrupt) as error:
+        if result is None:
+            raise
+        return _after_batch_cleanup(result, output, error)
+    return result
 
 
 def _own(lifetime: ExitStack, journal: Path) -> None:
@@ -139,30 +162,79 @@ def _own(lifetime: ExitStack, journal: Path) -> None:
         raise OutputOccupied(message) from error
 
 
-def _journal(output: Path, *, resume: bool) -> Path:
-    journal = output / ".journal"
-    if resume:
-        if journal.is_symlink() or not journal.is_dir():
-            message = "No current batch journal exists at the requested resume output."
-            raise OutputOccupied(message)
+def _check_journal(journal: Path) -> None:
+    if journal.is_symlink() or not journal.is_dir():
+        message = "No current batch journal exists at the requested resume output."
+        raise OutputOccupied(message)
+
+
+def _initialize(
+    run: _Execution,
+    record: BatchRecord,
+    lifetime: ExitStack,
+    recheck: Callable[[], None],
+) -> BatchRecord:
+    """Prepare a resumable checkpoint before making the batch root visible."""
+    commit = CommitObservation.UNPUBLISHED
+    try:
+        run.output.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix=".odfa11y-batch-", dir=run.output.parent) as scratch:
+            staged = Path(scratch) / "batch"
+            journal = staged / ".journal"
+            journal.mkdir(parents=True)
+            write_json(journal / "batch.json", run.shape, limit=MAX_JOURNAL_RECORD)
+            run.budget.check_time()
+            recheck()
+            try:
+                publish_directory(staged, run.output, exclusive=True)
+            except CommittedOutputFailure, PublicationInterruption:
+                commit = CommitObservation.COMMITTED
+                raise
+            commit = CommitObservation.COMMITTED
+        # Acquire the journal lock after rename. A resume that wins this
+        # gap owns the checkpoint, including when startup stops here.
+        _own(lifetime, run.journal)
+    except (OSError, OdfA11yError, KeyboardInterrupt) as error:
+        if isinstance(error, OutputOccupied) and commit is CommitObservation.UNPUBLISHED:
+            remedy = Remedy(RemedyAction.CHOOSE_BATCH_ROOT, run.output.name)
+            raise OutputOccupied(error.message, remedy=remedy) from error
+        return replace(
+            record,
+            failure=_stop_failure(error, run.output),
+            _interrupted=isinstance(error, KeyboardInterrupt | BudgetExceeded),
+            _root_commit=commit,
+            _summary_commit=CommitObservation.NOT_REQUESTED,
+        )
+    return replace(record, _root_commit=commit)
+
+
+def _after_batch_cleanup(
+    result: BatchRecord, output: Path, error: OSError | OdfA11yError | KeyboardInterrupt
+) -> BatchRecord:
+    observed = _stop_failure(error, output)
+    if result.failure is None:
+        failure = replace(observed, message=f"Batch cleanup failed. {observed.message}")
     else:
-        try:
-            output.mkdir(parents=True)
-        except FileExistsError as error:
-            message = "Another invocation occupied the requested batch output."
-            raise OutputOccupied(message) from error
-        journal.mkdir()
-    return journal
+        failure = replace(
+            result.failure,
+            problems=(*result.failure.problems, f"Batch cleanup failed. {observed.message}"),
+        )
+    return replace(result, failure=failure)
 
 
 def _capture(
-    items: tuple[BatchItem, ...], output: Path, lifetime: ExitStack, budget: Budget
+    items: tuple[BatchItem, ...],
+    output: Path,
+    lifetime: ExitStack,
+    budget: Budget,
+    check_item: ItemCheck,
 ) -> tuple[PreparedItem, ...]:
     remaining = MAX_CAPTURE_BYTES
     prepared = []
     for item in items:
         source = plan = None
         try:
+            check_item(item.options)
             plan = lifetime.enter_context(
                 capture_source(
                     item.plan, limit=min(MAX_PLAN_BYTES, remaining), checkpoint=budget.check_time
@@ -207,20 +279,17 @@ def _execute_items(
 ) -> BatchRecord:
     identity = digest_of(run.shape)
     completed = []
-    if not resume:
-        initial = _publish_summary(
-            replace(record, items=tuple(BatchItemResult(item.item.id) for item in prepared)),
-            run.output,
-        )
-        record = replace(record, _initial_summary_commit=initial._summary_commit)
-        if initial.summary_failure is not None:
-            return replace(
-                initial,
-                _initial_summary_commit=initial._summary_commit,
-                _summary_commit=CommitObservation.NOT_REQUESTED,
-            )
     notify = run.observer
     try:
+        if not resume and _untouched(run):
+            initial = _publish_summary(record, run.output)
+            record = replace(record, _initial_summary_commit=initial._summary_commit)
+            if initial.summary_failure is not None:
+                return replace(
+                    initial,
+                    _initial_summary_commit=initial._summary_commit,
+                    _summary_commit=CommitObservation.NOT_REQUESTED,
+                )
         for item in prepared:
             run.budget.check_time()
             id_ = item.item.id
@@ -236,17 +305,38 @@ def _execute_items(
                 completed.append(BatchItemResult(id_, result, _started=True))
                 if isinstance(result, RecordedFailure):
                     progress.state = StepState.FAILED
-    except (KeyboardInterrupt, BudgetExceeded, IoFailure, OSError) as error:
-        remaining = _project_remaining(run, identity, prepared[len(completed) :])
+    except (KeyboardInterrupt, OdfA11yError, OSError) as error:
+        if resume and isinstance(error, OutputOccupied):
+            raise
+        remaining, conflict = _project_remaining(run, identity, prepared[len(completed) :])
+        failure = _stop_failure(error, run.output)
+        if conflict is not None and conflict != failure:
+            strongest = (
+                failure.outcome_kind
+                if failure.outcome_kind is OutcomeKind.EXECUTION_FAILURE
+                else conflict.outcome_kind
+            )
+            failure = replace(
+                conflict, outcome_kind=strongest, problems=(*conflict.problems, failure.message)
+            )
         result = replace(
             record,
             items=(*completed, *remaining),
-            failure=_stop_failure(error, run.output),
+            failure=failure,
             _interrupted=isinstance(error, KeyboardInterrupt | BudgetExceeded),
         )
     else:
         result = replace(record, items=tuple(completed), _complete=True)
     return _publish_summary(result, run.output)
+
+
+def _untouched(run: _Execution) -> bool:
+    """Whether startup still owns the first summary checkpoint."""
+    # A concurrent resume may finish items before the publisher acquires
+    # the lock. Preserve those results and any existing summary.
+    return not (run.output / "batch.json").exists() and all(
+        entry.name in {"batch.json", "owner.lock"} for entry in run.journal.iterdir()
+    )
 
 
 def _publish_summary(record: BatchRecord, output: Path) -> BatchRecord:
@@ -290,31 +380,43 @@ def _project_remaining(
     run: _Execution,
     identity: str,
     items: tuple[PreparedItem, ...],
-) -> tuple[BatchItemResult, ...]:
+) -> tuple[tuple[BatchItemResult, ...], RecordedFailure | None]:
     """Recover durable outcomes without consuming the stopped invocation's budget."""
     results = []
+    conflict = None
     for item in items:
         id_ = item.item.id
         binding = digest_of({"batch": identity, "id": id_})
-        target = run.output / id_
-        started = run.journal / (id_ + ".started.json")
-        entry = read_terminal(run.journal / (id_ + ".terminal.json"), binding)
-        if entry is not None:
-            _verify_terminal(target, item, binding, entry)
-            results.append(BatchItemResult(id_, entry, _started=True))
-        elif started.exists() or started.is_symlink():
-            _check_start(started, binding)
-            if target.exists() or target.is_symlink():
-                receipt = _read_receipt(run.journal / (id_ + ".work"), binding)
-                completed = _verified_promotion(
-                    target, item, binding, receipt, require_receipt=True
-                )
-                results.append(BatchItemResult(id_, completed, _started=True))
-            else:
-                results.append(BatchItemResult(id_, _started=True, _interrupted=True))
-        else:
+        try:
+            observed = _project_item(run, item, binding)
+        except (OSError, OdfA11yError) as error:
+            # A conflicting destination provides no completion evidence.
+            if conflict is None or (
+                conflict.code != "output-occupied" and isinstance(error, OutputOccupied)
+            ):
+                conflict = _stop_failure(error, run.output)
             results.append(BatchItemResult(id_))
-    return tuple(results)
+        else:
+            results.append(observed)
+    return tuple(results), conflict
+
+
+def _project_item(run: _Execution, item: PreparedItem, binding: str) -> BatchItemResult:
+    id_ = item.item.id
+    target = run.output / id_
+    started = run.journal / (id_ + ".started.json")
+    entry = read_terminal(run.journal / (id_ + ".terminal.json"), binding)
+    if entry is not None:
+        _verify_terminal(target, item, binding, entry)
+        return BatchItemResult(id_, entry, _started=True)
+    if not (started.exists() or started.is_symlink()):
+        return BatchItemResult(id_)
+    _check_start(started, binding)
+    if not (target.exists() or target.is_symlink()):
+        return BatchItemResult(id_, _started=True, _interrupted=True)
+    receipt = _read_receipt(run.journal / (id_ + ".work"), binding)
+    completed = _verified_promotion(target, item, binding, receipt, require_receipt=True)
+    return BatchItemResult(id_, completed, _started=True)
 
 
 def _process_item(

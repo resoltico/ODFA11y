@@ -11,9 +11,13 @@ from odfa11y.application.io_errors import FileTarget, translate_io
 from odfa11y.application.native import NativeTools
 from odfa11y.application.plan import PlanDiff, answer_delta, check_plan, plan
 from odfa11y.application.run import _run_with_tools
-from odfa11y.application.settings import WorkflowSettings, execution_settings
+from odfa11y.application.settings import (
+    WorkflowSettings,
+    execution_settings,
+    require_execution_options,
+)
 from odfa11y.application.tools import Tools, executable_digest
-from odfa11y.batch.batch_file import MAX_BATCH_BYTES, load_batch_file, preflight
+from odfa11y.batch.batch_file import MAX_BATCH_BYTES, ItemOptions, load_batch_file, preflight
 from odfa11y.batch.execute import execute as execute_batch
 from odfa11y.batch.journal import digest_of
 from odfa11y.batch.record import BatchRecord
@@ -105,6 +109,13 @@ def batch(
             "provenance_sha256": digest_of(record_dict(provenance)),
         }
 
+    def check_item(item: ItemOptions) -> None:
+        # Manifest item options are explicit overrides, unlike inherited workflow values.
+        explicit = {
+            name for name in ("timeout", "warning_policy") if getattr(item, name) is not None
+        }
+        require_execution_options(selected, explicit)
+
     delivery = ProgressDelivery(observer)
     result = execute_batch(
         batch_file,
@@ -114,13 +125,14 @@ def batch(
         options=identities,
         resume=resume,
         budget=budget,
+        check_item=check_item,
         runner=lambda source, plan, target, binding, item_observer, item: _run_with_tools(
             source.identity.path,
             plan,
             target,
             resolve_tools=lambda: (
                 replace(resolve_tools(), timeout=Timeout(item.timeout))
-                if item.timeout is not None and profile >= Profile.PDF
+                if item.timeout is not None
                 else resolve_tools()
             ),
             profile=profile,
