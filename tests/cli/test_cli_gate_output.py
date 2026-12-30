@@ -112,7 +112,7 @@ def test_inspect_success_still_surfaces_warning_and_review_scope(
     )
     output = capsys.readouterr().out
     assert "Run exit 0" in output
-    assert "1 warnings" in output
+    assert "Warnings recorded: 1." in output
     assert "REVIEW.html" in output
 
 
@@ -146,7 +146,7 @@ def test_pipeline_failure_shows_source_findings_and_safe_tool_details(
     monkeypatch.setattr(cli_pipeline.api, "run", lambda *_args, **_kwargs: data)
     assert main(["run", "source.odt", "--plan", str(config), "--output-dir", "evidence"]) == 3
     text = capsys.readouterr().out
-    assert "audit-source: passed; 0 errors; 1 warnings" in text
+    assert "audit-source: observed; Errors recorded: 0. Warnings recorded: 1." in text
     assert "Run exit 3" in text
     assert "native tool failed" in text
     assert "\x1b" not in text

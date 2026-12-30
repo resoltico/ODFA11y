@@ -277,7 +277,10 @@ def _stage_detail(stage: api.StageResult) -> str:
         case api.NotApplicable(reason=reason):
             return reason
     if stage.report:
-        return f"{stage.report.error_count} errors; {stage.report.warning_count} warnings"
+        return (
+            f"Errors recorded: {stage.report.error_count}. "
+            f"Warnings recorded: {stage.report.warning_count}."
+        )
     if stage.remediation:
         result = stage.remediation
         return f"{len(result.outcomes)} edit outcomes; schema {result.schema.status}"
@@ -287,9 +290,10 @@ def _stage_detail(stage: api.StageResult) -> str:
 def _stage_lines(stages: Iterable[api.StageResult], *, indent: str = "") -> list[str]:
     lines = []
     for stage in stages:
-        lines += _field(
-            f"{indent}- {stage.name.value}: {stage.outcome.status}; ", _stage_detail(stage)
-        )
+        status = stage.outcome.status
+        if stage.name is api.Stage.AUDIT_SOURCE and isinstance(stage.outcome, api.Passed):
+            status = "observed"
+        lines += _field(f"{indent}- {stage.name.value}: {status}; ", _stage_detail(stage))
         if isinstance(stage.outcome, api.Refused | api.Crashed):
             error = stage.outcome.error
             lines += [indent + line for line in _recovery_lines(error.problems, error.remedy)]
