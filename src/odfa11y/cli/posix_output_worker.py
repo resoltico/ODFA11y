@@ -5,6 +5,7 @@ import os
 import select
 import signal
 import socket
+import stat
 import sys
 from array import array
 from contextlib import suppress
@@ -17,6 +18,7 @@ LENGTH_BYTES = 8
 _FD_BYTES = array("i").itemsize
 _CHUNK_BYTES = 64 * 1024
 _WRITE_SLICE_BYTES = 4096
+_POSIX_MIN_PIPE_BUF = 512
 
 
 class _ProtocolError(Exception):
@@ -71,10 +73,21 @@ def _receive_length(channel: socket.socket) -> int:
     return int.from_bytes(header, "big")
 
 
+def _write_quantum(descriptor: int) -> int:
+    if not stat.S_ISFIFO(os.fstat(descriptor).st_mode):
+        return _WRITE_SLICE_BYTES
+    with suppress(OSError, ValueError):
+        bound = os.fpathconf(descriptor, "PC_PIPE_BUF")
+        if bound > 0:
+            return min(bound, _WRITE_SLICE_BYTES)
+    return _POSIX_MIN_PIPE_BUF
+
+
 def _write_request(channel: socket.socket, descriptor: int, expected_parent: int) -> None:
     left = _receive_length(channel)
     output = select.poll()
     output.register(descriptor, select.POLLOUT)
+    quantum = _write_quantum(descriptor)
     while left:
         data = channel.recv(min(left, _CHUNK_BYTES))
         if not data:
@@ -82,10 +95,11 @@ def _write_request(channel: socket.socket, descriptor: int, expected_parent: int
         view = memoryview(data)
         while view:
             # Wait in a syscall that cannot advance output while the job is
-            # stopped. Readiness is not a reservation against another writer.
+            # stopped. Use the FIFO capacity quantum for readiness, which
+            # is not a reservation against another writer.
             output.poll()
             _check_parent(expected_parent)
-            written = os.write(descriptor, view[:_WRITE_SLICE_BYTES])
+            written = os.write(descriptor, view[:quantum])
             if not written:
                 raise _ProtocolError
             view = view[written:]
