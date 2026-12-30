@@ -112,6 +112,16 @@ def _assert_projection(command, payload, expected, cli_dir) -> None:
             assert payload == expected
 
 
+def test_config_show_publishes_the_selected_scope_and_effective_settings(capsys) -> None:
+    assert main(["--json", "config", "show", "--profile", "source"]) == 0
+    captured = capsys.readouterr()
+    envelope = assert_cli_schema(captured.out)
+    assert envelope["command"] == "config show"
+    assert envelope["payload"]["profile"] == "source"
+    assert envelope["payload"]["origins"]["profile"] == "command-line"
+    assert not captured.err
+
+
 @pytest.mark.parametrize("count", [1, 2])
 def test_audit_cardinality_does_not_change_the_json_envelope(
     tmp_path: Path, capsys, count: int
