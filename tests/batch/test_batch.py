@@ -315,7 +315,9 @@ def test_resume_budget_stop_projects_completed_terminal_facts(
     now = 0.0
     application = importlib.import_module("odfa11y.application.batch")
     monkeypatch.setattr(
-        application, "Budget", lambda wall, size: Budget(wall, size, _clock=lambda: now)
+        application,
+        "Budget",
+        lambda wall, size, **kwargs: Budget(wall, size, _clock=lambda: now, **kwargs),
     )
     if limit == "admission-deadline":
         execution = importlib.import_module("odfa11y.batch.execute")

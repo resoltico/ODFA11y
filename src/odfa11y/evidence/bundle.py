@@ -102,7 +102,10 @@ def write_bundle(
         meter.budget.check_bytes(meter.total)
         staged_identity = staged.stat()
         try:
-            publish_directory(staged, target)
+            if meter.budget.checkpoint is not None:
+                publish_directory(staged, target, checkpoint=meter.budget.check_time)
+            else:
+                publish_directory(staged, target)
         except CommittedOutputFailure:
             meter.budget.commit(meter.total)
             raise
@@ -136,7 +139,13 @@ def _stage_artifacts(
                     name, artifact, stream, redactor, meter
                 ),
             )
-        write_manifest(staged, artifacts, meter=meter.write, expected_digests=expected_digests)
+        write_manifest(
+            staged,
+            artifacts,
+            meter=meter.write,
+            expected_digests=expected_digests,
+            checkpoint=meter.budget.checkpoint,
+        )
     except CommittedOutputFailure as error:
         message = "Could not finish staging evidence. The evidence bundle was not published."
         raise IoFailure(message) from error

@@ -277,14 +277,19 @@ def _native_command(
             process = factory(*args, **kwargs)
             command = cast("list[str]", args[0])
             original_wait = process.wait
+            announced = False
 
             def wait(timeout: float | None = None) -> int:
-                # Cleanup reaps without a timeout; an interrupted Event.set must not be reentered.
+                nonlocal announced
+                # Polling and timed cleanup must not reenter readiness, even if its first
+                # signal-facing callback was interrupted.
                 if (
-                    timeout is not None
+                    not announced
+                    and timeout is not None
                     and "--convert-to" in command
                     and Path(command[-1]).name == target_name
                 ):
+                    announced = True
                     Path(marker).write_text(str(process.pid), encoding="utf-8")
                     ready.set()
                 return original_wait(timeout)

@@ -15,7 +15,7 @@ from odfa11y.application.settings import (
     require_native_office_version,
 )
 from odfa11y.application.tools import Tools
-from odfa11y.budget import Budget
+from odfa11y.budget import Budget, Cancelled
 from odfa11y.capture import CapturedSource, capture_source
 from odfa11y.errors import InvalidOption, IoFailure
 from odfa11y.evidence import require_free_directory
@@ -56,6 +56,7 @@ def run(
     evidence_bytes: int | None = None,
     observer: ProgressObserver | None = None,
     native_tools: NativeTools | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> RunRecord:
     """Validate preparation, then execute and publish an artifact-driven run."""
     selected = execution_settings(
@@ -69,10 +70,10 @@ def run(
     )
     profile, warning_policy = selected.profile, selected.warning_policy
     pdf_target = selected.execution_pdf_target
-    budget = Budget(selected.wall_time, selected.evidence_bytes)
+    budget = Budget(selected.wall_time, selected.evidence_bytes, checkpoint=checkpoint)
     budget.check_time()
     provenance = RunProvenance.capture()
-    operations = native_tools or NativeTools()
+    operations = (native_tools or NativeTools()).bind(checkpoint)
     selection = selected.tools
     delivery = ProgressDelivery(observer)
     try:
@@ -97,6 +98,17 @@ def run(
             ),
         )
     except (SealedRunOutputError, SealedRunInterruption) as error:
+        if isinstance(error, SealedRunOutputError):
+            try:
+                budget.check_cancellation()
+            except Cancelled as stop:
+                failure = error.outcome.failure
+                error.outcome = replace(
+                    error.outcome,
+                    failure=replace(
+                        failure, problems=(*failure.problems, stop.as_record().message)
+                    ),
+                )
         error.record = replace(error.record, _progress_failures=tuple(delivery.failures))
         raise
     return replace(result, _progress_failures=tuple(delivery.failures))
@@ -133,7 +145,7 @@ def _run_with_tools(
                 require_free_directory(target)
                 if private_validator_report is not None:
                     _check_private_report(private_validator_report, target, profile)
-                selected = plan if isinstance(plan, Plan) else load_plan(plan)
+                selected = _load_run_plan(plan, budget)
                 captured = captured_source or lifetime.enter_context(
                     capture_source(Path(source), checkpoint=budget.check_time)
                 )
@@ -146,7 +158,9 @@ def _run_with_tools(
                 require_native_office_version(
                     pdf_target, office.identity.version if office else None
                 )
-                decisions = compile_decisions(document, selected, source_sha256=captured.digest)
+                decisions = compile_decisions(
+                    document, selected, source_sha256=captured.digest, checkpoint=budget.checkpoint
+                )
                 budget.check_time()
                 state = RunState(
                     captured,
@@ -186,6 +200,14 @@ def _run_with_tools(
         message = "Run execution returned without an evidence record."
         raise RuntimeError(message)
     return record
+
+
+def _load_run_plan(plan: Plan | str | Path, budget: Budget) -> Plan:
+    if isinstance(plan, Plan):
+        return plan
+    if budget.checkpoint is not None:
+        return load_plan(plan, checkpoint=budget.check_time)
+    return load_plan(plan)
 
 
 def _check_private_report(path: Path, target: Path, profile: Profile) -> None:

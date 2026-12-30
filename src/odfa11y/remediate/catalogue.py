@@ -60,7 +60,11 @@ def registered_formats() -> dict[str, Callable[[object], bool]]:
 
 
 def load_plan(
-    path: str | Path, *, document: OdfDocument | None = None, source_sha256: str | None = None
+    path: str | Path,
+    *,
+    document: OdfDocument | None = None,
+    source_sha256: str | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> Plan:
     """Read a plan using all explicitly registered family contracts.
 
@@ -70,4 +74,10 @@ def load_plan(
         The strict source-bound plan.
 
     """
-    return parse_plan(path, registered_kinds(), document=document, source_sha256=source_sha256)
+    return parse_plan(
+        path,
+        registered_kinds(),
+        document=document,
+        source_sha256=source_sha256,
+        checkpoint=checkpoint,
+    )

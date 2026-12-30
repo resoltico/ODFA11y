@@ -57,6 +57,7 @@ def batch(
     evidence_bytes: int | None = None,
     observer: ProgressObserver | None = None,
     native_tools: NativeTools | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> BatchRecord:
     """Execute independent batch-file items and retain their actual outcomes."""
     selected = execution_settings(
@@ -70,10 +71,10 @@ def batch(
     )
     profile, warning_policy = selected.profile, selected.warning_policy
     pdf_target = selected.execution_pdf_target
-    budget = Budget(selected.wall_time, selected.evidence_bytes)
+    budget = Budget(selected.wall_time, selected.evidence_bytes, checkpoint=checkpoint)
     budget.check_time()
     provenance = RunProvenance.capture()
-    operations = native_tools or NativeTools()
+    operations = (native_tools or NativeTools()).bind(checkpoint)
     selection = selected.tools
     resolution: ResolvedTools | OdfA11yError | None = None
 
@@ -197,9 +198,11 @@ class BulkPlan:
 
 
 @translate_io
-def bulk_plan(batch_file: Path, destination: Path) -> BulkPlan:
+def bulk_plan(
+    batch_file: Path, destination: Path, *, checkpoint: Callable[[], None] | None = None
+) -> BulkPlan:
     """Prepare a separate, atomically populated directory of unanswered plans."""
-    with capture_source(batch_file, limit=MAX_BATCH_BYTES) as manifest:
+    with capture_source(batch_file, limit=MAX_BATCH_BYTES, checkpoint=checkpoint) as manifest:
         items = load_batch_file(manifest.path, base=batch_file.parent)
     preflight(batch_file, destination, items)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -210,7 +213,7 @@ def bulk_plan(batch_file: Path, destination: Path) -> BulkPlan:
     try:
         for item in items:
             output = stage / f"{item.id}.toml"
-            result = plan(item.source, output=FileTarget(output))
+            result = plan(item.source, output=FileTarget(output), checkpoint=checkpoint)
             if result.representation is None:
                 refused.append(item.id)
             elif result.representation.outcome_kind is OutcomeKind.PASSED:
@@ -222,7 +225,10 @@ def bulk_plan(batch_file: Path, destination: Path) -> BulkPlan:
                 )
                 return BulkPlan((), tuple(refused), failure, _commit=CommitObservation.UNPUBLISHED)
         try:
-            publish_directory(stage, destination, exclusive=True)
+            if checkpoint is not None:
+                publish_directory(stage, destination, exclusive=True, checkpoint=checkpoint)
+            else:
+                publish_directory(stage, destination, exclusive=True)
         except CommittedOutputFailure as error:
             return BulkPlan(tuple(written), tuple(refused), error.as_record())
         except OutputOccupied as error:
@@ -267,15 +273,19 @@ class BatchPreview:
 
 
 @translate_io
-def preview_batch(batch_file: Path) -> BatchPreview:
+def preview_batch(
+    batch_file: Path, *, checkpoint: Callable[[], None] | None = None
+) -> BatchPreview:
     """Check all plan bindings and compare their answers with an unanswered plan."""
-    with capture_source(batch_file, limit=MAX_BATCH_BYTES) as manifest:
+    with capture_source(batch_file, limit=MAX_BATCH_BYTES, checkpoint=checkpoint) as manifest:
         items = load_batch_file(manifest.path, base=batch_file.parent)
     previews = []
     for item in items:
+        if checkpoint is not None:
+            checkpoint()
         try:
             reviewed = load_plan(item.plan)
-            check_plan(item.source, reviewed)
+            check_plan(item.source, reviewed, checkpoint=checkpoint)
         except (OSError, OdfA11yError) as error:
             failure = IoFailure.from_oserror(error) if isinstance(error, OSError) else error
             previews.append(BatchAnswerPreview(item.id, None, invocation_failure(failure).error))

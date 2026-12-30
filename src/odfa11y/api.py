@@ -40,6 +40,7 @@ from odfa11y.application.verify_evidence import (
 )
 from odfa11y.batch import BatchRecord, BatchSummary
 from odfa11y.batch.record import BATCH_RESULT_VERSION
+from odfa11y.budget import Cancelled, CancelRequest
 from odfa11y.decisions import Decision, DecisionKind, DecisionScope, OpenDecision, decode_answer
 from odfa11y.errors import (
     DocumentRefusal,
@@ -109,6 +110,8 @@ __all__ = [
     "BatchRecord",
     "BatchSummary",
     "BulkPlan",
+    "CancelRequest",
+    "Cancelled",
     "CommitObservation",
     "ComparisonResult",
     "Crashed",

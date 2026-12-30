@@ -89,6 +89,7 @@ def deliver_artifact(
     *,
     failure: Failure | None = None,
     excluded_directory: Path | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> ArtifactRepresentation:
     """Deliver one prepared artifact using the application destination policy."""
     if output is None:
@@ -99,6 +100,7 @@ def deliver_artifact(
         media_type,
         replace=output.replace,
         recheck=lambda: output.check(inputs, excluded_directory=excluded_directory),
+        checkpoint=checkpoint,
     )
     return ArtifactRepresentation(media_type, failure, output=receipt)
 
@@ -112,8 +114,11 @@ def represent_sarif(
     *,
     inspection_failure: OdfA11yError | None = None,
     excluded_directory: Path | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> ArtifactRepresentation:
     """Build findings or a diagnostic-only log. Only the adapter supplies process codes."""
+    if checkpoint is not None:
+        checkpoint()
     if inspection_failure is not None:
         return _diagnostic_sarif(
             request,
@@ -122,6 +127,7 @@ def represent_sarif(
             inputs,
             excluded_directory,
             representation_failure=None,
+            checkpoint=checkpoint,
         )
     if sources is None:
         message = "SARIF preparation did not retain approved source identities."
@@ -146,9 +152,15 @@ def represent_sarif(
             inputs,
             excluded_directory,
             representation_failure=local_failure(failure.as_record()),
+            checkpoint=checkpoint,
         )
     return deliver_artifact(
-        payload, SARIF_MEDIA_TYPE, request.output, inputs, excluded_directory=excluded_directory
+        payload,
+        SARIF_MEDIA_TYPE,
+        request.output,
+        inputs,
+        excluded_directory=excluded_directory,
+        checkpoint=checkpoint,
     )
 
 
@@ -160,6 +172,7 @@ def _diagnostic_sarif(
     excluded_directory: Path | None,
     *,
     representation_failure: Failure | None,
+    checkpoint: Callable[[], None] | None,
 ) -> ArtifactRepresentation:
     metadata = request.exit_code(outcome) if request.exit_code is not None else None
     try:
@@ -179,6 +192,7 @@ def _diagnostic_sarif(
         inputs,
         failure=representation_failure,
         excluded_directory=excluded_directory,
+        checkpoint=checkpoint,
     )
 
 

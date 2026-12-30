@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from odfa11y.capture import source_digest
+from odfa11y.capture import COPY_CHUNK_BYTES, source_digest
 from odfa11y.errors import OutputOccupied, PackageError
 from odfa11y.evidence.paths import MANIFEST_NAME, unsafe_reason
 from odfa11y.publish import publish_file
@@ -66,7 +66,9 @@ class BundleWitness:
             return False
 
 
-def _directory_identities(root: Path) -> dict[Path, _EntryIdentity]:
+def _directory_identities(
+    root: Path, checkpoint: Callable[[], None] | None
+) -> dict[Path, _EntryIdentity]:
     directories = {}
     remaining = [Path()]
     while remaining:
@@ -78,17 +80,24 @@ def _directory_identities(root: Path) -> dict[Path, _EntryIdentity]:
             raise PackageError(message)
         directories[relative] = identity
         with os.scandir(directory) as entries:
-            remaining.extend(
-                relative / entry.name for entry in entries if entry.is_dir(follow_symlinks=False)
-            )
+            for entry in entries:
+                if checkpoint is not None:
+                    checkpoint()
+                if entry.is_dir(follow_symlinks=False):
+                    remaining.append(relative / entry.name)
     return directories
 
 
 def _file_identities(
-    root: Path, names: Iterable[str], directories: Mapping[Path, _EntryIdentity]
+    root: Path,
+    names: Iterable[str],
+    directories: Mapping[Path, _EntryIdentity],
+    checkpoint: Callable[[], None] | None,
 ) -> dict[Path, _EntryIdentity]:
     files = {}
     for name in names:
+        if checkpoint is not None:
+            checkpoint()
         path = Path(name)
         if path.parent not in directories:
             message = "A verified evidence artifact has a missing or unsafe parent."
@@ -109,9 +118,10 @@ def _capture_witness(
     root: Path,
     names: Iterable[str],
     original: tuple[_EntryIdentity, _EntryIdentity],
+    checkpoint: Callable[[], None] | None,
 ) -> BundleWitness:
-    directories = _directory_identities(root)
-    files = _file_identities(root, (*names, MANIFEST_NAME), directories)
+    directories = _directory_identities(root, checkpoint)
+    files = _file_identities(root, (*names, MANIFEST_NAME), directories, checkpoint)
     if (directories.get(Path()), files[Path(MANIFEST_NAME)]) != original:
         message = "The evidence controls changed during verification."
         raise PackageError(message)
@@ -124,6 +134,7 @@ def write_manifest(
     *,
     meter: Callable[[BinaryIO, bytes], None] | None = None,
     expected_digests: Mapping[str, str] | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> None:
     """Record the SHA-256 of the explicitly declared bundle files.
 
@@ -141,7 +152,9 @@ def write_manifest(
         if reason := unsafe_reason(relative) or _kind_problem(path):
             msg = f"Cannot record {relative!r} in a bundle: {reason}"
             raise OutputOccupied(msg)
-        files[relative] = source_digest(path)
+        files[relative] = (
+            source_digest(path, checkpoint=checkpoint) if checkpoint else source_digest(path)
+        )
     if expected_digests:
         for name, digest in expected_digests.items():
             if files.get(name) != digest:
@@ -175,21 +188,32 @@ def check_bundle(directory: str | Path) -> list[str]:
 
 
 def inspect_bundle(
-    directory: str | Path, *, track_identity: bool = False
+    directory: str | Path,
+    *,
+    track_identity: bool = False,
+    checkpoint: Callable[[], None] | None = None,
 ) -> tuple[CheckedManifest | None, list[str]]:
     root = Path(directory)
     try:
+        if checkpoint is not None:
+            checkpoint()
         control = _control_identities(root) if track_identity else None
-        manifest = _read_manifest(root)
-        witness = _capture_witness(root, manifest.files, control) if control else None
+        manifest = _read_manifest(root, checkpoint)
+        witness = _capture_witness(root, manifest.files, control, checkpoint) if control else None
     except (OSError, PackageError, ValueError, TypeError, RecursionError) as exc:
         return None, [f"Cannot read {MANIFEST_NAME}: {exc}"]
     problems: list[str] = []
     for name, digest in sorted(manifest.files.items()):
-        problem = _file_problem(root, name, digest)
+        if checkpoint is not None:
+            checkpoint()
+        problem = (
+            _file_problem(root, name, digest, checkpoint=checkpoint)
+            if checkpoint
+            else _file_problem(root, name, digest)
+        )
         if problem:
             problems.append(problem)
-    problems.extend(_unlisted(root, set(manifest.files)))
+    problems.extend(_unlisted(root, set(manifest.files), checkpoint))
     if witness is not None:
         if not witness.unchanged(root):
             problems.append("The evidence identities changed during verification.")
@@ -201,11 +225,13 @@ def _shown(name: str) -> str:
     return name if len(name) <= MAX_SHOWN_NAME else f"{name[:MAX_SHOWN_NAME]}..."
 
 
-def _read_manifest(root: Path) -> CheckedManifest:
+def _read_manifest(root: Path, checkpoint: Callable[[], None] | None = None) -> CheckedManifest:
     if not stat.S_ISDIR(root.lstat().st_mode):
         message = "The bundle root must be a directory without a symbolic-link leaf."
         raise PackageError(message)
-    manifest, manifest_digest = read_evidence_json(root / MANIFEST_NAME, MAX_MANIFEST_BYTES)
+    manifest, manifest_digest = read_evidence_json(
+        root / MANIFEST_NAME, MAX_MANIFEST_BYTES, checkpoint=checkpoint
+    )
     if not isinstance(manifest, dict) or manifest.keys() != {"bundle_version", "files"}:
         msg = "expected exactly the keys 'bundle_version' and 'files'"
         raise PackageError(msg)
@@ -220,6 +246,8 @@ def _read_manifest(root: Path) -> CheckedManifest:
         message = "Manifest paths collide on a case-insensitive file system."
         raise PackageError(message)
     for name, digest in files.items():
+        if checkpoint is not None:
+            checkpoint()
         if not isinstance(digest, str) or not SHA256_HEX.fullmatch(digest):
             msg = f"invalid digest for {_shown(name)!r}"
             raise PackageError(msg)
@@ -229,24 +257,46 @@ def _read_manifest(root: Path) -> CheckedManifest:
     return CheckedManifest(manifest_digest, dict(files))
 
 
-def read_evidence_json(path: Path, limit: int) -> tuple[object, str]:
-    encoded = read_evidence_bytes(path, limit)
+def read_evidence_json(
+    path: Path, limit: int, *, checkpoint: Callable[[], None] | None = None
+) -> tuple[object, str]:
+    encoded = (
+        read_evidence_bytes(path, limit, checkpoint=checkpoint)
+        if checkpoint
+        else read_evidence_bytes(path, limit)
+    )
     return (
         json.loads(encoded.decode("utf-8"), object_pairs_hook=_no_duplicates),
         hashlib.sha256(encoded).hexdigest(),
     )
 
 
-def read_evidence_bytes(path: Path, limit: int) -> bytes:
+def read_evidence_bytes(
+    path: Path, limit: int, *, checkpoint: Callable[[], None] | None = None
+) -> bytes:
     if problem := _kind_problem(path):
         message = f"The selected record {problem}."
         raise PackageError(message)
     with path.open("rb") as stream:
-        encoded = stream.read(limit + 1)
+        if checkpoint is None:
+            encoded = stream.read(limit + 1)
+        else:
+            encoded = _read_checked(stream, limit, checkpoint)
     if len(encoded) > limit:
         message = "The selected record exceeds the supported size limit."
         raise PackageError(message)
     return encoded
+
+
+def _read_checked(stream: BinaryIO, limit: int, checkpoint: Callable[[], None]) -> bytes:
+    data = bytearray()
+    while len(data) <= limit:
+        checkpoint()
+        chunk = stream.read(min(COPY_CHUNK_BYTES, limit + 1 - len(data)))
+        if not chunk:
+            break
+        data.extend(chunk)
+    return bytes(data)
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -268,7 +318,9 @@ def _kind_problem(path: Path) -> str | None:
     return None
 
 
-def _file_problem(root: Path, name: str, digest: str) -> str | None:
+def _file_problem(
+    root: Path, name: str, digest: str, *, checkpoint: Callable[[], None] | None = None
+) -> str | None:
     parts = name.split("/")
     current = root
     for index, part in enumerate(parts):
@@ -285,13 +337,16 @@ def _file_problem(root: Path, name: str, digest: str) -> str | None:
         if not wanted(mode):
             return f"Unsafe: {_shown(name)} is not a regular file"
     try:
-        matches = source_digest(current) == digest
+        actual = (
+            source_digest(current, checkpoint=checkpoint) if checkpoint else source_digest(current)
+        )
+        matches = actual == digest
     except OSError as exc:
         return f"Unreadable: {_shown(name)}: {exc.strerror or type(exc).__name__}"
     return None if matches else f"Modified: {_shown(name)}"
 
 
-def _unlisted(root: Path, listed: set[str]) -> list[str]:
+def _unlisted(root: Path, listed: set[str], checkpoint: Callable[[], None] | None) -> list[str]:
     problems: list[str] = []
     for current, directories, files in os.walk(root, followlinks=False):
         base = Path(current)
@@ -301,6 +356,8 @@ def _unlisted(root: Path, listed: set[str]) -> list[str]:
             if (base / name).is_symlink()
         )
         for name in sorted(files):
+            if checkpoint is not None:
+                checkpoint()
             path = base / name
             relative = path.relative_to(root).as_posix()
             if relative == MANIFEST_NAME:

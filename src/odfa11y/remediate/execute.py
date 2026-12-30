@@ -3,7 +3,7 @@
 
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-lazy from collections.abc import Sequence
+lazy from collections.abc import Callable, Sequence
 
 from odfa11y.audit.engine import DocumentAudit, audit_document
 from odfa11y.audit.schema import audit_schema
@@ -59,7 +59,10 @@ def execute_decisions(
     *,
     plan: Plan | None = None,
     source_audit: DocumentAudit | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> Candidate | RefusedCandidate:
+    if checkpoint is not None:
+        checkpoint()
     require_spec(document.kind)
     before = ProtectedPackage.capture(document)
     opaque_before = opaque_payloads(document)
@@ -74,12 +77,16 @@ def execute_decisions(
         else audit_document(document, subject=source.name)
     )
     unanswered = _unanswered(document, plan) if plan else ()
-    state = _run_decisions(document, decisions)
+    state = _run_decisions(document, decisions, checkpoint)
+    if checkpoint is not None:
+        checkpoint()
     schema_after = _postconditions(document, before, opaque_before, state=state)
     change, violation = _schema_check(schema_before, schema_after)
     if violation:
         state.violations.append(violation)
     schema = SchemaTransition(measurement.summary, change)
+    if checkpoint is not None:
+        checkpoint()
     candidate = audit_document(document, subject=source.name)
     if schema_after is not None:
         audit_schema(document, candidate, schema_after)
@@ -149,7 +156,9 @@ def _predict(decision: Decision, before: Report, after: Report) -> DecisionPredi
     )
 
 
-def _run_decisions(document: OdfDocument, decisions: Sequence[Decision]) -> _Execution:
+def _run_decisions(
+    document: OdfDocument, decisions: Sequence[Decision], checkpoint: Callable[[], None] | None
+) -> _Execution:
     state = _Execution()
     try:
         check_plan(document, decisions)
@@ -168,6 +177,8 @@ def _run_decisions(document: OdfDocument, decisions: Sequence[Decision]) -> _Exe
         )
         return state
     for index, decision in enumerate(decisions):
+        if checkpoint is not None:
+            checkpoint()
         _run_decision(document, decision, state)
         if not state.usable:
             state.outcomes.extend(

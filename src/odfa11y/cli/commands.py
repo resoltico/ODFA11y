@@ -38,16 +38,17 @@ def main(
     *,
     native_tools: api.NativeTools | None = None,
     process_owned: bool = False,
+    cancel: api.CancelRequest | None = None,
 ) -> int:
     supplied = sys.argv[1:] if argv is None else argv
     try:
-        with writer.delivery(process_owned=process_owned):
-            return _dispatch(supplied, native_tools)
+        with writer.delivery(process_owned=process_owned, cancel=cancel):
+            return _dispatch(supplied, native_tools, cancel=cancel)
     except writer.OutputUnavailable, KeyboardInterrupt:
         return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
 
 
-def _dispatch(supplied, native_tools) -> int:
+def _dispatch(supplied, native_tools, *, cancel: api.CancelRequest | None) -> int:
     machine = supplied[:1] == ["--json"]
     command = None
     width = None
@@ -63,6 +64,7 @@ def _dispatch(supplied, native_tools) -> int:
         command = selected.scope
         width = getattr(args, "width", None)
         _validate_view(args, machine=machine)
+        args.checkpoint = _begin_operation(cancel)
         response = selected.leaf.execute(args)
     except DisplayRequest as request:
         return _display(request, machine=machine)
@@ -90,6 +92,13 @@ def _dispatch(supplied, native_tools) -> int:
             raise
         return internal_error(command)
     return response.write(machine=machine, command=command, width=width)
+
+
+def _begin_operation(cancel: api.CancelRequest | None):
+    if cancel is not None:
+        cancel.check()
+        return cancel.check
+    return None
 
 
 def _validate_view(args, *, machine: bool) -> None:
@@ -202,6 +211,7 @@ def _audit(args) -> Response:
         sarif=_report_request(args),
         observer=_observer(args),
         native_tools=args.native_tools,
+        checkpoint=args.checkpoint,
     )
     return _finding_response(args, result)
 
@@ -217,6 +227,7 @@ def _compare(args) -> Response:
         sarif=_report_request(args),
         observer=_observer(args),
         native_tools=args.native_tools,
+        checkpoint=args.checkpoint,
     )
     return _finding_response(args, result)
 
@@ -356,13 +367,15 @@ def _plan_target(args) -> api.FileTarget | None:
 
 def _plan_create(args) -> Response:
     target = _plan_target(args)
-    result = api.plan(args.source, include_all=args.include_all, output=target)
+    result = api.plan(
+        args.source, include_all=args.include_all, output=target, checkpoint=args.checkpoint
+    )
     return _plan_response(result, report=result.report, raw=target is None)
 
 
 def _plan_format(args) -> Response:
     target = _plan_target(args)
-    result = api.format_plan(args.review, output=target)
+    result = api.format_plan(args.review, output=target, checkpoint=args.checkpoint)
     return _plan_response(result, raw=target is None)
 
 
@@ -392,14 +405,14 @@ def _plan_response(
 
 
 def _plan_diff(args) -> Response:
-    difference = api.diff_plans(args.before, args.after)
+    difference = api.diff_plans(args.before, args.after, checkpoint=args.checkpoint)
     return Response(
         difference.outcome_kind, difference.as_dict, lambda: _render_plan_diff(difference)
     )
 
 
 def _plan_check(args) -> Response:
-    checked = api.check_plan(args.source, args.review)
+    checked = api.check_plan(args.source, args.review, checkpoint=args.checkpoint)
     return Response(
         checked.outcome_kind,
         checked.as_dict,
@@ -411,12 +424,16 @@ def _plan_check(args) -> Response:
 
 
 def _remediate_preview(args) -> Response:
-    return _remediation_response(api.preview_remediation(args.source, args.plan))
+    return _remediation_response(
+        api.preview_remediation(args.source, args.plan, checkpoint=args.checkpoint)
+    )
 
 
 def _remediate_publish(args) -> Response:
     target = api.FileTarget(args.output, replace=args.replace)
-    return _remediation_response(api.publish_remediation(args.source, args.plan, output=target))
+    return _remediation_response(
+        api.publish_remediation(args.source, args.plan, output=target, checkpoint=args.checkpoint)
+    )
 
 
 def _remediation_response(result: api.RemediationResult) -> Response:
@@ -440,6 +457,7 @@ def _export(args) -> Response:
         replace=args.replace,
         observer=_observer(args),
         native_tools=args.native_tools,
+        checkpoint=args.checkpoint,
     )
     return Response(
         result.outcome_kind,
@@ -534,6 +552,7 @@ def _run(args) -> Response:
             private_validator_report=args.private_validator_report,
             observer=_observer(args),
             native_tools=args.native_tools,
+            checkpoint=args.checkpoint,
         )
     except (api.SealedRunOutputError, api.SealedRunInterruption) as error:
         return Response(
@@ -543,7 +562,12 @@ def _run(args) -> Response:
                 error.record, args.output_dir, output_failure=error.outcome
             ),
             lambda error=error: "error: " + terminal_text(str(error)),
-            publications=_run_publications(args, error.outcome),
+            publications=_run_publications(
+                args,
+                error.requested_private_commit
+                if isinstance(error, api.SealedRunInterruption)
+                else error.outcome.requested_private_commit,
+            ),
         )
     return Response(
         result.outcome_kind,
@@ -557,21 +581,15 @@ def _run(args) -> Response:
 
 
 def _run_publications(
-    args, failure: api.RunOutputFailure | api.RunInterrupted | None = None
+    args, private: api.CommitObservation = api.CommitObservation.COMMITTED
 ) -> Publications:
-    private = api.CommitObservation.NOT_REQUESTED
-    if args.private_validator_report is not None:
-        if failure is None:
-            private = api.CommitObservation.COMMITTED
-        elif isinstance(failure, api.RunOutputFailure):
-            private = failure.requested_private_commit
-        else:
-            private = api.CommitObservation.UNKNOWN
+    if args.private_validator_report is None:
+        private = api.CommitObservation.NOT_REQUESTED
     return {"evidence": api.CommitObservation.COMMITTED, "private-validator-report": private}
 
 
 def _batch_preview(args) -> Response:
-    preview = api.preview_batch(args.batch_file)
+    preview = api.preview_batch(args.batch_file, checkpoint=args.checkpoint)
     return Response(preview.outcome_kind, preview.as_dict, lambda: _render_batch_preview(preview))
 
 
@@ -589,7 +607,7 @@ def _render_batch_preview(preview: api.BatchPreview) -> str:
 
 
 def _batch_generate_plans(args) -> Response:
-    product = api.bulk_plan(args.batch_file, args.output_dir)
+    product = api.bulk_plan(args.batch_file, args.output_dir, checkpoint=args.checkpoint)
     return Response(
         product.outcome_kind,
         product.as_dict,
@@ -607,6 +625,7 @@ def _batch(args) -> Response:
         resume=args.resume,
         observer=_observer(args),
         native_tools=args.native_tools,
+        checkpoint=args.checkpoint,
     )
     return Response(
         result.outcome_kind,
@@ -624,11 +643,15 @@ def _render_bulk_plan(product: api.BulkPlan) -> str:
 
 
 def _prepare_review(args) -> Response:
-    return _file_response(api.prepare_review(args.directory, args.output))
+    return _file_response(
+        api.prepare_review(args.directory, args.output, checkpoint=args.checkpoint)
+    )
 
 
 def _finalize_review(args) -> Response:
-    return _file_response(api.finalize_review(args.directory, args.draft, args.output))
+    return _file_response(
+        api.finalize_review(args.directory, args.draft, args.output, checkpoint=args.checkpoint)
+    )
 
 
 def _prepare_attachment(args) -> Response:
@@ -640,13 +663,16 @@ def _prepare_attachment(args) -> Response:
             tool=args.tool,
             scope=args.scope,
             privacy=args.privacy,
+            checkpoint=args.checkpoint,
         )
     )
 
 
 def _verify(args) -> Response:
     external = tuple(args.external_validator) if args.external_validator is not None else None
-    result = api.verify_evidence(args.directory, review=args.review, external_validator=external)
+    result = api.verify_evidence(
+        args.directory, review=args.review, external_validator=external, checkpoint=args.checkpoint
+    )
     return Response(result.outcome_kind, result.as_dict, lambda: _render_verification(result))
 
 
@@ -671,7 +697,10 @@ def _render_verification(result: api.VerificationResult) -> str:
 
 def _doctor(args) -> Response:
     result = api.doctor(
-        tools=_tools(args), observer=_observer(args), native_tools=args.native_tools
+        tools=_tools(args),
+        observer=_observer(args),
+        native_tools=args.native_tools,
+        checkpoint=args.checkpoint,
     )
     return Response(
         result.outcome_kind,
@@ -695,4 +724,4 @@ def _explain(args) -> Response:
 
 
 def _example(args) -> Response:
-    return _file_response(api.copy_example(args.destination))
+    return _file_response(api.copy_example(args.destination, checkpoint=args.checkpoint))

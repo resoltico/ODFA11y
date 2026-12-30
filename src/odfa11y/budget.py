@@ -2,10 +2,10 @@
 """Cooperative operation deadlines and staged evidence output limits."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from time import monotonic
 
-from odfa11y.errors import InvalidOption, ToolFailure
+from odfa11y.errors import Failure, InvalidOption, ToolFailure
 from odfa11y.tool_timeout import Timeout
 
 # Resolved limits are exchanged as JSON numbers, including with binary64 clients.
@@ -20,6 +20,34 @@ def evidence_byte_limit(value: object) -> int | None:
         message = f"The evidence byte limit requires an integer from 1 to {MAX_EVIDENCE_BYTES}."
         raise InvalidOption(message)
     return value
+
+
+class Cancelled(KeyboardInterrupt):
+    """An explicit cooperative stop at an owned checkpoint."""
+
+    def __init__(self) -> None:
+        super().__init__("Command interrupted.")
+
+    def as_record(self) -> Failure:
+        return replace(
+            ToolFailure("Command interrupted.").as_record(), code="operation-interrupted"
+        )
+
+
+@dataclass(slots=True)
+class CancelRequest:
+    """One invocation-local request. Signal handlers only set its latch."""
+
+    requested: bool = field(default=False, init=False)
+    observed: bool = field(default=False, init=False)
+
+    def request(self) -> None:
+        self.requested = True
+
+    def check(self) -> None:
+        if self.requested:
+            self.observed = True
+            raise Cancelled
 
 
 class BudgetExceeded(ToolFailure):
@@ -43,6 +71,7 @@ class Budget:
     wall_time: float | None = None
     evidence_bytes: int | None = None
     _clock: Callable[[], float] = monotonic
+    checkpoint: Callable[[], None] | None = field(default=None, kw_only=True)
     _deadline: float | None = field(init=False)
     _used: int = field(default=0, init=False)
 
@@ -52,7 +81,13 @@ class Budget:
             self._clock() + Timeout(self.wall_time) if self.wall_time is not None else None
         )
 
+    def check_cancellation(self) -> None:
+        if self.checkpoint is not None:
+            self.checkpoint()
+
     def check_time(self) -> None:
+        # A latched cancellation takes precedence at this checkpoint.
+        self.check_cancellation()
         if self._deadline is not None and self._clock() >= self._deadline:
             message = "The invocation wall-time budget expired."
             raise BudgetExceeded(message)

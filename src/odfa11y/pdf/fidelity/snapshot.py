@@ -2,6 +2,7 @@
 """Read what a comparison needs from a PDF: page sizes, text and link targets."""
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,7 +47,7 @@ class PdfSnapshot:
         return " ".join(page.text for page in self.pages if page.text)
 
 
-def read_snapshot(path: str | Path) -> PdfSnapshot:
+def read_snapshot(path: str | Path, *, checkpoint: Callable[[], None] | None = None) -> PdfSnapshot:
     """Extract page geometry, text and link URIs from a PDF.
 
     Returns
@@ -60,15 +61,17 @@ def read_snapshot(path: str | Path) -> PdfSnapshot:
         The file cannot be read as a PDF.
 
     """
+    if checkpoint is not None:
+        checkpoint()
     try:
         with open_pdf(path) as reader:
-            return _snapshot(reader)
+            return _snapshot(reader, checkpoint)
     except (OSError, PyPdfError, ValueError, KeyError, RecursionError) as exc:
         msg = f"Cannot read PDF {path}: {exc}"
         raise ToolFailure(msg) from exc
 
 
-def _snapshot(reader: BoundedPdf) -> PdfSnapshot:
+def _snapshot(reader: BoundedPdf, checkpoint: Callable[[], None] | None) -> PdfSnapshot:
     pages = []
     links: Counter[str] = Counter()
     issues = []
@@ -78,6 +81,8 @@ def _snapshot(reader: BoundedPdf) -> PdfSnapshot:
         base = None
         issues.append(UriIssue(None, str(error)))
     for index, page in enumerate(reader.pages):
+        if checkpoint is not None:
+            checkpoint()
         box = page.mediabox
         text = " ".join((reader.text(index)).split())
         pages.append(

@@ -6,7 +6,7 @@ import tomllib
 from collections import defaultdict
 from pathlib import Path
 from typing import cast, get_type_hints
-lazy from collections.abc import Iterable, Mapping
+lazy from collections.abc import Callable, Iterable, Mapping
 
 import tomli_w
 
@@ -37,6 +37,7 @@ def parse_plan(
     *,
     document: OdfDocument | None = None,
     source_sha256: str | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> Plan:
     """Read one source-bound TOML plan, with no accepted legacy tables.
 
@@ -52,7 +53,7 @@ def parse_plan(
 
     """
     try:
-        with capture_source(Path(path), limit=MAX_PLAN_BYTES) as captured:
+        with capture_source(Path(path), limit=MAX_PLAN_BYTES, checkpoint=checkpoint) as captured:
             values = tomllib.loads(captured.path.read_text(encoding="utf-8"))
     except PackageError as error:
         raise PlanError(error.message) from error
@@ -61,6 +62,8 @@ def parse_plan(
     except (UnicodeError, tomllib.TOMLDecodeError, RecursionError) as exc:
         msg = f"Cannot read plan: {exc}"
         raise PlanError(msg) from exc
+    if checkpoint is not None:
+        checkpoint()
     return parse_tables(values, kinds, document=document, source_sha256=source_sha256)
 
 

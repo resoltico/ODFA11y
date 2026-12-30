@@ -3,6 +3,7 @@
 
 import tempfile
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -36,7 +37,12 @@ def plan_blockers(report: Report) -> Report | None:
     )
 
 
-def prepare_plan(source: str | Path, *, include_all: bool = False) -> tuple[Report, str | None]:
+def prepare_plan(
+    source: str | Path,
+    *,
+    include_all: bool = False,
+    checkpoint: Callable[[], None] | None = None,
+) -> tuple[Report, str | None]:
     """Audit and print a bound header with disabled typed human answers.
 
     Returns
@@ -49,9 +55,11 @@ def prepare_plan(source: str | Path, *, include_all: bool = False) -> tuple[Repo
     try:
         with (
             tempfile.TemporaryDirectory(prefix="odfa11y-plan-") as directory,
-            capture_source(source, directory=Path(directory)) as captured,
+            capture_source(source, directory=Path(directory), checkpoint=checkpoint) as captured,
         ):
-            return _prepare_captured(source, captured, include_all=include_all)
+            return _prepare_captured(
+                source, captured, include_all=include_all, checkpoint=checkpoint
+            )
     except (OSError, PackageError) as exc:
         report = Report(kind=ReportKind.ODF, subject=str(source), _sources=(source,))
         report.raise_(rules.PKG001, f"Cannot capture source for planning: {exc}")
@@ -59,10 +67,16 @@ def prepare_plan(source: str | Path, *, include_all: bool = False) -> tuple[Repo
 
 
 def _prepare_captured(
-    source: Path, captured: CapturedSource, *, include_all: bool
+    source: Path,
+    captured: CapturedSource,
+    *,
+    include_all: bool,
+    checkpoint: Callable[[], None] | None,
 ) -> tuple[Report, str | None]:
     document = OdfDocument.open(captured.path)
     report = audit_document(document, subject=str(source), source=source)
+    if checkpoint is not None:
+        checkpoint()
     report.subject, report.sources = str(source), (source,)
     if plan_blockers(report) is not None:
         return report, None
@@ -73,6 +87,8 @@ def _prepare_captured(
         for question in report.decisions:
             if question.target is not None:
                 raised_targets[question.kind.id].add(question.target.path)
+    if checkpoint is not None:
+        checkpoint()
     available = available_questions(document, None if include_all else raised_targets)
     contexts = {(item.kind.id, item.target): item.context for item in available}
     questions = tuple(
@@ -89,6 +105,8 @@ def _prepare_captured(
         if include_all
         else ()
     )
+    if checkpoint is not None:
+        checkpoint()
     return report, render_plan(header, questions, findings=report.findings, optional=optional)
 
 

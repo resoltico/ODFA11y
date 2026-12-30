@@ -55,19 +55,27 @@ def audit_document(
     native_tools: NativeTools,
     on_progress: ProgressObserver | None = None,
     approved_source: SarifSource | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> Iterator[Report]:
     """Retain completed PDF inspection if a requested validator execution later fails."""
     source = Path(source)
-    with step(on_progress, Step.AUDIT_DOCUMENT), capture_source(source) as captured:
+    with (
+        step(on_progress, Step.AUDIT_DOCUMENT),
+        capture_source(source, checkpoint=checkpoint) as captured,
+    ):
         if approved_source is not None:
             approved_source.check_capture(captured.identity)
         if is_pdf(captured.path):
-            report = inspect_pdf(captured.path, target=pdf_target or PdfTarget.UA1).report
+            report = inspect_pdf(
+                captured.path, target=pdf_target or PdfTarget.UA1, checkpoint=checkpoint
+            ).report
             report.subject = str(source)
             report.sources = (source,)
             yield report
             if pdf_target is not None:
                 with step(on_progress, Step.VALIDATE_PDF):
+                    if checkpoint is not None:
+                        checkpoint()
                     tools = resolve_validator() if resolve_validator is not None else None
                     if tools is None or tools.verapdf is None:
                         message = "A requested PDF target requires a resolved validator."
@@ -286,8 +294,11 @@ def audit(
     sarif: SarifRequest | None = None,
     observer: ProgressObserver | None = None,
     native_tools: NativeTools | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> AuditResult:
     """Inspect independent inputs, retaining completed checks through later failures."""
+    if checkpoint is not None:
+        checkpoint()
     selected = tuple(map(Path, (sources,) if isinstance(sources, str | Path) else sources))
     if not selected:
         message = "Audit requires at least one source."
@@ -298,8 +309,10 @@ def audit(
     if sarif is not None and sarif.output is not None:
         sarif.output.check(selected)
     root = preflight_sarif_root(sarif.source_root) if sarif is not None else None
-    operations = native_tools or NativeTools()
-    inspect = _audit_inspector(schema, pdf_target, tools or Tools(), operations, observer)
+    operations = (native_tools or NativeTools()).bind(checkpoint)
+    inspect = _audit_inspector(
+        schema, pdf_target, tools or Tools(), operations, observer, checkpoint=checkpoint
+    )
     observed = tuple(_audit_input(source, root, inspect, schema, pdf_target) for source in selected)
     inputs, entries = zip(*observed, strict=True)
     result = AuditResult(inputs, strict)
@@ -312,6 +325,7 @@ def audit(
         selected,
         result.inspection_outcome,
         inspection_failure=next((item.error for item in result.failures), None),
+        checkpoint=checkpoint,
     )
     return AuditResult(result.inputs, strict, representation=representation)
 
@@ -322,6 +336,8 @@ def _audit_inspector(
     tools: Tools,
     native_tools: NativeTools,
     observer: ProgressObserver | None,
+    *,
+    checkpoint: Callable[[], None] | None,
 ) -> Callable[[Path, SarifSource | None], Iterator[Report]]:
     locale = NativeLocale.capture()
     resolved: ResolvedTools | OdfA11yError | None = None
@@ -346,6 +362,7 @@ def _audit_inspector(
             on_progress=observer,
             native_tools=native_tools,
             approved_source=approved,
+            checkpoint=checkpoint,
         )
 
     return inspect

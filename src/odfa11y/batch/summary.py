@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Observe the derived batch summary within a matched journal checkpoint."""
 
+from collections.abc import Callable
 from enum import Enum, auto
 from functools import cache
 from pathlib import Path
@@ -84,7 +85,9 @@ def observe_summary(directory: Path, expected: BatchSummary) -> SummaryCheckpoin
     return SummaryCheckpoint.STALE
 
 
-def publish_summary(directory: Path, summary: BatchSummary) -> None:
+def publish_summary(
+    directory: Path, summary: BatchSummary, *, checkpoint: Callable[[], None] | None = None
+) -> None:
     """Atomically publish a bounded summary, replacing only an owned one."""
     payload = summary.to_bytes()
     if len(payload) > MAX_SUMMARY_BYTES:
@@ -94,4 +97,6 @@ def publish_summary(directory: Path, summary: BatchSummary) -> None:
     def recheck() -> None:
         _read_owned_summary(directory, summary)
 
-    publish_bytes(directory / "batch.json", payload, replace=True, recheck=recheck)
+    publish_bytes(
+        directory / "batch.json", payload, replace=True, recheck=recheck, checkpoint=checkpoint
+    )

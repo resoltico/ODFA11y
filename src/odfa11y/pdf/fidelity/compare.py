@@ -77,6 +77,7 @@ def compare_pdfs(
     *,
     diff_dir: str | Path | None = None,
     render: Rasterizer | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> FidelityResult:
     """Compare a candidate PDF with its source PDF under a fidelity policy.
 
@@ -95,7 +96,8 @@ def compare_pdfs(
         _sources=(candidate, source),
     )
     report.measure(FidelityMeasurements(policy=policy))
-    before, after = read_snapshot(source), read_snapshot(candidate)
+    before = read_snapshot(source, checkpoint=checkpoint)
+    after = read_snapshot(candidate, checkpoint=checkpoint)
     report.measure(
         FidelityMeasurements(page_count=ArtifactCounts(len(before.pages), len(after.pages)))
     )
@@ -105,6 +107,8 @@ def compare_pdfs(
                 rules.FIDELITY008,
                 details={"artifact": artifact, "page": issue.page, "problem": issue.problem},
             )
+    if checkpoint is not None:
+        checkpoint()
     _compare_text(before, after, report)
     _compare_links(before, after, report)
     images = ()
@@ -116,6 +120,7 @@ def compare_pdfs(
             report,
             Path(diff_dir) if diff_dir else None,
             render=render,
+            checkpoint=checkpoint,
         )
     return FidelityResult(report, images)
 
@@ -179,9 +184,10 @@ def _compare_raster(
     diff_dir: Path | None,
     *,
     render: Rasterizer | None,
+    checkpoint: Callable[[], None] | None,
 ) -> tuple[Path, ...]:
     try:
-        original, changed = (_render_sizes(path, len(snapshot.pages)) for path in paths)
+        original, changed = (_render_sizes(path, len(snapshot.pages), checkpoint) for path in paths)
         resized = [
             index + 1 for index, (a, b) in enumerate(zip(original, changed, strict=True)) if a != b
         ]
@@ -198,7 +204,13 @@ def _compare_raster(
                 rules.FIDELITY007, details={"pages": oversized, "pixel_limit": MAX_RENDER_PIXELS}
             )
             return ()
-        raster = (render or render_pages)(paths, snapshot, policy, report, diff_dir)
+        if checkpoint is not None:
+            checkpoint()
+        raster = (
+            render(paths, snapshot, policy, report, diff_dir)
+            if render is not None
+            else render_pages(paths, snapshot, policy, report, diff_dir, checkpoint=checkpoint)
+        )
     except pypdfium2.PdfiumError as error:
         message = f"Cannot render PDF for comparison: {error}"
         raise ToolFailure(message) from error
@@ -210,13 +222,17 @@ def _compare_raster(
     return raster.images
 
 
-def _render_sizes(path: Path, expected_pages: int) -> tuple[tuple[int, int], ...]:
+def _render_sizes(
+    path: Path, expected_pages: int, checkpoint: Callable[[], None] | None
+) -> tuple[tuple[int, int], ...]:
     sizes = []
     with closing(pypdfium2.PdfDocument(path)) as document:
         if len(document) != expected_pages:
             message = "PDF page count changed during comparison"
             raise ToolFailure(message)
         for index in range(len(document)):
+            if checkpoint is not None:
+                checkpoint()
             with closing(document[index]) as page:
                 sizes.append(_bitmap_size(page))
     return tuple(sizes)
@@ -250,6 +266,8 @@ def render_pages(
     policy: SamePagination,
     report: Report,
     diff_dir: Path | None,
+    *,
+    checkpoint: Callable[[], None] | None = None,
 ) -> RasterResult:
     ratios = []
     images = []
@@ -261,6 +279,8 @@ def render_pages(
             message = "PDF page count changed during comparison"
             raise ToolFailure(message)
         for index in range(len(snapshot.pages)):
+            if checkpoint is not None:
+                checkpoint()
             with closing(reference[index]) as left_page, closing(changed[index]) as right_page:
                 left_size, right_size = _bitmap_size(left_page), _bitmap_size(right_page)
                 if left_size != right_size:

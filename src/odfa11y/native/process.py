@@ -10,17 +10,24 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import IO
 
-from odfa11y.errors import Remedy, RemedyAction, ToolUnavailable
+from odfa11y.errors import Remedy, RemedyAction, ToolFailure, ToolUnavailable
 from odfa11y.tool_identity import ToolIdentity
 from odfa11y.tool_timeout import Timeout
+
+type Checkpoint = Callable[[], None]
 
 MAX_OUTPUT_BYTES = 64 * 1024
 READ_CHUNK_BYTES = 64 * 1024
 READER_JOIN_SECONDS = 3
+CLEANUP_SECONDS = 3
+TREE_KILL_SECONDS = 1
+WAIT_SLICE_SECONDS = 0.1
 _PRODUCT_VERSION = r"[0-9]{1,9}(?:\.[0-9]{1,9}){1,3}"
 _JAVA_VERSION = r"[0-9]+(?:\.[0-9]+)*(?:_[0-9]+)?(?:-[A-Za-z0-9]+)?(?:\+[0-9]+)?(?:-[\w.-]+)?"
 _VERSION_BANNERS = {
@@ -67,13 +74,15 @@ def run_bounded(
     timeout: float,
     max_output: int = MAX_OUTPUT_BYTES,
     env: Mapping[str, str] | None = None,
+    checkpoint: Checkpoint | None = None,
 ) -> ToolRun:
     """Run a program with a time limit and bounded output capture.
 
     Capture each stream's first ``max_output`` bytes; drain and discard the rest. Timeout
     or interruption kills the process tree where supported; ``subprocess.TimeoutExpired``
-    propagates after cleanup. Descendants holding pipes open get bounded cleanup grace,
-    then termination; descendants that escape the process group may remain running.
+    propagates after cleanup. With a cooperative checkpoint, the runner takes short
+    waits against one deadline. Descendants holding pipes open get a bounded reader
+    grace. An escaped descendant or blocked operating-system call can outlive it.
 
     Returns
     -------
@@ -82,6 +91,8 @@ def run_bounded(
     """
     timeout = Timeout(timeout)
     threads: list[threading.Thread] = []
+    if checkpoint is not None:
+        checkpoint()
     process = subprocess.Popen(  # noqa: S603  Arguments select a local tool without a shell.
         command,
         stdin=subprocess.DEVNULL,
@@ -92,25 +103,27 @@ def run_bounded(
         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
     )
     try:
+        if checkpoint is not None:
+            checkpoint()
         captured = [_Capture(process.stdout, max_output), _Capture(process.stderr, max_output)]
         for capture in captured:
             thread = threading.Thread(target=capture.drain, daemon=True)
             threads.append(thread)
             thread.start()
-        process.wait(timeout=timeout)
-        joined = _join(threads)
+        _wait(process, timeout, checkpoint)
+        joined = _join(threads, time.monotonic() + READER_JOIN_SECONDS, checkpoint)
         stdout_eof, stderr_eof = (stream.eof for stream in captured)
-        if not joined:
-            _kill_tree(process)  # a descendant still holds the pipes open
-            _join(threads)
-    except BaseException:
-        _kill_tree(process)
-        process.wait()
-        if _join(threads):
-            for stream in (process.stdout, process.stderr):
-                if stream is not None:
-                    stream.close()
+    except BaseException as stop:
+        try:
+            _cleanup(process, threads)
+        except ToolFailure as error:
+            # Teardown must not replace the initiating timeout, interruption, or refusal.
+            raise stop from error
         raise
+    if not joined:
+        _cleanup(process, threads)
+    if checkpoint is not None:
+        checkpoint()
     return ToolRun(
         process.returncode,
         bytes(captured[0]._head),
@@ -122,12 +135,54 @@ def run_bounded(
     )
 
 
-def _join(threads: list[threading.Thread]) -> bool:
-    deadline = time.monotonic() + READER_JOIN_SECONDS
+def _wait(process: subprocess.Popen[bytes], timeout: float, checkpoint: Checkpoint | None) -> None:
+    if checkpoint is None:
+        process.wait(timeout=timeout)
+        return
+    deadline = time.monotonic() + timeout
+    while True:
+        # A request already observed at this checkpoint takes precedence over the deadline.
+        checkpoint()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(process.args, timeout)
+        try:
+            process.wait(timeout=min(remaining, WAIT_SLICE_SECONDS))
+        except subprocess.TimeoutExpired:
+            continue
+        return
+
+
+def _join(
+    threads: list[threading.Thread], deadline: float, checkpoint: Checkpoint | None = None
+) -> bool:
     for thread in threads:
-        if thread.ident is not None:
-            thread.join(max(deadline - time.monotonic(), 0))
-    return not any(thread.is_alive() for thread in threads)
+        while thread.is_alive():
+            if checkpoint is not None:
+                checkpoint()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            thread.join(min(remaining, WAIT_SLICE_SECONDS) if checkpoint is not None else remaining)
+    return True
+
+
+def _cleanup(process: subprocess.Popen[bytes], threads: list[threading.Thread]) -> None:
+    deadline = time.monotonic() + CLEANUP_SECONDS
+    try:
+        try:
+            _kill_tree(process, deadline)
+        finally:
+            try:
+                process.wait(timeout=max(deadline - time.monotonic(), 0))
+            finally:
+                if _join(threads, deadline):
+                    for stream in (process.stdout, process.stderr):
+                        if stream is not None:
+                            stream.close()
+    except (OSError, subprocess.TimeoutExpired) as error:
+        message = "Native process cleanup did not complete."
+        raise ToolFailure(message) from error
 
 
 class _Capture:
@@ -157,22 +212,37 @@ class _Capture:
         return self._head.decode("utf-8", errors="replace")
 
 
-def _kill_tree(process: subprocess.Popen[bytes]) -> None:
+def _kill_tree(process: subprocess.Popen[bytes], deadline: float) -> None:
     if os.name == "nt":
-        subprocess.run(  # noqa: S603  Arguments select a local tool without a shell.
-            ["taskkill", "/T", "/F", "/PID", str(process.pid)],  # noqa: S607  System tool is resolved through PATH.
-            capture_output=True,
-            check=False,
-        )
-    else:
         try:
+            subprocess.run(  # noqa: S603  Arguments select a local tool without a shell.
+                ["taskkill", "/T", "/F", "/PID", str(process.pid)],  # noqa: S607  System tool is resolved through PATH.
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=max(0, min(deadline - time.monotonic(), TREE_KILL_SECONDS)),
+                check=False,
+            )
+        finally:
+            process.kill()
+    else:
+        with suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            return
-    process.kill()
+        process.kill()
 
 
-def find_executable(requested: str | Path | None, candidates: tuple[str, ...]) -> str:
+def bind_runner(
+    runner: Callable[..., ToolRun], checkpoint: Checkpoint | None
+) -> Callable[..., ToolRun]:
+    """Bind the shared runner without changing an ordinary call's argument shape."""
+    return runner if checkpoint is None else partial(runner, checkpoint=checkpoint)
+
+
+def find_executable(
+    requested: str | Path | None,
+    candidates: tuple[str, ...],
+    *,
+    checkpoint: Checkpoint | None = None,
+) -> str:
     """Resolve an explicit path or program name, or search the candidate names on PATH.
 
     Returns
@@ -185,6 +255,15 @@ def find_executable(requested: str | Path | None, candidates: tuple[str, ...]) -
     ToolUnavailable
         The requested executable, or every candidate, cannot be found.
     """
+    if checkpoint is not None:
+        checkpoint()
+    resolved = _find_executable(requested, candidates)
+    if checkpoint is not None:
+        checkpoint()
+    return resolved
+
+
+def _find_executable(requested: str | Path | None, candidates: tuple[str, ...]) -> str:
     if requested is not None:
         command = str(requested)
         if path := _explicit_path(requested):
@@ -229,6 +308,7 @@ def identify(
     timeout: float = Timeout.DEFAULT,
     runner: Callable[..., ToolRun] = run_bounded,
     env: Mapping[str, str] | None = None,
+    checkpoint: Checkpoint | None = None,
 ) -> ToolIdentity:
     """Ask an application for its version; failure yields ``unknown`` rather than an error.
 
@@ -240,7 +320,7 @@ def identify(
     pattern = _VERSION_BANNERS.get(name)
     if pattern is None:
         return ToolIdentity(name, "unknown")
-    completed = _version_probe([executable, *version_args], timeout, runner, env)
+    completed = _version_probe([executable, *version_args], timeout, runner, env, checkpoint)
     if completed is None:
         return ToolIdentity(name, "unknown")
     return _identified_version(name, pattern, completed.stdout, completed.stderr)
@@ -253,6 +333,7 @@ def identify_by_file_version(
     timeout: float = Timeout.DEFAULT,
     runner: Callable[..., ToolRun] = run_bounded,
     env: Mapping[str, str] | None = None,
+    checkpoint: Checkpoint | None = None,
 ) -> ToolIdentity:
     """Read an executable's product version from its file metadata, without running it.
 
@@ -270,7 +351,7 @@ def identify_by_file_version(
         "[Console]::WriteLine('ProductVersion: ' + $version)"
     )
     command = ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
-    completed = _version_probe(command, timeout, runner, env)
+    completed = _version_probe(command, timeout, runner, env, checkpoint)
     if completed is None:
         return ToolIdentity(name, "unknown")
     return _identified_version(name, _FILE_VERSION, completed.stdout)
@@ -281,11 +362,18 @@ def _version_probe(
     timeout: float,
     runner: Callable[..., ToolRun],
     env: Mapping[str, str] | None,
+    checkpoint: Checkpoint | None,
 ) -> ToolRun | None:
+    if runner is run_bounded:
+        runner = bind_runner(runner, checkpoint)
+    if checkpoint is not None:
+        checkpoint()
     try:
         completed = runner(command, timeout=Timeout(timeout), env=env)
     except OSError, subprocess.TimeoutExpired:
         return None
+    if checkpoint is not None:
+        checkpoint()
     if completed.returncode != 0 or completed.truncated or not completed.streams_drained:
         return None
     return completed
@@ -309,6 +397,7 @@ def identify_running_or_by_file(
     runner: Callable[..., ToolRun] = run_bounded,
     timeout: float = Timeout.DEFAULT,
     env: Mapping[str, str] | None = None,
+    checkpoint: Checkpoint | None = None,
 ) -> ToolIdentity:
     """Identify via runtime version, or Windows file metadata.
 
@@ -318,5 +407,15 @@ def identify_running_or_by_file(
         The reported version, or ``unknown`` on failure.
     """
     if sys.platform == "win32":
-        return identify_by_file_version(name, executable, runner=runner, timeout=timeout, env=env)
-    return identify(name, executable, version_args, timeout=timeout, runner=runner, env=env)
+        return identify_by_file_version(
+            name, executable, runner=runner, timeout=timeout, env=env, checkpoint=checkpoint
+        )
+    return identify(
+        name,
+        executable,
+        version_args,
+        timeout=timeout,
+        runner=runner,
+        env=env,
+        checkpoint=checkpoint,
+    )

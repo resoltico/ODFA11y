@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -87,16 +88,17 @@ def verified_run(
     *,
     binding: str,
     source_sha256: str | None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> VerifiedEvidence:
-    manifest, problems = inspect_bundle(directory, track_identity=True)
+    manifest, problems = inspect_bundle(directory, track_identity=True, checkpoint=checkpoint)
     if manifest is None or manifest.witness is None or problems:
         message = "An occupied batch item does not contain intact published evidence."
         raise OutputOccupied(message)
-    run = read_run(directory, manifest)
+    run = read_run(directory, manifest, checkpoint=checkpoint)
     if (
         run.batch_binding != binding
         or run.source_sha256 != source_sha256
-        or check_run_artifacts(directory, run, manifest)
+        or check_run_artifacts(directory, run, manifest, checkpoint=checkpoint)
         or not manifest.witness.unchanged(directory)
     ):
         message = "An occupied batch item does not match the journaled run."

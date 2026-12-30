@@ -120,7 +120,7 @@ def capture_source(
             os.close(descriptor)
 
 
-def source_digest(source: Path) -> str:
+def source_digest(source: Path, *, checkpoint: Callable[[], None] | None = None) -> str:
     """Hash regular source or evidence bytes incrementally."""
     if not source.is_file():
         message = "A digest source must be a readable regular file"
@@ -129,4 +129,6 @@ def source_digest(source: Path) -> str:
     with source.open("rb") as stream:
         while chunk := stream.read(COPY_CHUNK_BYTES):
             digest.update(chunk)
+            if checkpoint is not None:
+                checkpoint()
     return digest.hexdigest()

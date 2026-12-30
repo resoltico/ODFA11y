@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Plan application use case."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from difflib import unified_diff
 from pathlib import Path
@@ -52,13 +53,15 @@ class PlanResult:
         return record_dict(self)
 
 
-def _represent_plan(text: str, output: FileTarget | None, source: Path) -> ArtifactRepresentation:
+def _represent_plan(
+    text: str, output: FileTarget | None, source: Path, checkpoint: Callable[[], None] | None
+) -> ArtifactRepresentation:
     try:
         payload = text.encode("utf-8")
     except UnicodeError:
         failure = IoFailure("The plan representation could not be encoded as UTF-8.")
         return ArtifactRepresentation(TOML_MEDIA_TYPE, failure.as_record())
-    return deliver_artifact(payload, TOML_MEDIA_TYPE, output, (source,))
+    return deliver_artifact(payload, TOML_MEDIA_TYPE, output, (source,), checkpoint=checkpoint)
 
 
 @translate_io
@@ -67,14 +70,16 @@ def plan(
     *,
     include_all: bool = False,
     output: FileTarget | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> PlanResult:
     """Prepare source-bound questions and deliver a complete UTF-8 plan."""
     source = Path(source)
     if output is not None:
         output.check((source,))
-    report, template = prepare_plan(source, include_all=include_all)
+    report, template = prepare_plan(source, include_all=include_all, checkpoint=checkpoint)
     return PlanResult(
-        report, _represent_plan(template, output, source) if template is not None else None
+        report,
+        _represent_plan(template, output, source, checkpoint) if template is not None else None,
     )
 
 
@@ -98,15 +103,21 @@ class PlanCheck:
 
 
 @translate_io
-def check_plan(source: str | Path, review: Plan | str | Path) -> PlanCheck:
+def check_plan(
+    source: str | Path, review: Plan | str | Path, *, checkpoint: Callable[[], None] | None = None
+) -> PlanCheck:
     """Bind and compile the reviewed answers without applying any decision."""
     source = Path(source)
-    with capture_source(source) as captured:
+    with capture_source(source, checkpoint=checkpoint) as captured:
         document = OdfDocument.open(captured.path)
         require_remediable(document, source)
         if not isinstance(review, Plan):
-            review = load_plan(review, document=document, source_sha256=captured.digest)
-        decisions = compile_decisions(document, review, source_sha256=captured.digest)
+            review = load_plan(
+                review, document=document, source_sha256=captured.digest, checkpoint=checkpoint
+            )
+        decisions = compile_decisions(
+            document, review, source_sha256=captured.digest, checkpoint=checkpoint
+        )
         declined = sum(item.declined for item in review.unanswered)
         return PlanCheck(len(decisions), len(review.unanswered) - declined, declined)
 
@@ -129,12 +140,20 @@ class FormattedPlan:
 
 
 @translate_io
-def format_plan(path: str | Path, *, output: FileTarget | None = None) -> FormattedPlan:
+def format_plan(
+    path: str | Path,
+    *,
+    output: FileTarget | None = None,
+    checkpoint: Callable[[], None] | None = None,
+) -> FormattedPlan:
     """Render a parsed current-format plan canonically, without adding any answers."""
     path = Path(path)
     if output is not None:
         output.check((path,))
-    return FormattedPlan(_represent_plan(render_reviewed_plan(load_plan(path)), output, path))
+    reviewed = load_plan(path, checkpoint=checkpoint)
+    if checkpoint is not None:
+        checkpoint()
+    return FormattedPlan(_represent_plan(render_reviewed_plan(reviewed), output, path, checkpoint))
 
 
 def _answer_lines(plan: Plan) -> list[str]:
@@ -167,9 +186,14 @@ class PlanDiff:
 
 
 @translate_io
-def diff_plans(before: str | Path, after: str | Path) -> PlanDiff:
+def diff_plans(
+    before: str | Path, after: str | Path, *, checkpoint: Callable[[], None] | None = None
+) -> PlanDiff:
     """Compare explicit answers of two supported plans, including target bindings."""
-    left, right = load_plan(before), load_plan(after)
+    left = load_plan(before, checkpoint=checkpoint)
+    right = load_plan(after, checkpoint=checkpoint)
+    if checkpoint is not None:
+        checkpoint()
     return answer_delta(left, right)
 
 

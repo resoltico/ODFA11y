@@ -476,9 +476,16 @@ class SealedRunCleanupFailure(SealedRunOutputError):
 class SealedRunInterruption(KeyboardInterrupt):
     """The operation was interrupted after committing the primary evidence."""
 
-    def __init__(self, record: RunRecord, directory: str) -> None:
+    def __init__(
+        self,
+        record: RunRecord,
+        directory: str,
+        *,
+        requested_private_commit: CommitObservation = CommitObservation.UNKNOWN,
+    ) -> None:
         super().__init__("The command was interrupted after sealing evidence.")
         self.record = record
+        self.requested_private_commit = requested_private_commit
         self.outcome = RunInterrupted(directory, record.outcome_kind)
 
 

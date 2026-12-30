@@ -114,6 +114,7 @@ def publish_file(
     replace: bool = False,
     private: bool = False,
     recheck: Callable[[], None] | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> Path:
     destination = Path(destination)
     temporary = staging_sibling(destination)
@@ -137,6 +138,8 @@ def publish_file(
         if recheck is not None:
             recheck()
         require_file_destination(destination, replace=replace)
+        if checkpoint is not None:
+            checkpoint()
         try:
             _commit_file(temporary, destination, replace=replace)
             # The replacement or link is visible. Finish hidden-stage cleanup before
@@ -166,6 +169,7 @@ def publish_bytes(
     replace: bool = False,
     private: bool = False,
     recheck: Callable[[], None] | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> Path:
     """Commit a complete byte payload, refusing a short staging write."""
 
@@ -174,7 +178,14 @@ def publish_bytes(
             message = "Publication staging write was short."
             raise OSError(message)
 
-    return publish_file(destination, write, replace=replace, private=private, recheck=recheck)
+    return publish_file(
+        destination,
+        write,
+        replace=replace,
+        private=private,
+        recheck=recheck,
+        checkpoint=checkpoint,
+    )
 
 
 def _remove_stage(temporary: Path, original: os.stat_result) -> None:
@@ -253,7 +264,13 @@ def _rename_exclusive(staged: Path, destination: Path) -> None:
         raise OSError(code, os.strerror(code), staged, None, destination)
 
 
-def publish_directory(staged: Path, destination: Path, *, exclusive: bool = False) -> None:
+def publish_directory(
+    staged: Path,
+    destination: Path,
+    *,
+    exclusive: bool = False,
+    checkpoint: Callable[[], None] | None = None,
+) -> None:
     """Commit prepared directory contents, optionally requiring an absent destination."""
     check_destination = _require_absent_directory if exclusive else require_empty_directory
     try:
@@ -263,17 +280,13 @@ def publish_directory(staged: Path, destination: Path, *, exclusive: bool = Fals
             message = "Publication staging must be a directory without a symbolic-link leaf."
             raise IoFailure(message)
         _sync_directory(staged)
+        if checkpoint is not None:
+            checkpoint()
     except OSError as error:
         raise IoFailure.from_oserror(error) from error
     try:
         try:
-            if exclusive:
-                _rename_exclusive(staged, destination)
-            else:
-                if os.name == "nt":
-                    with suppress(FileNotFoundError):
-                        destination.rmdir()
-                staged.replace(destination)
+            _move_directory(staged, destination, exclusive=exclusive)
         except OSError as error:
             if _possible_collision(error):
                 check_destination(destination)
@@ -285,6 +298,16 @@ def publish_directory(staged: Path, destination: Path, *, exclusive: bool = Fals
         if _matches(destination, identity):
             raise PublicationInterruption(destination) from error
         raise
+
+
+def _move_directory(staged: Path, destination: Path, *, exclusive: bool) -> None:
+    if exclusive:
+        _rename_exclusive(staged, destination)
+    else:
+        if os.name == "nt":
+            with suppress(FileNotFoundError):
+                destination.rmdir()
+        staged.replace(destination)
 
 
 def _sync_directory(directory: Path) -> None:

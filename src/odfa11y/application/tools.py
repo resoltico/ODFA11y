@@ -3,6 +3,7 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
+lazy from collections.abc import Callable
 
 from odfa11y.application.native import NativeTools
 from odfa11y.budget import Budget
@@ -49,9 +50,9 @@ class Tools:
         locale: NativeLocale | None = None,
     ) -> ResolvedTools:
         """Resolve and identify only the tools required by the selected operation."""
-        operations = native_tools or NativeTools()
         active_budget = budget or Budget()
         active_budget.check_time()
+        operations = (native_tools or NativeTools()).bind(active_budget.checkpoint)
         locale = locale or NativeLocale.capture()
         office = None
         validator = None
@@ -82,10 +83,14 @@ class Tools:
         return ResolvedTools(Timeout(self.timeout), office, validator)
 
 
-def executable_digest(executable: str) -> str | None:
+def executable_digest(
+    executable: str, *, checkpoint: Callable[[], None] | None = None
+) -> str | None:
     """Identify observable launcher bytes, independently from its reported version."""
+    if checkpoint is not None:
+        checkpoint()
     try:
         path = Path(executable).resolve(strict=True)
-        return source_digest(path) if path.is_file() else None
+        return source_digest(path, checkpoint=checkpoint) if path.is_file() else None
     except OSError, PackageError:
         return None
