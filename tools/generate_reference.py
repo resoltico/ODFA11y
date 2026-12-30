@@ -421,6 +421,8 @@ def cli_reference() -> str:
         "Result and internal-failure frames report publication separately for each output role.",
         "Commit records visibility. Check the output receipt for durability details.",
         "Verify any committed or unknown output before retrying an internal failure.",
+        "Human and raw response failures report known publication facts on stderr when available.",
+        "Delivery failure can leave a partial response. Stdout is written at most once.",
         "Human audit and compare `--width` applies to results, usage and help once parsed.",
         "Overlong paths wrap for display. Machine payloads retain the original path.",
         "Values: 0 means a flag, 1 one value, + one or more, ? optional, * zero or more.",

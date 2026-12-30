@@ -214,27 +214,29 @@ def _compare(args) -> Response:
 
 def _finding_response(args, result: api.AuditResult | api.ComparisonResult) -> Response:
     artifact = result.representation
+    publications = (
+        result.publications
+        if isinstance(result, api.ComparisonResult)
+        else {
+            "sarif": artifact.commit_observation
+            if artifact
+            else api.CommitObservation.NOT_REQUESTED
+        }
+    )
     if args.sarif == "-":
         payload = artifact.payload if artifact is not None else None
         return Response(
             result.outcome_kind,
             diagnostic=lambda: _raw_report_diagnostic(result, has_payload=bool(payload)),
             raw=payload or b"",
+            publications=publications,
         )
     return Response(
         result.outcome_kind,
         result.as_dict,
         lambda: _render_findings(args, result),
         lambda: _findings_diagnostic(result, details=args.details),
-        publications=(
-            result.publications
-            if isinstance(result, api.ComparisonResult)
-            else {
-                "sarif": artifact.commit_observation
-                if artifact
-                else api.CommitObservation.NOT_REQUESTED
-            }
-        ),
+        publications=publications,
     )
 
 

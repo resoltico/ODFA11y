@@ -15,8 +15,8 @@ from jsonschema import ValidationError
 from wcwidth import wcswidth
 
 from odfa11y import publish
-from odfa11y.api import OutputReceipt
-from odfa11y.cli import main, transport
+from odfa11y.api import CommitObservation, OutcomeKind, OutputReceipt
+from odfa11y.cli import commands, main, transport
 from tests.fixtures.pdf import text_pdf
 from tests.fixtures.schema import assert_cli_schema, assert_discovery_schema
 from tests.fixtures.writer import make_minimal_odt
@@ -235,6 +235,93 @@ def test_interrupted_or_partial_machine_delivery_makes_no_second_write(
     assert len(writes) == 1
     assert json.loads(writes[0])["kind"] == "version"
     assert not capsys.readouterr().err
+
+
+def test_interrupted_human_preparation_reports_the_actual_file_commit(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    def interrupted_render(_receipt):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(commands, "_receipt_text", interrupted_render)
+    output = tmp_path / "guide.fodt"
+    assert main(["example", "copy", str(output)]) == 3
+    assert output.read_bytes().startswith(b"<?xml")
+    observed = capsys.readouterr()
+    assert not observed.out
+    assert "Response preparation interrupted." in observed.err
+    assert "Committed outputs: output." in observed.err
+    assert "Verify output state before retrying." in observed.err
+
+
+@pytest.mark.parametrize("raw", [False, True])
+@pytest.mark.parametrize("fault", ["short", "interrupt", "flush"])
+def test_failed_human_or_raw_delivery_never_retries_stdout(raw, fault, monkeypatch, capsys) -> None:
+    attempts = []
+    delivered = []
+
+    class BrokenOutput:
+        encoding = "utf-8"
+
+        def write(self, text: str) -> int:
+            attempts.append(text)
+            if fault == "flush":
+                delivered.append(text)
+                return len(text)
+            delivered.append(text[:3])
+            if fault == "interrupt":
+                raise KeyboardInterrupt
+            return 3
+
+        def flush(self) -> None:
+            message = "Synthetic stream close"
+            raise BrokenPipeError(message)
+
+    text = "one response"
+    response = transport.Response(
+        OutcomeKind.PASSED,
+        text=None if raw else lambda: text,
+        raw=text.encode("utf-8") if raw else None,
+        publications={
+            "output": CommitObservation.COMMITTED,
+            "other": CommitObservation.UNKNOWN,
+            "unused": CommitObservation.NOT_REQUESTED,
+        },
+    )
+    with monkeypatch.context() as environment:
+        environment.setattr(sys, "stdout", BrokenOutput())
+        assert response.write(machine=False, command="example copy") == 3
+    payload = text if raw else text + "\n"
+    assert attempts == [payload]
+    assert delivered == [payload if fault == "flush" else payload[:3]]
+    observed = capsys.readouterr()
+    assert not observed.out
+    assert "Response delivery failed." in observed.err
+    assert "Committed outputs: output." in observed.err
+    assert "Outputs with unknown commit state: other." in observed.err
+    assert "unused" not in observed.err
+    assert "Verify output state before retrying." in observed.err
+
+
+def test_response_diagnostic_is_best_effort_and_without_unobserved_output_advice(
+    capsys, monkeypatch
+) -> None:
+    def fail():
+        message = "Synthetic private render detail"
+        raise ValueError(message)
+
+    response = transport.Response(OutcomeKind.PASSED, text=fail)
+    assert response.write(machine=False, command="doctor") == 3
+    observed = capsys.readouterr()
+    assert not observed.out
+    assert observed.err == "Response preparation failed.\n"
+
+    def broken_stderr(*_args, **_kwargs):
+        raise transport.writer.OutputUnavailable
+
+    monkeypatch.setattr(transport.writer, "err", broken_stderr)
+    assert response.write(machine=False, command="doctor") == 3
+    assert capsys.readouterr() == ("", "")
 
 
 LEAVES = (
