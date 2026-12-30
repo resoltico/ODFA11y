@@ -385,6 +385,31 @@ def test_posix_progress_sends_only_the_remaining_bytes(blocking: bool, monkeypat
         os.close(read)
 
 
+@pytest.mark.parametrize("before", [False, True])
+def test_owned_synchronous_console_observes_cancellation_at_write_boundary(
+    before: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = transport.writer
+    cancel = CancelRequest()
+    bytes_sink = io.BytesIO()
+    with io.TextIOWrapper(bytes_sink) as console:
+        delivery = writer._Delivery((console,), cancel)
+        monkeypatch.setattr(writer, "os", SimpleNamespace(name="nt"))
+        if before:
+            cancel.request()
+
+        def send() -> None:
+            with writer._cancellable_file(delivery, console):
+                console.write("sent once")
+                console.flush()
+                cancel.request()
+
+        with pytest.raises(Cancelled):
+            send()
+        assert bytes_sink.getvalue() == (b"" if before else b"sent once")
+    assert cancel.observed
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows synchronous anonymous pipe I/O")
 @pytest.mark.parametrize("before_write", [False, True])
 def test_windows_pipe_cancellation_reaps_the_raw_worker(before_write: bool) -> None:
