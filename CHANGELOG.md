@@ -51,6 +51,7 @@
 ### Fixed
 
 - Continue document work when stderr is closed or terminal discovery for optional progress fails.
+- Preserve the host's SIGTERM handler throughout an embedded CLI call.
 - Preserve the committed evidence location if a later durability check or optional output fails, and refuse a competing destination without overwriting it.
 - Stop and reap a native tool when the command is interrupted during output-reader startup.
 - Resolve explicitly relative native executable paths before probing or running the tool.

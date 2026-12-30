@@ -14,7 +14,7 @@ lazy from multiprocessing.synchronize import Event
 
 import pytest
 
-from odfa11y.cli import main
+from odfa11y.cli import console_main
 from odfa11y.native import process
 from odfa11y.native.process import ToolRun, identify, run_bounded
 
@@ -295,10 +295,14 @@ def _native_command(
         return start
 
     patch.setattr(process.subprocess, "Popen", observe(process.subprocess.Popen))
+    arguments = (
+        ["export", source, output, "--soffice", tool]
+        if mode == "standalone"
+        else ["batch", "run", source, "--output-dir", output, "--soffice", tool]
+    )
+    patch.setattr(sys, "argv", ["odfa11y", *arguments])
     try:
-        if mode == "standalone":
-            sys.exit(main(["export", source, output, "--soffice", tool]))
-        sys.exit(main(["batch", "run", source, "--output-dir", output, "--soffice", tool]))
+        sys.exit(console_main())
     finally:
         patch.undo()
 
@@ -318,7 +322,7 @@ def test_interrupted_native_readiness_does_not_reenter_the_event_during_cleanup(
         assert announcements == 1, "cleanup must not reenter an interrupted readiness event"
         raise KeyboardInterrupt
 
-    def export(_arguments: list[str]) -> int:
+    def export() -> int:
         with pytest.raises(KeyboardInterrupt):
             run_bounded(
                 [
@@ -333,7 +337,7 @@ def test_interrupted_native_readiness_does_not_reenter_the_event_during_cleanup(
         return 3
 
     monkeypatch.setattr(ready, "set", interrupt_readiness)
-    monkeypatch.setattr(sys.modules[__name__], "main", export)
+    monkeypatch.setattr(sys.modules[__name__], "console_main", export)
     with pytest.raises(SystemExit) as stopped:
         _native_command(("source", "output"), PYTHON, str(marker), ready, "standalone")
     assert stopped.value.code == 3

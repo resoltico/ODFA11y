@@ -14,20 +14,17 @@ def _interrupt(_number, _frame) -> None:
 
 
 def main(argv: list[str] | None = None, *, native_tools: NativeTools | None = None) -> int:
-    return _run(argv, native_tools, process_owned=False)
+    """Run the CLI within the caller's stream and signal policy."""
+    return run_command(argv, native_tools=native_tools)
 
 
 def console_main() -> int:
-    """Use process-owned output for the console script and module entry point."""
-    return _run(None, None, process_owned=True)
-
-
-def _run(argv: list[str] | None, native_tools: NativeTools | None, *, process_owned: bool) -> int:
+    """Own process streams and translate SIGTERM for the standalone CLI."""
     if threading.current_thread() is not threading.main_thread():
-        return run_command(argv, native_tools=native_tools, process_owned=process_owned)
+        return run_command(process_owned=True)
     previous = signal.signal(signal.SIGTERM, _interrupt)
     try:
-        return run_command(argv, native_tools=native_tools, process_owned=process_owned)
+        return run_command(process_owned=True)
     finally:
         signal.signal(signal.SIGTERM, previous)
 
