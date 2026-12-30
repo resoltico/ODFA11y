@@ -68,13 +68,27 @@ def test_review_artifact_links_follow_admitted_roles_and_escape_components(tmp_p
     assert document.xpath('//*[@id="readiness"]/following-sibling::p[1]/text()') == [
         "Candidate audit did not pass its automated gate."
     ]
-    assert document.xpath('//*[@id="stage-validate-pdf"]/td/text()')[:2] == [
-        "Skipped",
-        "Unmeasured",
+    groups = document.xpath('//*[@id="stages"]/*[@role="group"]')
+    assert [group.get("id") for group in groups] == [
+        "stage-audit-source",
+        "stage-export-source",
+        "stage-remediate",
+        "stage-audit-remediated",
+        "stage-export-remediated",
+        "stage-audit-pdf",
+        "stage-validate-pdf",
+        "stage-fidelity",
     ]
-    assert document.xpath('//*[@id="stage-validate-pdf"]//bdi/text()') == [
+    for group in groups:
+        assert group.xpath("./h3/@id") == [group.get("aria-labelledby")]
+        assert group.get("tabindex") == "-1"
+        assert group.xpath("./dl/div/dt/text()") == ["Completion", "Gate", "Recorded detail"]
+    validator = groups[6]
+    assert validator.xpath("./dl/div/dd/text()") == ["Skipped", "Unmeasured"]
+    assert validator.xpath("./dl/div/dd/bdi/text()") == [
         "The selected profile does not require this stage."
     ]
+    assert not document.xpath('//*[@id="stages"]//table')
     machine = verify_evidence(bundle)
     assert machine.integrity == machine.run_format == machine.completeness == "passed"
     expected = {item.id for item in result.human_review}
@@ -211,11 +225,45 @@ def test_review_records_the_validator_gate_independently_of_completion(tmp_path,
     native = replace(native_fakes(), validate=lambda pdf, **_: validation_result(pdf, compliant))
     run(source, Plan.for_source(source), bundle, profile=Profile.PRODUCTION, native_tools=native)
     document = html.parse(str(bundle / "REVIEW.html"))
-    row = document.xpath('//*[@id="stage-validate-pdf"]/td')
+    row = document.xpath('//*[@id="stage-validate-pdf"]/dl/div/dd')
     assert [item.text for item in row[:2]] == ["Completed", "Accepted" if compliant else "Blocked"]
     assert ("PDF/UA conformance was not established" in row[2].text_content()) is not compliant
     assert document.xpath('//*[@id="artifacts"]//a[@href="verapdf.xml"]')
     assert document.xpath('//*[@id="artifacts"]//a[@href="remediated.pdf"]')
+
+
+@pytest.mark.parametrize(
+    ("title", "state", "position"),
+    [("", "blocked", 2), ("Synthetic review title", "incomplete", 1)],
+)
+def test_reference_checklist_retains_warning_id_without_inviting_review(
+    tmp_path, title, state, position
+) -> None:
+    source = make_minimal_odt(
+        tmp_path / "source.odt", title=title, features={"with_plain_email": True}
+    )
+    bundle = tmp_path / "bundle"
+    run(source, Plan.for_source(source), bundle, profile=Profile.SOURCE)
+    verified = verify_evidence(bundle)
+    identifier = f"audit-remediated.{position}.LINK001"
+    assert verified.recorded_readiness is not None
+    assert verified.recorded_readiness.state == state
+    assert verified.required_advisories == (identifier,)
+    document = html.parse(str(bundle / "REVIEW.html"))
+    assert document.xpath('//*[@id="checklist-heading"]/text()') == ["Checklist reference"]
+    assert "Warning occurrences for reference: 1." in document.xpath(
+        'string(//*[@id="checklist"]/p[1])'
+    )
+    row = document.xpath(f'//*[@id="checklist"]//li[@id="{identifier}"]')
+    (row,) = row
+    assert row.xpath("./small/code/text()") == [identifier]
+    assert row.xpath("./strong/text()") == ["Warning occurrence for reference"]
+    assert row.xpath("./a/@href") == [f"#finding-{identifier}"]
+    assert document.xpath(f'//*[@id="finding-{identifier}"]//a[@href="#{identifier}"]/text()') == [
+        f"Warning reference at position {position}"
+    ]
+    assert "Required warning exception" not in document.getroot().text_content()
+    assert "Explain the rationale" not in row.text_content()
 
 
 def test_mismatched_trace_is_blocking_and_inconsistent_ledgers_are_refused(

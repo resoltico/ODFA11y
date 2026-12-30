@@ -75,6 +75,7 @@ the sample shown by veraPDF.
 A stage executes when its declared inputs exist. Candidate findings do not block its PDF
 export; validator failure does not block fidelity. A source audit that cannot establish
 readability supplies no remediation/export input. A refused candidate is never exported.
+In the offline report, each stage heading groups its completion, gate and recorded detail.
 
 ## Verification and distribution
 
@@ -165,6 +166,9 @@ structured kind/family. Captured identity is recorded separately as `source_name
 Open the candidate PDF using the reader and assistive technology combination you
 are evaluating. The offline `REVIEW.html` shows the recorded readiness, inventory and
 work for reviewers. A blocked run shows its blocker before the reference checklist.
+When detached review cannot start, the reference checklist keeps the question and warning
+occurrence IDs visible. Those warning rows become required exceptions only for a review-ready
+bundle.
 The page is sealed for that run. Use `evidence verify` for current file
 integrity, review binding and distribution disposition.
 
