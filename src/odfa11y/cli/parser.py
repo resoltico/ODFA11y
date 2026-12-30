@@ -302,9 +302,15 @@ def build_parser() -> TerminalParser:
     )
     _tools(p)
     _verapdf(p)
-    p = _command(sub, "config", "Show effective workflow settings.", "odfa11y config show")
-    p.add_argument(
-        "operation", choices=("show",), help="Inspect resolved options and their origins."
+    p = _command(sub, "config", "Inspect workflow configuration.", "odfa11y config show")
+    settings = p.add_subparsers(
+        dest="config_command", required=True, help="Select a configuration operation."
+    )
+    p = _command(
+        settings,
+        "show",
+        "Show effective workflow settings and their origins.",
+        "odfa11y config show --profile source",
     )
     _workflow_settings(p)
 

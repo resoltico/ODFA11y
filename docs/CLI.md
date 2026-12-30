@@ -288,13 +288,21 @@ Measure native tool identities and scoped capability experiments.
 
 ## config
 
-Show effective workflow settings.
+Inspect workflow configuration.
 
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
 | `-h, --help` | 0 | no |  | Show this help and exit. |
 | `--version` | 0 | no |  | Show version and CLI contract. |
-| `operation` | 1 | yes | choices: show | Inspect resolved options and their origins. |
+
+### config show
+
+Show effective workflow settings and their origins.
+
+| Argument | Values | Required | Default / choices | Help |
+| --- | --- | --- | --- | --- |
+| `-h, --help` | 0 | no |  | Show this help and exit. |
+| `--version` | 0 | no |  | Show version and CLI contract. |
 | `--config` | 1 | no |  | Read a named workflow TOML file. |
 | `--profile` | 1 | no | choices: source, pdf, production | Workflow depth (default: pdf). source — Inspect and remediate the OpenDocument source without native export. pdf — Inspect source, native PDF export and fidelity without requiring veraPDF. production — Include independent PDF validation for publication evidence. |
 | `--warning-policy` | 1 | no | choices: review, strict | Advisory warning treatment. |

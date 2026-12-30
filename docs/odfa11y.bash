@@ -29,9 +29,11 @@ _odfa11y_complete() {
       "evidence:finalize-review") scope="evidence finalize-review" ;;
       "evidence:prepare-attachment") scope="evidence prepare-attachment" ;;
       "example:copy") scope="example copy" ;;
+      "config:show") scope="config show" ;;
       "plan:"*) return ;;
       "evidence:"*) return ;;
       "example:"*) return ;;
+      "config:"*) return ;;
       :*) return ;;
     esac
   done
@@ -56,7 +58,8 @@ _odfa11y_complete() {
     "example") words="copy -h --help --version" ;;
     "example copy") words="-h --help --version" ;;
     "doctor") words="-h --help --version --soffice --timeout --verapdf" ;;
-    "config") words="-h --help --version --config --profile --warning-policy --pdf-target --quiet --wall-time --evidence-bytes --soffice --verapdf --timeout" ;;
+    "config") words="show -h --help --version" ;;
+    "config show") words="-h --help --version --config --profile --warning-policy --pdf-target --quiet --wall-time --evidence-bytes --soffice --verapdf --timeout" ;;
     "explain") words="-h --help --version" ;;
   esac
   [ "$COMP_CWORD" = 1 ] && words="$words --json"

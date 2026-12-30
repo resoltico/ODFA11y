@@ -40,6 +40,9 @@ def test_stale_interface_reference_is_rejected(
         (["--json", "evidence", "prepare-r"], "prepare-review"),
         (["evidence", "verify", "--external"], "--external-validator"),
         (["evidence", "unsupported", ""], ""),
+        (["--json", "config", "s"], "show"),
+        (["config", "show", "--prof"], "--profile"),
+        (["config", "unsupported", "--prof"], ""),
         (["audit", "--", "--j"], ""),
     ],
 )

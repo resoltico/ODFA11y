@@ -120,8 +120,6 @@ def _scope(prog: str) -> str | None:
 
 def _command_name(args: argparse.Namespace) -> str:
     child = getattr(args, args.command + "_command", None)
-    if args.command == "config":
-        child = args.operation
     if args.command == "batch":
         child = "preview" if args.dry_run else "generate-plans" if args.generate_plans else None
     return f"{args.command} {child}" if child else args.command
