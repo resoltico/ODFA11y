@@ -1,51 +1,145 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Isolate blocking writes to inherited POSIX pipes, sockets and terminals."""
 
+import os
+import socket
 import subprocess
+import sys
+from array import array
 from collections.abc import Buffer, Callable
-from contextlib import suppress
+from contextlib import ExitStack, suppress
+from pathlib import Path
+from time import monotonic
+
+from .posix_output_worker import ACK, LENGTH_BYTES, READY, WRITE_REQUEST
 
 _WAIT_SECONDS = 0.05
+_EXIT_SECONDS = 0.15
 _REAP_SECONDS = 1.0
+_START_SECONDS = 5.0
+_WORKER = Path(__file__).with_name("posix_output_worker.py")
 
 
-def write_blocking(descriptor: int, data: Buffer, check: Callable[[], None]) -> int:
-    """Deliver one byte sequence through an owned, separately reapable child."""
-    # Do not toggle O_NONBLOCK on the inherited sink. The child alone can block
-    # there. communicate() writes to a private, single-writer pipe using a
-    # readiness check and at most PIPE_BUF bytes per write.
-    payload = bytes(data)
-    check()
-    child = subprocess.Popen(
-        ["/bin/cat"],
-        stdin=subprocess.PIPE,
-        bufsize=0,
-        stdout=descriptor,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    try:
-        submitted = False
-        while True:
+def _retry[R](operation: Callable[[], R], check: Callable[[], None]) -> R:
+    while True:
+        check()
+        try:
+            return operation()
+        except TimeoutError:
+            continue
+
+
+class _Worker:
+    def __init__(self) -> None:
+        with ExitStack() as preparing:
+            channel, worker_channel = socket.socketpair()
+            preparing.callback(channel.close)
+            preparing.callback(worker_channel.close)
+            watch, lifetime = os.pipe()
+            preparing.callback(os.close, watch)
+            preparing.callback(os.close, lifetime)
+            channel.settimeout(_WAIT_SECONDS)
+            child = subprocess.Popen(  # noqa: S603 Fixed interpreter and packaged worker.
+                [
+                    sys.executable,
+                    "-I",
+                    "-S",
+                    str(_WORKER),
+                    str(worker_channel.fileno()),
+                    str(watch),
+                    str(os.getpid()),
+                ],
+                pass_fds=(worker_channel.fileno(), watch),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            preparing.pop_all()
+        worker_channel.close()
+        os.close(watch)
+        self.channel = channel
+        self.lifetime = lifetime
+        self.child = child
+
+    def _expect(self, marker: bytes, check: Callable[[], None]) -> None:
+        if _retry(lambda: self.channel.recv(1), check) != marker:
+            message = "The standalone output worker did not confirm delivery."
+            raise OSError(message)
+
+    def ready(self, check: Callable[[], None]) -> None:
+        deadline = monotonic() + _START_SECONDS
+
+        def within_startup() -> None:
             check()
-            try:
-                child.communicate(None if submitted else payload, timeout=_WAIT_SECONDS)
-            except subprocess.TimeoutExpired:
-                submitted = True
-                continue
-            check()
-            if child.returncode != 0:
-                message = "The standalone output writer did not finish delivering bytes."
+            if monotonic() >= deadline:
+                message = "The standalone output worker did not become ready."
                 raise OSError(message)
-            return len(payload)
-    finally:
-        if child.poll() is None:
+
+        self._expect(READY, within_startup)
+
+    def write(self, descriptor: int, data: Buffer, check: Callable[[], None]) -> int:
+        body = memoryview(data).cast("B")
+        # Transfer only the destination for this write. A saved worker never
+        # keeps a second copy of either process output open between writes.
+        rights = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array("i", [descriptor]))]
+        if _retry(lambda: self.channel.sendmsg([WRITE_REQUEST], rights), check) != 1:
+            message = "The standalone output worker did not accept the destination."
+            raise OSError(message)
+        self._send(memoryview(body.nbytes.to_bytes(LENGTH_BYTES, "big")), check)
+        self._send(body, check)
+        self._expect(ACK, check)
+        check()
+        return body.nbytes
+
+    def _send(self, data: memoryview, check: Callable[[], None]) -> None:
+        offset = 0
+        while offset < data.nbytes:
+            part = data[offset:]
+            sent = _retry(lambda part=part: self.channel.send(part), check)
+            if sent == 0:
+                message = "The standalone output worker stopped accepting bytes."
+                raise OSError(message)
+            offset += sent
+
+    def close(self) -> None:
+        # Either EOF tells an idle worker to stop. The independent lifetime
+        # channel can also stop one currently blocked in a destination write.
+        self.channel.close()
+        os.close(self.lifetime)
+        try:
+            self.child.wait(timeout=_EXIT_SECONDS)
+        except subprocess.TimeoutExpired:
             with suppress(ProcessLookupError):
-                child.kill()
+                self.child.kill()
             try:
-                child.wait(timeout=_REAP_SECONDS)
+                self.child.wait(timeout=_REAP_SECONDS)
             except subprocess.TimeoutExpired as error:
-                message = "The standalone output writer could not be reaped."
+                message = "The standalone output worker could not be reaped."
                 raise OSError(message) from error
-        if child.stdin is not None:
-            child.stdin.close()
+
+
+class OutputWriter:
+    """Lazily reuse a worker until delivery fails or the invocation ends."""
+
+    def __init__(self) -> None:
+        self._worker: _Worker | None = None
+
+    def write(self, descriptor: int, data: Buffer, check: Callable[[], None]) -> int:
+        check()
+        try:
+            if self._worker is None:
+                self._worker = _Worker()
+                self._worker.ready(check)
+            return self._worker.write(descriptor, data, check)
+        except BaseException as stop:
+            try:
+                self.close()
+            except OSError as cleanup:
+                raise stop from cleanup
+            raise
+
+    def close(self) -> None:
+        worker, self._worker = self._worker, None
+        if worker is not None:
+            worker.close()

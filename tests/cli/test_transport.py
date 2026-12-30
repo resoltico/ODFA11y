@@ -172,13 +172,15 @@ if prepare:
     assert os.read(gate, 1) == b'x'
 else:
     from odfa11y.cli import posix_output
-    popen = subprocess.Popen
-    def observed_writer(*args, **kwargs):
-        process = popen(*args, **kwargs)
-        if kwargs["stdout"] == 1:
+    expect = posix_output._Worker._expect
+    marked = False
+    def observed_writer(worker, marker, check):
+        global marked
+        if marker == b'K' and not marked:
+            marked = True
             os.write(ready, b'ready')
-        return process
-    posix_output.subprocess.Popen = observed_writer
+        return expect(worker, marker, check)
+    posix_output._Worker._expect = observed_writer
 with writer.delivery(process_owned=True, cancel=cancel):
     response = transport.Response(api.OutcomeKind.PASSED, lambda: {},
                                   publications={'output': api.CommitObservation.COMMITTED})
@@ -251,14 +253,13 @@ import subprocess
 import sys
 from odfa11y.cli import console_main, posix_output
 
-popen = subprocess.Popen
+expect = posix_output._Worker._expect
 ready = int(sys.argv[1])
-def observe(*args, **kwargs):
-    child = popen(*args, **kwargs)
-    if kwargs.get("stdout") == 1:
+def observe(worker, marker, check):
+    if marker == b"K":
         os.write(ready, b"!")
-    return child
-posix_output.subprocess.Popen = observe
+    return expect(worker, marker, check)
+posix_output._Worker._expect = observe
 del sys.argv[1:]
 sys.argv += ["--json", "--version"]
 raise SystemExit(console_main())
@@ -328,6 +329,98 @@ raise SystemExit(console_main())
             os.close(fd)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX parent death and pipe EOF")
+def test_force_killed_cli_releases_full_pipe_before_reader_drains() -> None:
+    script = """
+import os
+import sys
+from odfa11y.cli import console_main, posix_output
+
+ready = int(sys.argv[1])
+expect = posix_output._Worker._expect
+def observe(worker, marker, check):
+    if marker == b"K":
+        os.write(ready, str(worker.child.pid).encode())
+    return expect(worker, marker, check)
+posix_output._Worker._expect = observe
+sys.argv = ["odfa11y", "--json", "--version"]
+raise SystemExit(console_main())
+"""
+    read, write = os.pipe()
+    watched, ready = os.pipe()
+    output_polls = select.poll()
+    output_polls.register(read, select.POLLHUP)
+    owner = None
+    helper_pid = None
+    filled = 0
+    try:
+        os.set_blocking(write, False)
+        with suppress(BlockingIOError):
+            while True:
+                filled += os.write(write, b"x" * 4096)
+        os.set_blocking(write, True)
+        owner = subprocess.Popen(  # noqa: S603 Fixed interpreter and synthetic test arguments.
+            [sys.executable, "-c", script, str(ready)],
+            stdout=write,
+            pass_fds=(ready,),
+        )
+        os.close(write)
+        write = None
+        assert select.select([watched], [], [], 10)[0]
+        helper_pid = int(os.read(watched, 32))
+        assert not output_polls.poll(100)
+        assert owner.poll() is None
+        owner.kill()
+        assert owner.wait(timeout=5) == -signal.SIGKILL
+
+        # POLLHUP while the buffer is still full proves that no output
+        # descriptor remains open. Reading only afterward forbids late bytes.
+        assert output_polls.poll(3000) == [(read, select.POLLHUP)]
+        helper_pid = None
+        with io.FileIO(read, "rb", closefd=False) as sink:
+            assert sink.readall() == b"x" * filled
+    finally:
+        if owner is not None and owner.poll() is None:
+            owner.kill()
+            owner.wait(timeout=5)
+        if helper_pid is not None and not output_polls.poll(0):
+            with suppress(ProcessLookupError):
+                os.kill(helper_pid, signal.SIGKILL)
+        for fd in (read, write, watched, ready):
+            if fd is not None:
+                os.close(fd)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX worker restart and descriptor passing")
+def test_posix_output_worker_reuses_one_child_across_destinations() -> None:
+    from odfa11y.cli import posix_output  # noqa: PLC0415 POSIX-only worker dependency.
+
+    reader, first = os.pipe()
+    second_reader, second = os.pipe()
+    writer = posix_output.OutputWriter()
+    check = CancelRequest().check
+    try:
+        assert writer.write(first, b"one", check) == 3
+        worker = writer._worker
+        assert worker is not None
+        assert writer.write(second, b"two", check) == 3
+        assert writer.write(first, b"three", check) == 5
+        assert writer._worker is worker
+        os.close(first)
+        first = None
+        polls = select.poll()
+        polls.register(reader, select.POLLHUP)
+        assert polls.poll(1000) == [(reader, select.POLLHUP)]
+        with io.FileIO(reader, "rb", closefd=False) as sink:
+            assert sink.readall() == b"onethree"
+        assert os.read(second_reader, 3) == b"two"
+    finally:
+        writer.close()
+        for fd in (reader, first, second_reader, second):
+            if fd is not None:
+                os.close(fd)
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX timer inherited through exec")
 @pytest.mark.parametrize("publication", [False, True])
 def test_standalone_delivery_with_an_inherited_alarm(tmp_path, publication: bool) -> None:
@@ -376,7 +469,13 @@ def test_posix_progress_sends_only_the_remaining_bytes(blocking: bool, monkeypat
         monkeypatch.setattr(writer, "_raw_write", short_first)
         with io.FileIO(write, "wb", closefd=False) as raw:
             delivery = writer._Delivery((), CancelRequest())
-            assert writer._write_progress_bytes(delivery, raw, raw.write, payload) == len(payload)
+            try:
+                assert writer._write_progress_bytes(delivery, raw, raw.write, payload) == len(
+                    payload
+                )
+            finally:
+                if delivery.posix_writer is not None:
+                    delivery.posix_writer.close()
         assert requested == [payload, payload[3:]]
         assert os.read(read, len(payload)) == payload
         assert os.get_blocking(write) is blocking
