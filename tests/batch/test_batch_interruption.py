@@ -13,7 +13,7 @@ lazy from pathlib import Path
 
 import pytest
 
-from odfa11y.cli import main
+from odfa11y.cli import console_main, main
 from odfa11y.evidence import check_bundle
 from odfa11y.status import Profile
 from tests.batch.test_batch import write_batch_file
@@ -38,7 +38,12 @@ def _blocked_batch(manifest: str, output: str, ready: Event) -> None:
 
     patch = pytest.MonkeyPatch()
     patch.setattr(runner, "load_plan", block_second)
-    sys.exit(main(["batch", "run", manifest, "--output-dir", output, "--profile", "source"]))
+    patch.setattr(
+        sys,
+        "argv",
+        ["odfa11y", "batch", "run", manifest, "--output-dir", output, "--profile", "source"],
+    )
+    sys.exit(console_main())
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows terminate forcibly kills the process")
