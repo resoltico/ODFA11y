@@ -6,6 +6,7 @@ import importlib
 import multiprocessing
 import os
 import sys
+lazy from multiprocessing.synchronize import Event
 lazy from pathlib import Path
 
 import pytest
@@ -70,7 +71,8 @@ def test_growth_after_descriptor_size_check_is_bounded(
     assert not list(tmp_path.glob(".odfa11y-source-*"))
 
 
-def _pipeline(source: str, output: str) -> None:
+def _pipeline(source: str, output: str, ready: Event) -> None:
+    ready.set()
     try:
         result = execute(source, reviewed_plan(source), output, RunSettings(profile=Profile.SOURCE))
     except PackageError as error:
@@ -85,9 +87,11 @@ def test_fifo_pipeline_refuses_without_waiting_for_a_writer(tmp_path: Path) -> N
     os.mkfifo(source)
     context = multiprocessing.get_context("spawn")
     output = tmp_path / "evidence"
-    child = context.Process(target=_pipeline, args=(str(source), str(output)))
+    ready = context.Event()
+    child = context.Process(target=_pipeline, args=(str(source), str(output), ready))
     child.start()
     try:
+        assert ready.wait(30), "pipeline child did not initialize"
         child.join(3)
         assert not child.is_alive(), "nonregular source open blocked"
         assert child.exitcode == 2
