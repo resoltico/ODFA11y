@@ -54,7 +54,7 @@ audit = [
 ]
 
 [project.scripts]
-odfa11y = "odfa11y.cli:main"
+odfa11y = "odfa11y.cli:console_main"
 
 [project.urls]
 "Changelog" = "https://github.com/resoltico/ODFA11y/blob/main/CHANGELOG.md"

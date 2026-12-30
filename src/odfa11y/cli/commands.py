@@ -25,20 +25,26 @@ from .transport import (
     Publications,
     Response,
     envelope,
+    human_notice,
     internal_error,
     invocation_error,
     result_facts,
-    write_human,
     write_version,
 )
 
 
-def main(argv: list[str] | None = None, *, native_tools: api.NativeTools | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    native_tools: api.NativeTools | None = None,
+    process_owned: bool = False,
+) -> int:
     supplied = sys.argv[1:] if argv is None else argv
-    try:
-        return _dispatch(supplied, native_tools)
-    except writer.OutputUnavailable, KeyboardInterrupt:
-        return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
+    with writer.delivery(process_owned=process_owned):
+        try:
+            return _dispatch(supplied, native_tools)
+        except writer.OutputUnavailable, KeyboardInterrupt:
+            return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
 
 
 def _dispatch(supplied, native_tools) -> int:
@@ -46,8 +52,9 @@ def _dispatch(supplied, native_tools) -> int:
     command = None
     width = None
     if not supplied:
-        write_human(build_parser().format_help(), stderr=True)
-        return command_exit(api.OutcomeKind.USAGE_ERROR)
+        return human_notice(
+            api.OutcomeKind.USAGE_ERROR, lambda: build_parser().format_help(), stderr=True
+        )
     try:
         args = _parse(supplied, machine=machine)
         args.native_tools = native_tools
@@ -64,7 +71,7 @@ def _dispatch(supplied, native_tools) -> int:
             api.InvalidOption(error.message),
             machine=machine,
             command=error.parser.scope,
-            usage=error.parser.format_usage(),
+            usage=error.parser.format_usage,
             width=error.width,
         )
     except KeyboardInterrupt:
@@ -108,7 +115,9 @@ def _display(request: DisplayRequest, *, machine: bool) -> int:
         if not write_version():
             return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
     elif request.version:
-        writer.out(f"odfa11y {api.__version__} ({CLI_CONTRACT})")
+        return human_notice(
+            api.OutcomeKind.PASSED, lambda: f"odfa11y {api.__version__} ({CLI_CONTRACT})"
+        )
     elif machine:
         parser = request.parser
         if not envelope(
@@ -118,7 +127,7 @@ def _display(request: DisplayRequest, *, machine: bool) -> int:
         ):
             return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
     else:
-        write_human(request.parser.format_help(), request.width)
+        return human_notice(api.OutcomeKind.PASSED, request.parser.format_help, width=request.width)
     return 0
 
 

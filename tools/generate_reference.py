@@ -423,6 +423,8 @@ def cli_reference() -> str:
         "Verify any committed or unknown output before retrying an internal failure.",
         "Human and raw response failures report known publication facts on stderr when available.",
         "Delivery failure can leave a partial response. Stdout is written at most once.",
+        "Help and refusal text can fall back to plain text if layout fails.",
+        "A diagnostic layout failure can use plain stderr while ready raw stdout is delivered.",
         "Human audit and compare `--width` applies to results, usage and help once parsed.",
         "Overlong paths wrap for display. Machine payloads retain the original path.",
         "Values: 0 means a flag, 1 one value, + one or more, ? optional, * zero or more.",
