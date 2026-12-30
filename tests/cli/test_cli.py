@@ -5,6 +5,7 @@ lazy from pathlib import Path
 
 import pytest
 
+from odfa11y.api import NativeTools, ToolUnavailable
 from odfa11y.cli import main
 from odfa11y.rules import registry as rules
 from tests.fixtures.pdf import tagged_writer, text_pdf
@@ -291,12 +292,21 @@ def test_pipeline_command_without_libreoffice_fails_with_evidence_and_exit_3(
 
 
 def test_verapdf_flag_does_not_swallow_the_next_argument(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("PATH", "")
+    def unavailable(_requested: str | Path | None) -> str:
+        message = "veraPDF is unavailable."
+        raise ToolUnavailable(message)
+
     pdf = tmp_path / "t.pdf"
     tagged_writer().write(pdf)
-    assert main(["--json", "audit", "--pdf-target", "ua1", str(pdf)]) == 3
+    assert (
+        main(
+            ["--json", "audit", "--pdf-target", "ua1", str(pdf)],
+            native_tools=NativeTools(validator=unavailable),
+        )
+        == 3
+    )
     payload = assert_cli_schema(capsys.readouterr().out)
     assert payload["kind"] == "result"
     assert payload["payload"]["inputs"][0]["failure"]["code"] == "tool-unavailable"
