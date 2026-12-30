@@ -1,19 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Append terminal-only progress without contaminating machine output."""
 
-import sys
-
 lazy from odfa11y.api import ProgressEvent, ProgressObserver
 
 from .text import display_text, terminal_text
-from .writer import OutputUnavailable, progress
+from .writer import OutputUnavailable, progress, progress_terminal
 
 
 def progress_callback(output_format: str, *, width: int | None = None) -> ProgressObserver | None:
     """Create a plain stderr observer for text commands with an interactive terminal.
 
-    A closed or failing progress stream disables only progress. Callbacks must not
-    raise other exceptions: programming failures and interruption remain visible.
+    A closed or failing progress stream disables only progress. Programming
+    failures and interruption remain visible.
 
     Returns
     -------
@@ -21,8 +19,7 @@ def progress_callback(output_format: str, *, width: int | None = None) -> Progre
         A typed progress-event observer, or None for redirected stderr and machine output.
 
     """
-    stream = sys.stderr
-    if output_format != "text" or stream is None or not stream.isatty():
+    if output_format != "text" or (stream := progress_terminal()) is None:
         return None
     enabled = True
 
