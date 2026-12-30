@@ -4,7 +4,7 @@ Generated from the CLI parser and core outcome vocabulary.
 Use `odfa11y COMMAND --help` for executable examples.
 Only the first token may select `--json`. Use `--` before literal option-like paths.
 Machine stdout is one UTF-8 envelope. A closed or failed stream can prevent delivery.
-Human audit and compare `--width` applies to the complete text response.
+Human audit and compare `--width` applies to results, usage and help once parsed.
 Overlong paths wrap for display. Machine payloads retain the original path.
 Values: 0 means a flag, 1 one value, + one or more, ? optional, * zero or more.
 

@@ -33,10 +33,11 @@ HELP = {
 class ArgumentFailure(SystemExit):
     """Retain the selected parser until the boundary chooses an error representation."""
 
-    def __init__(self, parser: TerminalParser, message: str) -> None:
+    def __init__(self, parser: TerminalParser, message: str, *, width: int | None = None) -> None:
         super().__init__(command_exit(OutcomeKind.USAGE_ERROR))
         self.parser = parser
         self.message = message
+        self.width = width
 
 
 class TerminalParser(argparse.ArgumentParser):
@@ -47,10 +48,28 @@ class TerminalParser(argparse.ArgumentParser):
         kwargs.setdefault("add_help", False)
         super().__init__(*args, **kwargs)
 
+    def parse_args(self, args=None, namespace=None):
+        parsed, remaining = self.parse_known_args(args, namespace)
+        selected = parsed._selected_parser
+        del parsed._selected_parser
+        if remaining:
+            message = "unrecognized arguments: " + " ".join(remaining)
+            raise ArgumentFailure(selected, message, width=getattr(parsed, "width", None))
+        return parsed
+
     def parse_known_args(self, args=None, namespace=None):
-        parsed, remaining = super().parse_known_args(args, namespace)
-        if self._batch_execution_options and not remaining:
-            _select_batch_mode(self, parsed, self._batch_execution_options)
+        # argparse creates and merges a separate namespace for each subparser.
+        # Let that merge carry the deepest selected parser back to parse_args.
+        current = argparse.Namespace() if namespace is None else namespace
+        current._selected_parser = self
+        try:
+            parsed, remaining = super().parse_known_args(args, current)
+            if self._batch_execution_options and not remaining:
+                _select_batch_mode(self, parsed, self._batch_execution_options)
+        except ArgumentFailure as error:
+            if error.parser is self:
+                error.width = getattr(current, "width", None)
+            raise
         return parsed, remaining
 
     def error(self, message: str) -> Never:
@@ -58,14 +77,17 @@ class TerminalParser(argparse.ArgumentParser):
 
 
 class DisplayRequest(Exception):
-    def __init__(self, parser: TerminalParser, *, version: bool = False) -> None:
+    def __init__(self, parser: TerminalParser, *, version: bool, width: int | None) -> None:
         self.parser = parser
         self.version = version
+        self.width = width
 
 
 class _Show(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None) -> Never:
-        raise DisplayRequest(parser, version=option_string == "--version")
+        raise DisplayRequest(
+            parser, version=option_string == "--version", width=getattr(namespace, "width", None)
+        )
 
 
 CLI_CONTRACT = "odfa11y-cli/1"
