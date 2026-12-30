@@ -31,6 +31,7 @@
 
 ### Changes
 
+- Stop standalone commands at cooperative work and delivery checkpoints. Keep committed evidence visible and allow matching batches to resume unfinished work.
 - Retain validated SARIF or JSON through the reusable audit workflow. Pin a matching image digest and workflow commit to use the current CLI contract.
 - Seal a typed run ledger with declared artifact roles and guard observations for applied, unchanged, unanswered and declined decisions. Derive command and review results from that ledger.
 - Read sealed evidence and optional private validator output failures separately. The CLI reports a committed bundle even when the private write fails.
