@@ -3,6 +3,7 @@
 
 import os
 import select
+import stat
 import subprocess
 import sys
 from dataclasses import replace
@@ -59,7 +60,9 @@ raise SystemExit(main())
 def test_fifo_refuses_before_deadline(tmp_path: Path, operand: str) -> None:
     if sys.platform == "win32":
         pytest.skip("POSIX FIFO; Windows file-kind tests run separately")
-    fifo = tmp_path / "input"
+    long_directory = tmp_path / ("long-location-" + "x" * 90)
+    long_directory.mkdir()
+    fifo = long_directory / "input"
     os.mkfifo(fifo)
     regular = make_minimal_odt(tmp_path / "regular.odt")
     before = regular.read_bytes()
@@ -78,14 +81,17 @@ def test_fifo_refuses_before_deadline(tmp_path: Path, operand: str) -> None:
             str(diff),
         ]
     )
-    result = _run_cli_after_startup(arguments)
+    result = _run_cli_after_startup(["--json", *arguments])
     assert result.returncode == 2
-    assert "regular file" in result.stderr
-    assert "Traceback" not in result.stderr
-    if operand == "audit":
-        assert "Audit found errors or refused input (exit 2" in result.stdout
-    else:
-        assert "comparison" in result.stdout.lower()
+    assert not result.stderr
+    frame = assert_cli_schema(result.stdout)
+    assert frame["command"] == ("audit" if operand == "audit" else "compare")
+    assert frame["outcome_kind"] == "errors"
+    payload = frame["payload"]
+    failure = payload["inputs"][0]["failure"] if operand == "audit" else payload["failure"]
+    assert failure["code"] == "invalid-package"
+    assert "regular file" in failure["message"]
+    assert stat.S_ISFIFO(fifo.lstat().st_mode)
     assert not diff.exists()
     assert regular.read_bytes() == before
 
