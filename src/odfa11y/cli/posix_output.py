@@ -81,7 +81,6 @@ class _Worker:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                start_new_session=True,
             )
             preparing.pop_all()
         worker_channel.close()
@@ -91,7 +90,9 @@ class _Worker:
         self.child = child
 
     def _expect(self, marker: bytes, check: Callable[[], None]) -> None:
-        if _retry(lambda: self.channel.recv(1), check) != marker:
+        observed = _retry(lambda: self.channel.recv(1), check)
+        check()
+        if observed != marker:
             message = "The standalone output worker did not confirm delivery."
             raise OSError(message)
 
