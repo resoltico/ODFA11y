@@ -3,7 +3,7 @@
 
 import io
 import os
-import signal
+import select
 import stat
 import sys
 from collections.abc import Buffer, Callable, Generator
@@ -17,7 +17,7 @@ from odfa11y import api
 
 lazy from . import windows_output
 
-_WAIT_TICK = 0.05
+_WAIT_MS = 50
 _STOP_OUTPUT_TIME = 0.25
 
 
@@ -72,15 +72,7 @@ def _terminal_writes(delivery: _Delivery, stream: TextIO | None) -> Generator[No
     write_through = stream.write_through
 
     def write(data: Buffer) -> int:
-        size = memoryview(data).nbytes
-        count = (
-            _raw_write(delivery, raw, raw_write, data)
-            if isinstance(raw, io.FileIO)
-            else raw_write(data)
-        )
-        if count != size:
-            raise OutputUnavailable
-        return size
+        return _write_progress_bytes(delivery, raw, raw_write, data)
 
     try:
         # Distinguish an actual startup write failure from a configuration fault.
@@ -181,32 +173,70 @@ def _raw_write(
         elif monotonic() >= deadline:
             raise OutputUnavailable
 
+    descriptor = raw.fileno()
+    mode = os.fstat(descriptor).st_mode
+    pipe = stat.S_ISFIFO(mode)
     if os.name == "nt":
-        descriptor = raw.fileno()
-        if stat.S_ISFIFO(os.fstat(descriptor).st_mode):
+        if pipe:
             return windows_output.write_pipe(descriptor, data, check)
-        check()
+    elif pipe or stat.S_ISSOCK(mode) or raw.isatty():
+        return _polling_write(descriptor, write, data, check)
+    check()
+    return write(data)
+
+
+def _nonblocking_write(
+    descriptor: int, write: Callable[[Buffer], int | None], data: Buffer
+) -> int | None:
+    if not os.get_blocking(descriptor):
         return write(data)
-
-    def tick(_number: int, _frame: object) -> None:
-        if armed:
-            check()
-            signal.setitimer(signal.ITIMER_REAL, _WAIT_TICK)
-
-    # Reserve the timer only while inside an OS write. The ordinary standalone
-    # signal handlers remain latch-only, including during encoder and buffer work.
-    if signal.getitimer(signal.ITIMER_REAL) != (0.0, 0.0):
-        raise OutputUnavailable
-    previous = signal.signal(signal.SIGALRM, tick)
-    armed = True
+    # A duplicate can share the open-file description. Limit any shared flag
+    # change to this raw syscall and restore it before waiting or retrying.
     try:
-        signal.setitimer(signal.ITIMER_REAL, _WAIT_TICK)
-        check()
+        os.set_blocking(descriptor, False)
         return write(data)
     finally:
-        armed = False
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
+        os.set_blocking(descriptor, True)
+
+
+def _polling_write(
+    descriptor: int,
+    write: Callable[[Buffer], int | None],
+    data: Buffer,
+    check: Callable[[], None],
+) -> int:
+    poller = None
+    while True:
+        check()
+        count = _nonblocking_write(descriptor, write, data)
+        check()
+        if count is not None:
+            return count
+        if poller is None:
+            poller = select.poll()
+            poller.register(descriptor, select.POLLOUT)
+        poller.poll(_WAIT_MS)
+
+
+def _write_progress_bytes(
+    state: _Delivery, raw: io.RawIOBase, write: Callable[[Buffer], int | None], data: Buffer
+) -> int:
+    view = memoryview(data)
+    size = view.nbytes
+    if isinstance(raw, io.FileIO) and os.name == "posix" and state.cancel is not None:
+        # This lane bypasses BufferedWriter and owns any unsent suffix.
+        body = view.cast("B")
+        offset = 0
+        while offset < size:
+            count = _raw_write(state, raw, write, body[offset:])
+            if not count:
+                raise OutputUnavailable
+            offset += count
+        return size
+    count = _raw_write(state, raw, write, data) if isinstance(raw, io.FileIO) else write(data)
+    if count != size:
+        raise OutputUnavailable
+    return size
 
 
 @contextmanager
