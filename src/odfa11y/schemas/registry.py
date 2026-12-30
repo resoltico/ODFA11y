@@ -14,7 +14,7 @@ from odfa11y.application.io_errors import OutputReceipt
 from odfa11y.application.plan import FormattedPlan, PlanCheck, PlanDiff, PlanResult
 from odfa11y.application.settings import WorkflowSettings
 from odfa11y.application.verify_evidence import VerificationResult
-from odfa11y.batch.record import BatchRecord
+from odfa11y.batch.record import BATCH_RESULT_VERSION, BatchRecord
 from odfa11y.contracts import JsonObject, mapping_contract, schema_for
 from odfa11y.contracts.types import computed_hints, record_hints, runtime_union, split
 from odfa11y.decisions import Decision, OpenDecision
@@ -52,6 +52,21 @@ class RecordContract:
         return self.name + ".schema.json"
 
 
+def _batch_result_contract() -> object:
+    hints = record_hints(BatchRecord)
+    summary = {name: annotation for name, annotation in hints.items() if not name.startswith("_")}
+    return mapping_contract(
+        "BatchResult",
+        summary
+        | computed_hints(BatchRecord)
+        | {
+            "schema_version": Literal.__getitem__((BATCH_RESULT_VERSION,)),
+            "unmeasured_ids": hints["_unmeasured_ids"],
+            "cleanup_failure": hints["_cleanup_failure"],
+        },
+    )
+
+
 def registered_contracts() -> tuple[RecordContract, ...]:
     """Return schemas for every use case, the shared report and the plan file."""
     return (
@@ -73,6 +88,7 @@ def registered_contracts() -> tuple[RecordContract, ...]:
         RecordContract("output-receipt", OutputReceipt),
         RecordContract("rule-explanation", RuleExplanation),
         RecordContract("batch", BatchRecord),
+        RecordContract("batch-result", _batch_result_contract()),
         RecordContract("bulk-plan", BulkPlan),
         RecordContract("batch-preview", BatchPreview),
         RecordContract("evidence-verification", VerificationResult),

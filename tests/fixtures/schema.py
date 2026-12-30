@@ -9,6 +9,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.protocols import Validator
 from referencing import Registry, Resource
 
+from odfa11y.batch.record import BatchRecord
 from odfa11y.contracts import JsonObject
 from odfa11y.errors import InvalidOption
 from odfa11y.plans import Plan
@@ -47,6 +48,8 @@ def assert_record_schema(record: PublishedRecord) -> JsonObject:
         Draft202012Validator(read_schema("plan-file"), format_checker=FORMAT_CHECKER).validate(
             payload
         )
+    elif isinstance(record, BatchRecord):
+        Draft202012Validator(read_schema("batch-result")).validate(payload)
     else:
         RECORD_VALIDATORS[type(record)].validate(payload)
     return payload

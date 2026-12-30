@@ -75,48 +75,56 @@
     "result-batch-run": {
       "additionalProperties": false,
       "properties": {
+        "cleanup_failure": {
+          "$ref": "urn:odfa11y:schema:batch-result#/properties/cleanup_failure"
+        },
         "failure": {
-          "$ref": "urn:odfa11y:schema:batch#/properties/failure"
+          "$ref": "urn:odfa11y:schema:batch-result#/properties/failure"
         },
         "items": {
-          "$ref": "urn:odfa11y:schema:batch#/properties/items"
+          "$ref": "urn:odfa11y:schema:batch-result#/properties/items"
         },
         "pending_ids": {
-          "$ref": "urn:odfa11y:schema:batch#/properties/pending_ids"
+          "$ref": "urn:odfa11y:schema:batch-result#/properties/pending_ids"
         },
         "profile": {
-          "$ref": "urn:odfa11y:schema:batch#/properties/profile"
+          "$ref": "urn:odfa11y:schema:batch-result#/properties/profile"
         },
         "recovery": {
-          "$ref": "urn:odfa11y:schema:batch#/properties/recovery"
+          "$ref": "urn:odfa11y:schema:batch-result#/properties/recovery"
         },
         "remaining_ids": {
-          "$ref": "urn:odfa11y:schema:batch#/properties/remaining_ids"
+          "$ref": "urn:odfa11y:schema:batch-result#/properties/remaining_ids"
         },
         "schema_version": {
-          "$ref": "urn:odfa11y:schema:batch#/properties/schema_version"
+          "$ref": "urn:odfa11y:schema:batch-result#/properties/schema_version"
         },
         "status": {
-          "$ref": "urn:odfa11y:schema:batch#/properties/status"
+          "$ref": "urn:odfa11y:schema:batch-result#/properties/status"
         },
         "summary_failure": {
-          "$ref": "urn:odfa11y:schema:batch#/properties/summary_failure"
+          "$ref": "urn:odfa11y:schema:batch-result#/properties/summary_failure"
+        },
+        "unmeasured_ids": {
+          "$ref": "urn:odfa11y:schema:batch-result#/properties/unmeasured_ids"
         },
         "warning_policy": {
-          "$ref": "urn:odfa11y:schema:batch#/properties/warning_policy"
+          "$ref": "urn:odfa11y:schema:batch-result#/properties/warning_policy"
         }
       },
       "required": [
-        "profile",
-        "items",
-        "warning_policy",
+        "cleanup_failure",
         "failure",
-        "summary_failure",
-        "status",
-        "schema_version",
+        "items",
         "pending_ids",
+        "profile",
+        "recovery",
         "remaining_ids",
-        "recovery"
+        "schema_version",
+        "status",
+        "summary_failure",
+        "unmeasured_ids",
+        "warning_policy"
       ],
       "type": "object"
     },
@@ -2396,7 +2404,7 @@
           "additionalProperties": false,
           "properties": {
             "batch": {
-              "const": "batch-summary/3"
+              "const": "batch-result/4"
             },
             "evidence": {
               "const": "detached-evidence/4"
