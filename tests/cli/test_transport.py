@@ -20,6 +20,9 @@ from tests.fixtures.writer import make_minimal_odt
         ([], 4, "invocation-error", None),
         (["--help"], 0, "help", None),
         (["--version"], 0, "version", None),
+        (["--", "--version"], 4, "invocation-error", None),
+        (["--", "audit", "--help"], 0, "help", "audit"),
+        (["--", "audit", "--json", "--help"], 4, "invocation-error", None),
         (["evidence", "verify", "--help"], 0, "help", "evidence verify"),
         (["unknown", "--help"], 4, "invocation-error", None),
         (["evidence", "unknown", "--help"], 4, "invocation-error", "evidence"),
@@ -113,3 +116,11 @@ def test_broken_pipe_is_a_transport_failure_without_a_traceback() -> None:
     _, stderr = process.communicate(timeout=10)
     assert process.returncode == 3
     assert not stderr
+
+
+@pytest.mark.parametrize("option", ["--help", "--version", "--json"])
+def test_human_root_terminator_does_not_dispatch_literal_options(option, capsys) -> None:
+    assert main(["--", option]) == 4
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "error:" in captured.err

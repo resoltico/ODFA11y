@@ -74,12 +74,12 @@ def _dispatch(supplied, native_tools, *, process: bool) -> int:
 
 def _parse(supplied: list[str], *, machine: bool) -> argparse.Namespace:
     parser = build_parser()
-    root_literal = supplied[:1] == ["--"]
-    selected = supplied[1:] if machine or root_literal else supplied
+    selected = supplied[1:] if machine else supplied
     _require_scalar_arguments(selected)
-    if root_literal and selected[:1] == ["--json"]:
-        parser.error("Expected a command after --.")
-    if _has_selector(selected):
+    # The root terminator is part of the parser grammar. A later terminator
+    # belongs to the command and protects its literal operands from this check.
+    options = selected[1:] if selected[:1] == ["--"] else selected
+    if _has_selector(options):
         parser.error("--json selects transport only as the first token.")
     return parser.parse_args(selected)
 

@@ -11,6 +11,7 @@ lazy from collections.abc import Callable
 
 import pytest
 
+from odfa11y.cli import main
 from odfa11y.evidence import check_bundle
 from odfa11y.odf import PackageStorage
 from tests.batch.test_batch import write_batch_file
@@ -75,7 +76,12 @@ def test_real_native_termination_cleans_tool_and_preserves_completed_batch(
         if mode == "batch":
             assert check_bundle(output / "first") == []
             summary = json.loads((output / "batch.json").read_text())
-            assert [item["status"] for item in summary["items"]] == ["completed", "interrupted"]
+            assert [item["status"] for item in summary["items"]] == ["recorded", "interrupted"]
+            assert summary["items"][0]["evidence"] == "first"
+            assert summary["pending_ids"] == []
+            assert summary["remaining_ids"] == ["second"]
+            if interrupt == signal.SIGTERM:
+                _resume_native_batch(source, output, tool)
         else:
             assert not output.exists()
     finally:
@@ -83,3 +89,17 @@ def test_real_native_termination_cleans_tool_and_preserves_completed_batch(
             child.kill()
             child.join(20)
         child.close()
+
+
+def _resume_native_batch(source: Path, output: Path, tool: str) -> None:
+    first = output / "first"
+    manifest = (first / "manifest.json").read_bytes()
+    assert (
+        main(["batch", str(source), "--output-dir", str(output), "--soffice", tool, "--resume"])
+        == 0
+    )
+    assert check_bundle(first) == check_bundle(output / "second") == []
+    assert (first / "manifest.json").read_bytes() == manifest
+    summary = json.loads((output / "batch.json").read_text())
+    assert [item["status"] for item in summary["items"]] == ["recorded", "recorded"]
+    assert summary["remaining_ids"] == []
