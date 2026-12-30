@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Exercise transport selection, literal operands and exact stdout from real processes."""
 
+import io
 import json
 import os
 import select
@@ -274,6 +275,34 @@ os.execv(sys.executable, [sys.executable, "-m", "odfa11y", "--json", *sys.argv[1
         assert target.is_file()
     else:
         assert assert_discovery_schema(result.stdout.decode())["kind"] == "version"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX short raw progress write")
+@pytest.mark.parametrize("blocking", [False, True])
+def test_posix_progress_sends_only_the_remaining_bytes(blocking: bool, monkeypatch) -> None:
+    read, write = os.pipe()
+    payload = b"Progress: Caf\xc3\xa9.\r\n"
+    requested = []
+    writer = transport.writer
+    deliver = writer._raw_write
+
+    def short_first(state, raw, sink, data):
+        requested.append(bytes(data))
+        chosen = memoryview(data)[:3] if len(requested) == 1 else data
+        return deliver(state, raw, sink, chosen)
+
+    try:
+        os.set_blocking(write, blocking)
+        monkeypatch.setattr(writer, "_raw_write", short_first)
+        with io.FileIO(write, "wb", closefd=False) as raw:
+            delivery = writer._Delivery((), CancelRequest())
+            assert writer._write_progress_bytes(delivery, raw, raw.write, payload) == len(payload)
+        assert requested == [payload, payload[3:]]
+        assert os.read(read, len(payload)) == payload
+        assert os.get_blocking(write) is blocking
+    finally:
+        os.close(write)
+        os.close(read)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows synchronous anonymous pipe I/O")
