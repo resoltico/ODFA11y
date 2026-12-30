@@ -50,16 +50,16 @@ def test_resume_repairs_failed_final_summary_without_running_an_item(
 ) -> None:
     manifest = _inputs(tmp_path, "first", "second")
     output = tmp_path / "out"
-    original = runner.BatchRecord.publish
+    original = runner.publish_summary
 
-    def fail_final(record, target) -> None:
-        if all(item.evidence is not None for item in record.items):
+    def fail_final(target, summary) -> None:
+        if all(item.evidence is not None for item in summary.items):
             message = "Controlled final summary write failure."
             raise OSError(errno.ENOSPC, message)
-        original(record, target)
+        original(target, summary)
 
     with monkeypatch.context() as fault:
-        fault.setattr(runner.BatchRecord, "publish", fail_final)
+        fault.setattr(runner, "publish_summary", fail_final)
         assert main(_arguments(manifest, output, machine=machine)) == 3
     response = capsys.readouterr().out
     if machine:

@@ -8,13 +8,15 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 lazy from jsonschema.protocols import Validator
 
-from odfa11y.batch.record import BatchRecord
-from odfa11y.contracts import schema_for
-from odfa11y.errors import OutputOccupied, PackageError
+from odfa11y.batch.record import BatchSummary
+from odfa11y.contracts import JsonObject, schema_for
+from odfa11y.errors import IoFailure, OutputOccupied, PackageError
 from odfa11y.evidence.manifest import read_evidence_json
+from odfa11y.publish import publish_bytes
 
 # This derived view is bounded independently of captured source and evidence.
 MAX_SUMMARY_BYTES = 32 * 1024 * 1024
+_UNBOUND_SUMMARY_VERSION = 3
 
 
 class SummaryCheckpoint(Enum):
@@ -33,20 +35,34 @@ class SummaryCheckpoint(Enum):
 
 @cache
 def _validator() -> Validator:
-    return Draft202012Validator(schema_for(BatchRecord))
+    return Draft202012Validator(schema_for(BatchSummary))
 
 
-def observe_summary(directory: Path, expected: BatchRecord) -> SummaryCheckpoint:
-    """Compare a recognized summary with the canonical observed batch."""
+def _read_owned_summary(directory: Path, expected: BatchSummary) -> JsonObject | None:
+    """Validate the summary's version, exact journal binding and topology."""
     try:
         actual, _ = read_evidence_json(directory / "batch.json", MAX_SUMMARY_BYTES)
     except FileNotFoundError:
-        return SummaryCheckpoint.MISSING
+        return None
     except (ValueError, RecursionError, PackageError) as error:
         message = "The existing batch summary is unreadable or unsafe."
         raise OutputOccupied(message) from error
-    if not isinstance(actual, dict) or not _validator().is_valid(actual):
+    if (
+        isinstance(actual, dict)
+        and type(actual.get("schema_version")) is int
+        and actual["schema_version"] == _UNBOUND_SUMMARY_VERSION
+    ):
+        message = "The existing batch summary uses unbound version 3. Choose a fresh batch output."
+        raise OutputOccupied(message)
+    if (
+        not isinstance(actual, dict)
+        or type(actual.get("schema_version")) is not int
+        or not _validator().is_valid(actual)
+    ):
         message = "The existing batch summary has an unsupported format."
+        raise OutputOccupied(message)
+    if actual["journal_sha256"] != expected.journal_sha256:
+        message = "The existing batch summary belongs to a different journal."
         raise OutputOccupied(message)
     if (
         actual["profile"] != expected.profile.value
@@ -55,6 +71,27 @@ def observe_summary(directory: Path, expected: BatchRecord) -> SummaryCheckpoint
     ):
         message = "The existing batch summary does not match the journaled batch."
         raise OutputOccupied(message)
-    if actual == expected.summary_dict():
+    return actual
+
+
+def observe_summary(directory: Path, expected: BatchSummary) -> SummaryCheckpoint:
+    """Compare an owned summary with the canonical observed batch."""
+    actual = _read_owned_summary(directory, expected)
+    if actual is None:
+        return SummaryCheckpoint.MISSING
+    if actual == expected.as_dict():
         return SummaryCheckpoint.CURRENT
     return SummaryCheckpoint.STALE
+
+
+def publish_summary(directory: Path, summary: BatchSummary) -> None:
+    """Atomically publish a bounded summary, replacing only an owned one."""
+    payload = summary.to_bytes()
+    if len(payload) > MAX_SUMMARY_BYTES:
+        message = "The batch summary exceeds its readable size limit."
+        raise IoFailure(message)
+
+    def recheck() -> None:
+        _read_owned_summary(directory, summary)
+
+    publish_bytes(directory / "batch.json", payload, replace=True, recheck=recheck)

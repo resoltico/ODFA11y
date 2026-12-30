@@ -1,0 +1,39 @@
+{
+  "$id": "urn:odfa11y:schema:cli-version",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "capabilities": {
+      "additionalProperties": {
+        "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*/[1-9][0-9]*(?![\\s\\S])",
+        "type": "string"
+      },
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])"
+      },
+      "type": "object"
+    },
+    "cli_contract": {
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*/[1-9][0-9]*(?![\\s\\S])",
+      "type": "string"
+    },
+    "kind": {
+      "const": "version"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "version": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "version",
+    "cli_contract",
+    "capabilities"
+  ],
+  "type": "object"
+}

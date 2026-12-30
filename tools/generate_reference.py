@@ -10,7 +10,13 @@ from odfa11y.application.settings import SettingReason, SettingState
 from odfa11y.application.verify_evidence import DistributionReason
 from odfa11y.cli.exit_codes import command_exit
 from odfa11y.cli.parser import CLI_CONTRACT, TerminalParser, build_parser, command_scopes
-from odfa11y.cli.transport import CAPABILITIES, SCHEMA_VERSION
+from odfa11y.cli.transport import (
+    CAPABILITIES,
+    CAPABILITY_MARKER_PATTERN,
+    CAPABILITY_NAME_PATTERN,
+    DISCOVERY_VERSION,
+    SCHEMA_VERSION,
+)
 from odfa11y.concepts.review import ReviewTopic
 from odfa11y.contracts import JsonObject, JsonValue
 from odfa11y.decisions import DecisionScope
@@ -92,7 +98,31 @@ def schemas() -> dict[str, JsonObject]:
     """
     records = generated_schemas()
     records["cli"] = _cli_schema(records)
+    records["cli-version"] = _version_schema()
     return records
+
+
+def _version_schema() -> JsonObject:
+    marker: JsonObject = {"type": "string", "pattern": CAPABILITY_MARKER_PATTERN}
+    properties: JsonObject = {
+        "schema_version": {"const": DISCOVERY_VERSION},
+        "kind": {"const": "version"},
+        "version": {"type": "string", "minLength": 1},
+        "cli_contract": marker,
+        "capabilities": {
+            "type": "object",
+            "propertyNames": {"pattern": CAPABILITY_NAME_PATTERN},
+            "additionalProperties": marker,
+        },
+    }
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "urn:odfa11y:schema:cli-version",
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
 
 
 def _cli_schema(records: dict[str, JsonObject]) -> JsonObject:
@@ -134,7 +164,6 @@ def _cli_schema(records: dict[str, JsonObject]) -> JsonObject:
             for index, source in enumerate(failure_variants)
         ]
     }
-    capabilities: JsonObject = {name: {"const": marker} for name, marker in CAPABILITIES.items()}
     outcome: JsonObject = {"enum": [kind.value for kind in OutcomeKind]}
     schema_version: JsonObject = {"const": SCHEMA_VERSION}
     publications: JsonObject = {
@@ -219,13 +248,6 @@ def _cli_schema(records: dict[str, JsonObject]) -> JsonObject:
                     },
                     result_schema=optional,
                 ),
-            ),
-            closed(
-                schema_version=schema_version,
-                kind={"const": "version"},
-                version=primitive,
-                cli_contract={"const": CLI_CONTRACT},
-                capabilities=closed(**capabilities),
             ),
         ],
     }
@@ -390,7 +412,12 @@ def cli_reference() -> str:
         "The descriptor gives operand and flag IDs, arity, requiredness, choices, "
         "output modes and the payload schema reference.",
         "Only the first token may select `--json`. Use `--` before literal option-like paths.",
-        "Machine stdout is one UTF-8 envelope. A closed or failed stream can prevent delivery.",
+        f"Successful `odfa11y --json --version` uses discovery schema {DISCOVERY_VERSION}.",
+        f"It advertises CLI family `{CLI_CONTRACT}`; command responses retain envelope schema "
+        f"{SCHEMA_VERSION}.",
+        "Validate discovery, then require the CLI family and the capability marker for the "
+        "operation you will invoke.",
+        "Machine stdout is one UTF-8 frame. A closed or failed stream can prevent delivery.",
         "Result and internal-failure frames report publication separately for each output role.",
         "Commit records visibility. Check the output receipt for durability details.",
         "Verify any committed or unknown output before retrying an internal failure.",
@@ -446,6 +473,10 @@ def schema_reference() -> str:
     lines.append(
         f"| `cli` | {SCHEMA_VERSION} | [cli.schema.json](../src/odfa11y/schemas/cli.schema.json) |"
     )
+    lines.append(
+        f"| `cli-version` | {DISCOVERY_VERSION} | "
+        "[cli-version.schema.json](../src/odfa11y/schemas/cli-version.schema.json) |"
+    )
     for contract in registered_contracts():
         lines.append(
             f"| `{contract.name}` | {contract.schema_version} | "
@@ -456,6 +487,19 @@ def schema_reference() -> str:
         "The `audit` result always contains an `inputs` array; each input retains its reports.",
         "The `comparison` result retains inspection and requested representation facts.",
         "The CLI envelope carries the invocation outcome and a command-specific payload.",
+        "Successful version discovery uses its own schema. Capability names and revision "
+        "markers may evolve without changing discovery.",
+        "Clients check support for their chosen feature and validate its exact result contract.",
+        "",
+        "| Feature | Current marker | Result contract |",
+        "| --- | --- | --- |",
+        f"| Audit JSON | `{CAPABILITIES['audit']}` | `cli.schema.json`, audit payload |",
+        f"| Batch | `{CAPABILITIES['batch']}` | `batch-result.schema.json` |",
+        f"| Detached evidence | `{CAPABILITIES['evidence']}` | "
+        "`evidence-verification.schema.json` and [detached records](EVIDENCE.md) |",
+        f"| Raw SARIF | `{CAPABILITIES['sarif']}` | "
+        "SARIF 2.1.0 and the [ODFA11y projection](SARIF.md) |",
+        "",
         "Resolve its references from the installed schemas by their declared IDs.",
         "The `plan` result carries the source report and the requested TOML representation.",
         "The `plan-file` schema describes parsed TOML; its header owns `schema_version`.",

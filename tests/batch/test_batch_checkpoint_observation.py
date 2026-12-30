@@ -69,16 +69,16 @@ def test_no_advance_interrupt_preserves_existing_summary_and_its_obligations(
 ) -> None:
     manifest = _inputs(tmp_path, "first", "second")
     output = tmp_path / "out"
-    publish = runner.BatchRecord.publish
+    publish = runner.publish_summary
     running = []
 
-    def observe_initial(record, directory: Path) -> None:
-        if record.status == "running":
-            running.append(record.summary_bytes())
-        publish(record, directory)
+    def observe_initial(directory: Path, summary) -> None:
+        if summary.status == "running":
+            running.append(summary.to_bytes())
+        publish(directory, summary)
 
     with monkeypatch.context() as setup:
-        setup.setattr(runner.BatchRecord, "publish", observe_initial)
+        setup.setattr(runner, "publish_summary", observe_initial)
         assert api.batch(manifest, output, profile=api.Profile.SOURCE).status == "completed"
     summary = output / "batch.json"
     if historical == "missing":
@@ -126,7 +126,7 @@ def test_no_advance_interrupt_preserves_existing_summary_and_its_obligations(
     repaired = api.batch(manifest, output, profile=api.Profile.SOURCE, resume=True)
     assert repaired.status == "completed"
     assert repaired.recovery is None
-    assert json.loads(summary.read_bytes())["schema_version"] == 3
+    assert json.loads(summary.read_bytes())["schema_version"] == 4
     assert terminal.is_file()
     assert not (journal / "second.work").exists()
 

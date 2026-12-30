@@ -1,19 +1,23 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The public batch command uses ordinary pipeline options and exit statuses."""
 
+import hashlib
+import importlib
 import json
 import tomllib
 lazy from pathlib import Path
 
 lazy import pytest
 
-from odfa11y.api import BatchRecord, NativeTools, check_plan
+from odfa11y.api import NativeTools, check_plan
 from odfa11y.cli import main, transport
 from odfa11y.publish import PublicationSyncFailure
 from tests.batch.test_batch import write_batch_file
 from tests.fixtures.plans import plan_header
 from tests.fixtures.schema import assert_cli_schema
 from tests.fixtures.writer import make_minimal_odt
+
+_runner = importlib.import_module("odfa11y.batch.execute")
 
 
 def test_batch_cli_publishes_json_and_returns_aggregate_status(
@@ -46,7 +50,12 @@ def test_batch_cli_publishes_json_and_returns_aggregate_status(
     summary = response["payload"]
     sealed = json.loads((tmp_path / "out" / "batch.json").read_text())
     assert response["outcome_kind"] == sealed.pop("outcome_kind")
-    assert sealed.pop("schema_version") == 3
+    identity = json.loads((tmp_path / "out" / ".journal" / "batch.json").read_bytes())
+    assert (
+        sealed.pop("journal_sha256")
+        == hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()
+    )
+    assert sealed.pop("schema_version") == 4
     assert summary.pop("schema_version") == 4
     assert summary.pop("cleanup_failure") is None
     assert summary.pop("unmeasured_ids") == []
@@ -185,25 +194,25 @@ def test_batch_encoding_fallback_separates_item_and_summary_publications(
     (tmp_path / "plan.toml").write_text(plan_header(source))
     manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
     output = tmp_path / "output"
-    original_publish = BatchRecord.publish
+    original_publish = _runner.publish_summary
 
-    def publish_summary(record, target):
-        if not record.items[0].evidence:
-            return original_publish(record, target)
+    def publish_summary(target, summary):
+        if not summary.items[0].evidence:
+            return original_publish(target, summary)
         if fault == "uncertain-interrupt":
             raise KeyboardInterrupt
         message = "Synthetic batch summary publication failure."
         failure = OSError(message)
         if fault == "before-commit":
             raise failure
-        original_publish(record, target)
+        original_publish(target, summary)
         raise PublicationSyncFailure(target / "batch.json", failure)
 
     def fail_encoding(_value):
         message = "Synthetic response encoding failure."
         raise ValueError(message)
 
-    monkeypatch.setattr(BatchRecord, "publish", publish_summary)
+    monkeypatch.setattr(_runner, "publish_summary", publish_summary)
     monkeypatch.setattr(transport, "_encode", fail_encoding)
     assert (
         main([
@@ -229,7 +238,7 @@ def test_batch_encoding_fallback_separates_item_and_summary_publications(
     assert frame["next_action"] == "verify-output"
     assert (output / "one" / "manifest.json").is_file()
     summary = json.loads((output / "batch.json").read_bytes())
-    assert summary["schema_version"] == 3
+    assert summary["schema_version"] == 4
     assert "publications" not in summary
     assert (summary["items"][0]["evidence"] == "one") is (fault == "after-commit")
 
@@ -241,15 +250,15 @@ def test_batch_initial_summary_sync_failure_leaves_final_write_not_requested(
     (tmp_path / "plan.toml").write_text(plan_header(source))
     manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
     output = tmp_path / "output"
-    original_publish = BatchRecord.publish
+    original_publish = _runner.publish_summary
 
-    def stop_after_initial(record, target):
-        assert record.items[0].status == "pending"
-        original_publish(record, target)
+    def stop_after_initial(target, summary):
+        assert summary.items[0].status == "pending"
+        original_publish(target, summary)
         message = "Synthetic initial summary sync failure."
         raise PublicationSyncFailure(target / "batch.json", OSError(message))
 
-    monkeypatch.setattr(BatchRecord, "publish", stop_after_initial)
+    monkeypatch.setattr(_runner, "publish_summary", stop_after_initial)
     assert (
         main([
             "--json",

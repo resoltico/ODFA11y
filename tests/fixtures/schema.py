@@ -9,7 +9,6 @@ from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.protocols import Validator
 from referencing import Registry, Resource
 
-from odfa11y.batch.record import BatchRecord
 from odfa11y.contracts import JsonObject
 from odfa11y.errors import InvalidOption
 from odfa11y.plans import Plan
@@ -19,7 +18,9 @@ from tools.generate_reference import FORMATS
 
 
 def read_schema(name: str) -> JsonObject:
-    if name != "cli" and name not in {contract.name for contract in registered_contracts()}:
+    if name not in {"cli", "cli-version"} and name not in {
+        contract.name for contract in registered_contracts()
+    }:
         message = f"Unknown JSON schema: {name!r}"
         raise InvalidOption(message)
     resource = files("odfa11y.schemas").joinpath(name + ".schema.json")
@@ -48,8 +49,6 @@ def assert_record_schema(record: PublishedRecord) -> JsonObject:
         Draft202012Validator(read_schema("plan-file"), format_checker=FORMAT_CHECKER).validate(
             payload
         )
-    elif isinstance(record, BatchRecord):
-        Draft202012Validator(read_schema("batch-result")).validate(payload)
     else:
         RECORD_VALIDATORS[type(record)].validate(payload)
     return payload
@@ -65,6 +64,14 @@ def assert_cli_schema(text: str) -> dict:
         if (schema := read_schema(name))
     )
     Draft202012Validator(read_schema("cli"), registry=registry).validate(payload)
+    return payload
+
+
+def assert_discovery_schema(text: str) -> dict:
+    """Check one successful bootstrap response under its independent schema."""
+    assert text.endswith("\n")
+    payload = json.loads(text)
+    Draft202012Validator(read_schema("cli-version")).validate(payload)
     return payload
 
 

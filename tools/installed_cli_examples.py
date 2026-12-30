@@ -15,7 +15,8 @@ from jsonschema.protocols import Validator
 from referencing import Registry, Resource
 
 EXECUTABLE = Path(sys.executable).with_name("odfa11y.exe" if os.name == "nt" else "odfa11y")
-CLI_CONTRACT = "odfa11y-cli/3"
+CLI_CONTRACT = "odfa11y-cli/4"
+DISCOVERY_VERSION = 1
 ENVELOPE_VERSION = 3
 BATCH_RESULT_VERSION = 4
 BATCH_SUMMARY_VERSION = 3
@@ -34,7 +35,7 @@ def _invoke(*arguments: str, module: bool = False) -> subprocess.CompletedProces
 
 
 @cache
-def _schema() -> Validator:
+def _schema(name: str) -> Validator:
     documents = {}
     registry = Registry()
     schemas = files("odfa11y").joinpath("schemas")
@@ -43,7 +44,7 @@ def _schema() -> Validator:
             document = json.loads(path.read_text(encoding="utf-8"))
             documents[document["$id"]] = document
             registry = registry.with_resource(document["$id"], Resource.from_contents(document))
-    return Draft202012Validator(documents["urn:odfa11y:schema:cli"], registry=registry)
+    return Draft202012Validator(documents[f"urn:odfa11y:schema:{name}"], registry=registry)
 
 
 def _require(condition: bool, detail: object) -> None:
@@ -60,9 +61,11 @@ def _envelope(result: subprocess.CompletedProcess[bytes], *, code: int, kind: st
         "Expected UTF-8 envelope with LF.",
     )
     payload = json.loads(result.stdout.decode("utf-8", errors="strict"))
-    _schema().validate(payload)
+    discovery = kind == "version"
+    _schema("cli-version" if discovery else "cli").validate(payload)
     _require(payload["kind"] == kind, payload)
-    _require(payload["schema_version"] == ENVELOPE_VERSION, payload)
+    expected_version = DISCOVERY_VERSION if discovery else ENVELOPE_VERSION
+    _require(payload["schema_version"] == expected_version, payload)
     return payload
 
 
@@ -213,6 +216,8 @@ def main() -> None:
     value = _envelope(version, code=0, kind="version")
     _require(value["cli_contract"] == CLI_CONTRACT, value)
     _require(value["capabilities"]["batch"] == "batch-result/4", value)
+    _require(value["capabilities"]["audit"] == "audit-result/3", value)
+    _require(value["capabilities"]["sarif"] == "sarif-stdout/2", value)
     _require(value["version"] == distribution("odfa11y").version, value)
     _envelope(_invoke("--json", "evidence", "unlisted", "--help"), code=4, kind="invocation-error")
     _check_machine_help()

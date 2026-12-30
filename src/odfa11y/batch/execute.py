@@ -4,7 +4,7 @@
 import shutil
 from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -29,7 +29,7 @@ from odfa11y.batch.journal import (
     write_json,
 )
 from odfa11y.batch.record import BatchItemResult, BatchRecord, JournalWork
-from odfa11y.batch.summary import SummaryCheckpoint, observe_summary
+from odfa11y.batch.summary import SummaryCheckpoint, observe_summary, publish_summary
 from odfa11y.budget import Budget, BudgetExceeded, EvidenceBudgetExceeded
 from odfa11y.capture import MAX_SOURCE_BYTES, CapturedSource, capture_source
 from odfa11y.contracts import JsonObject, record_dict
@@ -89,6 +89,10 @@ class _Execution:
     runner: ItemRunner
     observer: ProgressObserver | None
     budget: Budget
+    identity: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "identity", digest_of(self.shape))
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,7 +323,7 @@ def _execute_items(
     *,
     resume: bool,
 ) -> BatchRecord:
-    identity = digest_of(run.shape)
+    identity = run.identity
     completed = []
     checkpoints = None
     in_flight = None
@@ -375,9 +379,25 @@ def _execute_items(
             error=error,
             write_summary=admitted and (not resume or advanced or remaining.items != prior),
         )
-    else:
-        result = replace(record, items=tuple(completed), _complete=True, _summary_pending=False)
-    return _publish_summary(result, run.output)
+    return _finish_items(
+        run,
+        record,
+        tuple(completed),
+        write_summary=not resume or advanced or record._summary_pending,
+    )
+
+
+def _finish_items(
+    run: _Execution,
+    record: BatchRecord,
+    completed: tuple[BatchItemResult, ...],
+    *,
+    write_summary: bool,
+) -> BatchRecord:
+    result = replace(record, items=completed, _complete=True, _summary_pending=False)
+    if not write_summary:
+        return replace(result, _summary_commit=CommitObservation.NOT_REQUESTED)
+    return _publish_summary(run, result)
 
 
 def _start_items(
@@ -392,7 +412,7 @@ def _start_items(
         run.budget.retain(retained)
     if not first_summary:
         return record
-    initial = _publish_summary(record, run.output)
+    initial = _publish_summary(run, record)
     return replace(
         initial,
         _initial_summary_commit=initial._summary_commit,
@@ -406,7 +426,7 @@ def _observe_summary(
     items = tuple(checkpoint.result for checkpoint in checkpoints)
     final = all(item.status in {"recorded", "refused"} for item in items)
     expected = replace(record, items=items, _complete=final)
-    summary = observe_summary(run.output, expected)
+    summary = observe_summary(run.output, expected.summary(run.identity))
     return replace(record, _summary_pending=summary is not SummaryCheckpoint.CURRENT)
 
 
@@ -451,7 +471,7 @@ def _finish_stopped(
     )
     if not write_summary or scan.unmeasured_ids:
         return replace(result, _summary_commit=CommitObservation.NOT_REQUESTED)
-    return _publish_summary(replace(result, _summary_pending=True), run.output)
+    return _publish_summary(run, replace(result, _summary_pending=True))
 
 
 def _blocked_batch(
@@ -493,25 +513,25 @@ def _untouched(run: _Execution) -> bool:
     )
 
 
-def _publish_summary(record: BatchRecord, output: Path) -> BatchRecord:
+def _publish_summary(run: _Execution, record: BatchRecord) -> BatchRecord:
     try:
-        record.publish(output)
+        publish_summary(run.output, record.summary(run.identity))
     except (CommittedOutputFailure, PublicationInterruption) as error:
         return replace(
             record,
-            summary_failure=_stop_failure(error, output),
+            summary_failure=_stop_failure(error, run.output),
             _summary_commit=CommitObservation.COMMITTED,
         )
     except KeyboardInterrupt as error:
         return replace(
             record,
-            summary_failure=_stop_failure(error, output),
+            summary_failure=_stop_failure(error, run.output),
             _summary_commit=CommitObservation.UNKNOWN,
         )
     except (OSError, OdfA11yError) as error:
         return replace(
             record,
-            summary_failure=_stop_failure(error, output),
+            summary_failure=_stop_failure(error, run.output),
             _blocked=isinstance(error, OutputOccupied),
             _summary_commit=CommitObservation.UNPUBLISHED,
         )

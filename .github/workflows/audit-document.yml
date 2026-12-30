@@ -53,18 +53,28 @@ jobs:
           container=(docker run --rm --platform linux/amd64 --network none --read-only
             --tmpfs /tmp:rw --tmpfs "/work:rw,mode=1777"
             --volume "$GITHUB_WORKSPACE:/source:ro" "$AUDIT_IMAGE")
+          case "$AUDIT_FORMAT" in
+            sarif) command=(audit --schema --sarif - --source-root /source)
+                   feature=sarif; revision=sarif-stdout/2 ;;
+            json) command=(--json audit --schema)
+                  feature=audit; revision=audit-result/3 ;;
+            *) echo "Choose json or sarif audit output." >&2; exit 4 ;;
+          esac
+          # shellcheck disable=SC2016 # jq owns the bound variables.
           if ! protocol="$("${container[@]}" --json --version)" ||
-             ! jq -es 'length == 1 and (.[0] | .kind == "version" and
-               .schema_version == 3 and .cli_contract == "odfa11y-cli/3" and
-               .capabilities.sarif == "sarif-stdout/2")' >/dev/null <<< "$protocol"; then
-            echo "ODFA11y CLI protocol mismatch. Pin this workflow to an image that advertises odfa11y-cli/3 and sarif-stdout/2." >&2
+             ! jq -es --arg feature "$feature" --arg revision "$revision" '
+               length == 1 and (.[0] |
+                 keys == ["capabilities", "cli_contract", "kind", "schema_version", "version"] and
+                 .kind == "version" and .schema_version == 1 and
+                 .cli_contract == "odfa11y-cli/4" and (.version | type == "string" and length > 0) and
+                 (.capabilities | type == "object" and (to_entries | all(
+                   (.key | test("^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\z")) and
+                   (.value | type == "string" and test("^[a-z][a-z0-9]*(?:-[a-z0-9]+)*/[1-9][0-9]*\\z"))
+                 ))) and .capabilities[$feature] == $revision)' >/dev/null <<< "$protocol"; then
+            echo "ODFA11y CLI protocol mismatch. Pin an image that advertises odfa11y-cli/4 and $revision." >&2
             exit 4
           fi
 
-          case "$AUDIT_FORMAT" in
-            sarif) command=(audit --schema --sarif - --source-root /source) ;;
-            json) command=(--json audit --schema) ;;
-          esac
           staged="$(mktemp "$RUNNER_TEMP/odfa11y-audit.XXXXXXXX")"
           trap 'rm -f -- "$staged"' EXIT
           audit_exit=0
@@ -76,7 +86,7 @@ jobs:
               filter='length == 1 and (.[0] |
                 .schema_version == 3 and
                 ((.kind == "result" and .command == "audit" and (.payload | type == "object") and
-                  (.publications | type == "object")) or
+                  .payload.schema_version == 3 and (.publications | type == "object")) or
                  (.kind == "invocation-error" and .command == "audit" and (.failure | type == "object")) or
                  (.kind == "internal-failure" and .command == "audit" and $code == 3 and
                   (.publications | type == "object"))) and

@@ -18,7 +18,7 @@ from odfa11y import publish
 from odfa11y.api import OutputReceipt
 from odfa11y.cli import main, transport
 from tests.fixtures.pdf import text_pdf
-from tests.fixtures.schema import assert_cli_schema
+from tests.fixtures.schema import assert_cli_schema, assert_discovery_schema
 from tests.fixtures.writer import make_minimal_odt
 
 
@@ -51,7 +51,8 @@ from tests.fixtures.writer import make_minimal_odt
 def test_machine_dispatch(arguments, exit_code, kind, scope, capsys) -> None:
     assert main(["--json", *arguments]) == exit_code
     captured = capsys.readouterr()
-    response = assert_cli_schema(captured.out)
+    validate = assert_discovery_schema if kind == "version" else assert_cli_schema
+    response = validate(captured.out)
     assert response["kind"] == kind
     assert response.get("command") == scope
     assert not captured.err

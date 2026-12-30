@@ -6,6 +6,7 @@ Registered facts and decisions are closed vocabularies.
 | Interface | Schema version | Schema |
 | --- | --- | --- |
 | `cli` | 3 | [cli.schema.json](../src/odfa11y/schemas/cli.schema.json) |
+| `cli-version` | 1 | [cli-version.schema.json](../src/odfa11y/schemas/cli-version.schema.json) |
 | `audit` | 3 | [audit.schema.json](../src/odfa11y/schemas/audit.schema.json) |
 | `invocation-failure` | 4 | [invocation-failure.schema.json](../src/odfa11y/schemas/invocation-failure.schema.json) |
 | `plan` | 3 | [plan.schema.json](../src/odfa11y/schemas/plan.schema.json) |
@@ -23,7 +24,7 @@ Registered facts and decisions are closed vocabularies.
 | `review-draft` | 1 | [review-draft.schema.json](../src/odfa11y/schemas/review-draft.schema.json) |
 | `output-receipt` | 1 | [output-receipt.schema.json](../src/odfa11y/schemas/output-receipt.schema.json) |
 | `rule-explanation` | 1 | [rule-explanation.schema.json](../src/odfa11y/schemas/rule-explanation.schema.json) |
-| `batch` | 3 | [batch.schema.json](../src/odfa11y/schemas/batch.schema.json) |
+| `batch` | 4 | [batch.schema.json](../src/odfa11y/schemas/batch.schema.json) |
 | `batch-result` | 4 | [batch-result.schema.json](../src/odfa11y/schemas/batch-result.schema.json) |
 | `bulk-plan` | 2 | [bulk-plan.schema.json](../src/odfa11y/schemas/bulk-plan.schema.json) |
 | `batch-preview` | 1 | [batch-preview.schema.json](../src/odfa11y/schemas/batch-preview.schema.json) |
@@ -36,6 +37,16 @@ Registered facts and decisions are closed vocabularies.
 The `audit` result always contains an `inputs` array; each input retains its reports.
 The `comparison` result retains inspection and requested representation facts.
 The CLI envelope carries the invocation outcome and a command-specific payload.
+Successful version discovery uses its own schema. Capability names and revision markers may evolve without changing discovery.
+Clients check support for their chosen feature and validate its exact result contract.
+
+| Feature | Current marker | Result contract |
+| --- | --- | --- |
+| Audit JSON | `audit-result/3` | `cli.schema.json`, audit payload |
+| Batch | `batch-result/4` | `batch-result.schema.json` |
+| Detached evidence | `detached-evidence/4` | `evidence-verification.schema.json` and [detached records](EVIDENCE.md) |
+| Raw SARIF | `sarif-stdout/2` | SARIF 2.1.0 and the [ODFA11y projection](SARIF.md) |
+
 Resolve its references from the installed schemas by their declared IDs.
 The `plan` result carries the source report and the requested TOML representation.
 The `plan-file` schema describes parsed TOML; its header owns `schema_version`.
