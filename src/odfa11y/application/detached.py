@@ -28,6 +28,7 @@ from odfa11y.run.verification import (
     DetachedRecordProblem,
     ExternalValidatorAttachment,
     ReviewContract,
+    ReviewEntryIds,
     evaluate_review,
 )
 
@@ -201,17 +202,13 @@ def finalize_review(
             "review-unanswered",
             "Declare the reviewer, UTC time, rationale and decision explicitly.",
         )
-    if supplied.answers.keys() - set(snapshot.result.questions):
-        raise DetachedRecordProblem(
-            "review-question-unknown", "The draft names an unknown question ID."
-        )
-    if supplied.exceptions.keys() - snapshot.review.admissible_advisories:
-        raise DetachedRecordProblem(
-            "review-exception-invalid", "The draft names an unknown advisory occurrence."
-        )
     final = _final(supplied)
     evaluate_review(
-        final, snapshot.manifest, snapshot.run.artifact(ArtifactRole.CANDIDATE_PDF), snapshot.review
+        final,
+        snapshot.manifest,
+        snapshot.run.artifact(ArtifactRole.CANDIDATE_PDF),
+        snapshot.review,
+        entries=ReviewEntryIds(supplied.answers.keys(), supplied.exceptions.keys()),
     )
     return publish_output(output, _bound(final, MAX_REVIEW_BYTES), "application/json", private=True)
 

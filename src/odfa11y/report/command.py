@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from odfa11y.contracts import JsonObject, record_dict
-from odfa11y.errors import Failure, OdfA11yError
+from odfa11y.errors import Failure, OdfA11yError, ReviewAssessmentFailure
 from odfa11y.report.sarif import SCHEMA_URI, redacted_failure_message, sarif_failure
 
 
@@ -13,8 +13,8 @@ from odfa11y.report.sarif import SCHEMA_URI, redacted_failure_message, sarif_fai
 class InvocationFailure:
     """A command failure without an input or a completed result."""
 
-    error: Failure
-    schema_version: Literal[1] = field(default=1, init=False)
+    error: ReviewAssessmentFailure | Failure
+    schema_version: Literal[2] = field(default=2, init=False)
     kind: Literal["invocation-failure"] = field(default="invocation-failure", init=False)
 
     def as_dict(self) -> JsonObject:

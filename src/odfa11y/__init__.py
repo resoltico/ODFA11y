@@ -53,6 +53,8 @@ from odfa11y.errors import (
     PlanError,
     Remedy,
     RemedyAction,
+    ReviewAssessmentFailure,
+    ReviewAssessmentIds,
     ToolFailure,
     ToolUnavailable,
 )
@@ -135,6 +137,8 @@ __all__ = [
     "Remedy",
     "RemedyAction",
     "Report",
+    "ReviewAssessmentFailure",
+    "ReviewAssessmentIds",
     "RunInterrupted",
     "RunOutputFailure",
     "RunRecord",
