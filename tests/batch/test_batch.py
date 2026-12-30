@@ -726,5 +726,7 @@ def test_retained_batch_failure_uses_portable_recovery_vocabulary(
 
     resumed = api.batch(manifest, output, native_tools=native, resume=True)
     assert resumed == result
+    assert result.publications["batch-initial-summary"] == "committed"
+    assert resumed.publications["batch-initial-summary"] == "not-requested"
     assert journal.read_bytes() == journal_before
     assert summary.read_bytes() == summary_before

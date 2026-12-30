@@ -15,8 +15,8 @@ from jsonschema.protocols import Validator
 from referencing import Registry, Resource
 
 EXECUTABLE = Path(sys.executable).with_name("odfa11y.exe" if os.name == "nt" else "odfa11y")
-CLI_CONTRACT = "odfa11y-cli/2"
-ENVELOPE_VERSION = 2
+CLI_CONTRACT = "odfa11y-cli/3"
+ENVELOPE_VERSION = 3
 FINDINGS = 2
 
 
@@ -144,6 +144,42 @@ def _check_batch(source: str) -> None:
     _require((Path("plans") / "guide.toml").is_file(), "Batch generation produced no plan.")
 
 
+def _check_native_target_policy() -> None:
+    config = _envelope(
+        _invoke("--json", "config", "show", "--profile", "pdf", "--pdf-target", "ua2"),
+        code=0,
+        kind="result",
+    )
+    choice = config["payload"]["applicability"]["pdf_target"]
+    _require(choice["state"] == "unqualified", choice)
+    _require(choice["reason_code"] == "native-pdf-target-requires-production", choice)
+    help_record = _envelope(_invoke("--json", "run", "--help"), code=0, kind="help")
+    option = next(
+        item for item in help_record["descriptor"]["arguments"] if item["id"] == "pdf_target"
+    )
+    _require(option["choices"] == ["ua1", "ua2"], option)
+    _require(option["profile_constraints"]["pdf"]["ua2"] == choice, option)
+    refused = _envelope(
+        _invoke(
+            "--json",
+            "run",
+            "missing.odt",
+            "--plan",
+            "missing.toml",
+            "--output-dir",
+            "unused-output",
+            "--profile",
+            "pdf",
+            "--pdf-target",
+            "ua2",
+        ),
+        code=4,
+        kind="invocation-error",
+    )
+    _require(refused["failure"]["code"] == choice["reason_code"], refused)
+    _require(not Path("unused-output").exists(), "The unqualified run published output.")
+
+
 def main() -> None:
     version = _invoke("--json", "--version")
     module = _invoke("--json", "--version", module=True)
@@ -156,6 +192,7 @@ def main() -> None:
     _require(value["version"] == distribution("odfa11y").version, value)
     _envelope(_invoke("--json", "evidence", "unlisted", "--help"), code=4, kind="invocation-error")
     _check_machine_help()
+    _check_native_target_policy()
     for tokens in (
         ("batch", "batch.toml", "--dry-run"),
         ("remediate", "original.fodt", "candidate.fodt", "--dry-run"),
@@ -179,6 +216,7 @@ def main() -> None:
     )
     result = _envelope(audited, code=FINDINGS, kind="result")
     _require(result["command"] == "audit" and result["outcome_kind"] == "errors", result)
+    _require(isinstance(result["publications"], dict), result)
     item = result["payload"]["inputs"][0]
     _require(item["source_name"] == source and "outcome_kind" not in result["payload"], result)
     _require(

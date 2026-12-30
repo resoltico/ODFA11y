@@ -29,12 +29,16 @@ from odfa11y.odf import OdfDocument
 from odfa11y.pdf.fidelity import compare_pdfs
 from odfa11y.plans import Pagination, Plan
 from odfa11y.progress import ProgressObserver, Step, step
-from odfa11y.publish import publish_directory, require_empty_directory, staging_sibling
+from odfa11y.publish import (
+    publish_directory,
+    require_empty_directory,
+    staging_sibling,
+)
 from odfa11y.remediate.catalogue import load_plan
 from odfa11y.report import Report, outcome_kind
 from odfa11y.report.command import local_failure
 from odfa11y.report.sarif import SarifSources, preflight_sarif
-from odfa11y.status import OutcomeKind, combine_statuses
+from odfa11y.status import CommitObservation, OutcomeKind, combine_statuses
 lazy from odfa11y.plans import FidelityPolicy
 
 PDF_MAGIC = b"%PDF"
@@ -128,7 +132,7 @@ def compare_documents(
 class ComparisonResult:
     """A fidelity report under an explicit acceptance policy."""
 
-    schema_version: Literal[3] = field(default=3, init=False)
+    schema_version: Literal[4] = field(default=4, init=False)
 
     report: Report | None
     strict: bool = False
@@ -136,6 +140,26 @@ class ComparisonResult:
     difference_output: OutputReceipt | None = None
     secondary_failure: Failure | None = None
     _error: OdfA11yError | None = None
+    _difference_without_receipt: Literal[
+        CommitObservation.NOT_REQUESTED, CommitObservation.NO_IMAGES, CommitObservation.UNPUBLISHED
+    ] = CommitObservation.NOT_REQUESTED
+
+    @JsonProperty
+    def difference_state(self) -> CommitObservation:
+        """Distinguish no images from an unrequested or failed output."""
+        if self.difference_output is not None:
+            return self.difference_output.commit_observation
+        return self._difference_without_receipt
+
+    @property
+    def publications(self) -> dict[str, CommitObservation]:
+        """Describe the independent named destinations without exposing their paths."""
+        sarif = (
+            self.representation.commit_observation
+            if self.representation is not None
+            else CommitObservation.NOT_REQUESTED
+        )
+        return {"differences": self.difference_state, "sarif": sarif}
 
     @JsonProperty
     def failure(self) -> Failure | None:
@@ -188,6 +212,8 @@ class ComparisonResult:
             self.secondary_failure,
             self.failure,
         )
+        if any(failures) and CommitObservation.COMMITTED in self.publications.values():
+            return Remedy(RemedyAction.VERIFY_OUTPUT)
         return next(
             (failure.remedy for failure in failures if failure is not None and failure.remedy), None
         )
@@ -271,13 +297,31 @@ def compare(
                 if destination is not None and differences is not None and differences.is_dir()
                 else None
             )
-            result = ComparisonResult(report, strict, difference_output=receipt)
+            result = ComparisonResult(
+                report,
+                strict,
+                difference_output=receipt,
+                _difference_without_receipt=(
+                    CommitObservation.NO_IMAGES
+                    if destination is not None and receipt is None
+                    else CommitObservation.NOT_REQUESTED
+                ),
+            )
     except (OdfA11yError, OSError, KeyboardInterrupt) as exc:
         if result is None:
             if isinstance(exc, KeyboardInterrupt):
                 raise
             error = IoFailure.from_oserror(exc) if isinstance(exc, OSError) else exc
-            result = ComparisonResult(None, strict, _error=error)
+            result = ComparisonResult(
+                None,
+                strict,
+                _error=error,
+                _difference_without_receipt=(
+                    CommitObservation.UNPUBLISHED
+                    if destination is not None
+                    else CommitObservation.NOT_REQUESTED
+                ),
+            )
         else:
             result = replace(result, secondary_failure=_comparison_cleanup_failure(result, exc))
     if sarif is None:

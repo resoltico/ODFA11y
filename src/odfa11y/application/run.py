@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Prepare one captured, parsed run before creating user-visible output."""
 
-import platform
 import tempfile
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -9,7 +8,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from odfa11y.application.native import NativeTools
-from odfa11y.application.settings import WorkflowSettings, execution_settings
+from odfa11y.application.settings import (
+    WorkflowSettings,
+    execution_settings,
+    require_native_family,
+    require_native_office_version,
+)
 from odfa11y.application.tools import Tools
 from odfa11y.budget import Budget
 from odfa11y.capture import CapturedSource, capture_source
@@ -17,7 +21,7 @@ from odfa11y.errors import InvalidOption, IoFailure
 from odfa11y.evidence import require_free_directory
 from odfa11y.families import require_spec
 from odfa11y.native.tools import ResolvedTools
-from odfa11y.odf import Family, OdfDocument, Use
+from odfa11y.odf import OdfDocument, Use
 from odfa11y.pdf.validation import PdfTarget
 from odfa11y.plans import Plan
 from odfa11y.progress import ProgressDelivery, ProgressObserver, Step, step
@@ -130,14 +134,18 @@ def _run_with_tools(
                 if private_validator_report is not None:
                     _check_private_report(private_validator_report, target, profile)
                 selected = plan if isinstance(plan, Plan) else load_plan(plan)
-                resolved = resolve_tools()
                 captured = captured_source or lifetime.enter_context(
                     capture_source(Path(source), checkpoint=budget.check_time)
                 )
                 document = OdfDocument.open(captured.path)
                 document.require(Use.AUDIT)
                 family = require_spec(document.kind)
-                _require_qualified_export(pdf_target, profile, family.family, resolved)
+                require_native_family(pdf_target, family.family)
+                resolved = resolve_tools()
+                office = resolved.libreoffice
+                require_native_office_version(
+                    pdf_target, office.identity.version if office else None
+                )
                 decisions = compile_decisions(document, selected, source_sha256=captured.digest)
                 budget.check_time()
                 state = RunState(
@@ -188,27 +196,3 @@ def _check_private_report(path: Path, target: Path, profile: Profile) -> None:
         message = "Select an existing private directory for raw validator output."
         raise InvalidOption(message)
     require_file_destination(path)
-
-
-def _require_qualified_export(
-    target: PdfTarget,
-    profile: Profile,
-    family: Family,
-    tools: ResolvedTools,
-) -> None:
-    office = tools.libreoffice
-    if profile < Profile.PDF or target is PdfTarget.UA1:
-        return
-    if not (
-        target is PdfTarget.UA2
-        and profile is Profile.PRODUCTION
-        and family is Family.TEXT
-        and platform.system() == "Darwin"
-        and platform.machine() == "arm64"
-        and office is not None
-        and office.identity.version == "26.8.4.1"
-    ):
-        message = (
-            "Native PDF/UA-2 requires the qualified macOS Writer stack and production validation."
-        )
-        raise InvalidOption(message)

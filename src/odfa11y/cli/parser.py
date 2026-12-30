@@ -13,6 +13,7 @@ from odfa11y.api import (
     OutcomeKind,
     PdfTarget,
     Tools,
+    WorkflowOption,
 )
 
 from .exit_codes import command_exit
@@ -58,17 +59,26 @@ class TerminalParser(argparse.ArgumentParser):
         self.leaf = leaf
         self.arguments: list[argparse.Action] = []
         self._inherited_defaults: dict[str, object] = {}
+        self._profile_options: dict[str, WorkflowOption] = {}
         self.children: dict[str, TerminalParser] = {}
         self._child_parsers = None
         kwargs.setdefault("allow_abbrev", False)
         kwargs.setdefault("add_help", False)
         super().__init__(*args, **kwargs)
 
-    def add_argument(self, *args, inherited_default: object = None, **kwargs) -> argparse.Action:
+    def add_argument(
+        self,
+        *args,
+        inherited_default: object = None,
+        profile_option: WorkflowOption | None = None,
+        **kwargs,
+    ) -> argparse.Action:
         action = super().add_argument(*args, **kwargs)
         self.arguments.append(action)
         if inherited_default is not None:
             self._inherited_defaults[action.dest] = inherited_default
+        if profile_option is not None:
+            self._profile_options[action.dest] = profile_option
         return action
 
     @property
@@ -84,7 +94,11 @@ class TerminalParser(argparse.ArgumentParser):
             "path": list(self.path),
             "commands": list(self.children),
             "arguments": [
-                _argument(action, self._inherited_defaults.get(action.dest, action.default))
+                _argument(
+                    action,
+                    self._inherited_defaults.get(action.dest, action.default),
+                    self._profile_options.get(action.dest),
+                )
                 for action in self.arguments
             ],
             "outputs": []
@@ -155,7 +169,7 @@ class _Show(argparse.Action):
         )
 
 
-CLI_CONTRACT = "odfa11y-cli/2"
+CLI_CONTRACT = "odfa11y-cli/3"
 
 
 def _display_options(parser: TerminalParser) -> None:
@@ -163,9 +177,11 @@ def _display_options(parser: TerminalParser) -> None:
     parser.add_argument("--version", action=_Show, nargs=0, help="Show version and CLI contract.")
 
 
-def _argument(action: argparse.Action, default: object) -> dict:
+def _argument(
+    action: argparse.Action, default: object, profile_option: WorkflowOption | None
+) -> dict:
     arity = 1 if action.nargs is None else action.nargs
-    return {
+    descriptor = {
         "id": action.dest,
         "flags": action.option_strings,
         "arity": arity,
@@ -173,6 +189,16 @@ def _argument(action: argparse.Action, default: object) -> dict:
         "choices": [str(value) for value in (action.choices or ())],
         "default": None if default == argparse.SUPPRESS else default,
     }
+
+    if profile_option is not None and (constraints := profile_option.profile_constraints):
+        descriptor["choices"] = list(profile_option.choices)
+        descriptor["profile_constraints"] = {
+            profile.value: {
+                target.value: assessment.as_dict() for target, assessment in targets.items()
+            }
+            for profile, targets in constraints.items()
+        }
+    return descriptor
 
 
 def command_scopes(parser: TerminalParser | None = None) -> Iterator[TerminalParser]:
@@ -563,14 +589,21 @@ def _workflow_settings(parser) -> None:
             if isinstance(option.default, float)
             else (f" Default: {option.default}." if option.default is not None else "")
         )
-        choices = " ".join(
-            f"{value}: {value.meaning}" for value in option.choices if hasattr(value, "meaning")
+        constrained = option.profile_constraints is not None
+        values = option.choices or None
+        help_text = (
+            option.profile_help
+            if constrained
+            else " ".join(
+                f"{value}: {value.meaning}" for value in option.choices if hasattr(value, "meaning")
+            )
         )
         parser.add_argument(
             option.flag,
             dest=option.id,
             inherited_default=option.default,
-            choices=option.choices or None,
-            metavar=option.metavar,
-            help=" ".join(filter(None, (option.description + suffix, choices))),
+            profile_option=option if constrained else None,
+            choices=None if constrained else values,
+            metavar="{" + ",".join(option.choices) + "}" if constrained else option.metavar,
+            help=" ".join(filter(None, (option.description + suffix, help_text))),
         )

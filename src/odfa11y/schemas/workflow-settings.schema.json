@@ -19,11 +19,36 @@
                 "type": "null"
               }
             ]
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "inactive-for-profile",
+                  "native-pdf-target-requires-production",
+                  "pdf-target-audit-only",
+                  "native-pdf-target-requires-qualified-stack"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "active",
+              "inactive",
+              "unqualified",
+              "qualification-required"
+            ]
           }
         },
         "required": [
-          "active",
-          "reason"
+          "state",
+          "reason_code",
+          "reason",
+          "active"
         ],
         "type": "object"
       },
@@ -68,7 +93,7 @@
     },
     "schema_version": {
       "enum": [
-        2
+        3
       ]
     },
     "soffice": {

@@ -34,7 +34,7 @@ from odfa11y.publish import (
 from odfa11y.remediate.catalogue import load_plan
 from odfa11y.report.command import invocation_failure
 from odfa11y.run.record import RUN_CONTRACT, RunProvenance
-from odfa11y.status import OutcomeKind, Profile, WarningPolicy, combine_statuses
+from odfa11y.status import CommitObservation, OutcomeKind, Profile, WarningPolicy, combine_statuses
 from odfa11y.tool_timeout import Timeout
 
 
@@ -165,6 +165,13 @@ class BulkPlan:
     failure: Failure | None = None
     schema_version: Literal[2] = field(default=2, init=False)
 
+    _commit: CommitObservation = CommitObservation.COMMITTED
+
+    @property
+    def commit_observation(self) -> CommitObservation:
+        """Return whether the plans directory was published."""
+        return self._commit
+
     @JsonProperty
     def outcome_kind(self) -> OutcomeKind:
         """Return a refusal status when a source could not be planned."""
@@ -201,7 +208,7 @@ def bulk_plan(batch_file: Path, destination: Path) -> BulkPlan:
                 failure = representation.failure or (
                     representation.output.failure if representation.output is not None else None
                 )
-                return BulkPlan((), tuple(refused), failure)
+                return BulkPlan((), tuple(refused), failure, _commit=CommitObservation.UNPUBLISHED)
         try:
             publish_directory(stage, destination)
         except CommittedOutputFailure as error:

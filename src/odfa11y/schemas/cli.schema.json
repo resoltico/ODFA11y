@@ -126,6 +126,9 @@
         "difference_output": {
           "$ref": "urn:odfa11y:schema:comparison#/properties/difference_output"
         },
+        "difference_state": {
+          "$ref": "urn:odfa11y:schema:comparison#/properties/difference_state"
+        },
         "failure": {
           "$ref": "urn:odfa11y:schema:comparison#/properties/failure"
         },
@@ -158,6 +161,7 @@
         "representation",
         "difference_output",
         "secondary_failure",
+        "difference_state",
         "failure",
         "inspection_outcome",
         "next_action"
@@ -998,8 +1002,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-audit"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1007,7 +1026,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1032,8 +1052,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-plan-create"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1041,7 +1076,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1066,8 +1102,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-plan-check"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1075,7 +1126,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1100,8 +1152,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-plan-diff"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1109,7 +1176,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1134,8 +1202,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-plan-format"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1143,7 +1226,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1168,8 +1252,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-remediate-preview"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1177,7 +1276,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1202,8 +1302,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-remediate-publish"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1211,7 +1326,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1236,8 +1352,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-export"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1245,7 +1376,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1270,8 +1402,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-compare"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1279,7 +1426,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1304,8 +1452,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-run"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1313,7 +1476,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1338,8 +1502,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-batch-run"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1347,7 +1526,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1372,8 +1552,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-batch-preview"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1381,7 +1576,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1406,8 +1602,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-batch-generate-plans"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1415,7 +1626,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1440,8 +1652,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-evidence-verify"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1449,7 +1676,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1474,8 +1702,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-evidence-prepare-review"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1483,7 +1726,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1508,8 +1752,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-evidence-finalize-review"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1517,7 +1776,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1542,8 +1802,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-evidence-prepare-attachment"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1551,7 +1826,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1576,8 +1852,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-example-copy"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1585,7 +1876,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1610,8 +1902,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-doctor"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1619,7 +1926,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1644,8 +1952,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-config-show"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1653,7 +1976,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1678,8 +2002,23 @@
         "payload": {
           "$ref": "urn:odfa11y:schema:cli#/$defs/result-explain"
         },
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
+        },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1687,7 +2026,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "payload"
+        "payload",
+        "publications"
       ],
       "type": "object"
     },
@@ -1785,7 +2125,7 @@
           ]
         },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1809,18 +2149,32 @@
         "kind": {
           "const": "internal-failure"
         },
+        "next_action": {
+          "enum": [
+            "verify-output",
+            null
+          ]
+        },
         "outcome_kind": {
           "const": "execution-failure"
         },
-        "primary_output": {
-          "enum": [
-            "committed",
-            "unpublished",
-            "unknown"
-          ]
+        "publications": {
+          "additionalProperties": {
+            "enum": [
+              "committed",
+              "unpublished",
+              "unknown",
+              "not-requested",
+              "no-images"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]+(?:-[a-z]+)*$"
+          },
+          "type": "object"
         },
         "schema_version": {
-          "const": 2
+          "const": 3
         }
       },
       "required": [
@@ -1828,7 +2182,8 @@
         "kind",
         "command",
         "outcome_kind",
-        "primary_output"
+        "publications",
+        "next_action"
       ],
       "type": "object"
     },
@@ -1876,6 +2231,89 @@
                   },
                   "id": {
                     "type": "string"
+                  },
+                  "profile_constraints": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "pdf": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "ua1": {
+                            "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+                          },
+                          "ua2": {
+                            "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+                          },
+                          "wt1a": {
+                            "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+                          },
+                          "wt1r": {
+                            "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+                          }
+                        },
+                        "required": [
+                          "ua1",
+                          "ua2",
+                          "wt1a",
+                          "wt1r"
+                        ],
+                        "type": "object"
+                      },
+                      "production": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "ua1": {
+                            "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+                          },
+                          "ua2": {
+                            "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+                          },
+                          "wt1a": {
+                            "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+                          },
+                          "wt1r": {
+                            "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+                          }
+                        },
+                        "required": [
+                          "ua1",
+                          "ua2",
+                          "wt1a",
+                          "wt1r"
+                        ],
+                        "type": "object"
+                      },
+                      "source": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "ua1": {
+                            "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+                          },
+                          "ua2": {
+                            "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+                          },
+                          "wt1a": {
+                            "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+                          },
+                          "wt1r": {
+                            "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+                          }
+                        },
+                        "required": [
+                          "ua1",
+                          "ua2",
+                          "wt1a",
+                          "wt1r"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "source",
+                      "pdf",
+                      "production"
+                    ],
+                    "type": "object"
                   },
                   "required": {
                     "type": "boolean"
@@ -1936,7 +2374,7 @@
           "const": "help"
         },
         "schema_version": {
-          "const": 2
+          "const": 3
         },
         "text": {
           "type": "string"
@@ -1975,13 +2413,13 @@
           "type": "object"
         },
         "cli_contract": {
-          "const": "odfa11y-cli/2"
+          "const": "odfa11y-cli/3"
         },
         "kind": {
           "const": "version"
         },
         "schema_version": {
-          "const": 2
+          "const": 3
         },
         "version": {
           "type": "string"

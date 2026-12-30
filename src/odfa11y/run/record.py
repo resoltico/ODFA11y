@@ -18,6 +18,7 @@ from odfa11y.odf import Detection, provenance
 from odfa11y.pdf.validation import PdfTarget
 from odfa11y.plans import SOURCE_SHA256_PATTERN, Plan
 from odfa11y.status import (
+    CommitObservation,
     Crashed,
     GateFailed,
     NotApplicable,
@@ -395,6 +396,17 @@ class RunOutputFailure:
     )
     kind: Literal["run-output-failure"] = field(default="run-output-failure", init=False)
     schema_version: Literal[3] = field(default=3, init=False)
+
+    @property
+    def requested_private_commit(self) -> CommitObservation:
+        """Return the private output observation when that output was requested."""
+        return {
+            "private-after-commit": CommitObservation.COMMITTED,
+            "private-write": CommitObservation.UNPUBLISHED,
+            "private-unavailable": CommitObservation.UNPUBLISHED,
+            "evidence-sync": CommitObservation.UNPUBLISHED,
+            "evidence-cleanup": CommitObservation.COMMITTED,
+        }[self.output_phase]
 
     def as_dict(self) -> JsonObject:
         return record_dict(self)

@@ -25,7 +25,10 @@ from odfa11y.application.run import run
 from odfa11y.application.settings import (
     WORKFLOW_OPTIONS,
     SettingApplicability,
+    SettingReason,
+    SettingState,
     WorkflowOption,
+    WorkflowSettingRefusal,
     WorkflowSettings,
     workflow_settings,
 )
@@ -78,6 +81,7 @@ from odfa11y.run.record import (
 )
 from odfa11y.run.review_plan import ReadinessReason, ReviewReadiness, ReviewStage
 from odfa11y.status import (
+    CommitObservation,
     Crashed,
     GateFailed,
     NotApplicable,
@@ -102,6 +106,7 @@ __all__ = [
     "BatchPreview",
     "BatchRecord",
     "BulkPlan",
+    "CommitObservation",
     "ComparisonResult",
     "Crashed",
     "Decision",
@@ -162,6 +167,8 @@ __all__ = [
     "SealedRunOutputError",
     "SealedRunSyncFailure",
     "SettingApplicability",
+    "SettingReason",
+    "SettingState",
     "Skipped",
     "SourceBinding",
     "Stage",
@@ -179,6 +186,7 @@ __all__ = [
     "VerificationResult",
     "WarningPolicy",
     "WorkflowOption",
+    "WorkflowSettingRefusal",
     "WorkflowSettings",
     "__version__",
     "audit",

@@ -23,6 +23,27 @@ def failure_status(error: BaseException) -> OutcomeKind:
     return OutcomeKind(getattr(error, "outcome_kind", OutcomeKind.EXECUTION_FAILURE))
 
 
+class CommitObservation(StrEnum):
+    """Path-free observation of the visibility of one requested output."""
+
+    COMMITTED = "committed"
+    UNPUBLISHED = "unpublished"
+    UNKNOWN = "unknown"
+    NOT_REQUESTED = "not-requested"
+    NO_IMAGES = "no-images"
+
+    @property
+    def meaning(self) -> str:
+        """Describe what is known about the requested output."""
+        return {
+            self.COMMITTED: "The output was committed.",
+            self.UNPUBLISHED: "The operation left the requested output unpublished.",
+            self.UNKNOWN: "The operation could not establish publication.",
+            self.NOT_REQUESTED: "The operation had no request for this output.",
+            self.NO_IMAGES: "The comparison produced no difference images.",
+        }[self]
+
+
 class Profile(StrEnum):
     """The ordered assurance level selected for a run."""
 

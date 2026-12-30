@@ -14,8 +14,10 @@ import pytest
 from jsonschema import ValidationError
 from wcwidth import wcswidth
 
+from odfa11y import publish
 from odfa11y.api import OutputReceipt
 from odfa11y.cli import main, transport
+from tests.fixtures.pdf import text_pdf
 from tests.fixtures.schema import assert_cli_schema
 from tests.fixtures.writer import make_minimal_odt
 
@@ -198,11 +200,12 @@ def test_failed_machine_encoding_after_commit_delivers_one_minimal_frame(
     observed = capsys.readouterr()
     assert not observed.err
     assert assert_cli_schema(observed.out) == {
-        "schema_version": 2,
+        "schema_version": 3,
         "kind": "internal-failure",
         "command": "example copy",
         "outcome_kind": "execution-failure",
-        "primary_output": "committed",
+        "publications": {"output": "committed"},
+        "next_action": "verify-output",
     }
 
 
@@ -344,7 +347,7 @@ def test_machine_result_rejects_retired_envelope_and_a_redundant_outcome(tmp_pat
     assert result["outcome_kind"] == "errors"
     assert result["payload"]["inspection_outcome"] == "errors"
     with pytest.raises(ValidationError):
-        assert_cli_schema(json.dumps({**result, "schema_version": 1}) + "\n")
+        assert_cli_schema(json.dumps({**result, "schema_version": 2}) + "\n")
     result["payload"]["outcome_kind"] = "passed"
     with pytest.raises(ValidationError):
         assert_cli_schema(json.dumps(result) + "\n")
@@ -365,3 +368,57 @@ def test_named_plan_reports_distinct_target_before_opening_missing_source(tmp_pa
     collision = assert_cli_schema(capsys.readouterr().out)
     assert collision["failure"]["remedy"]["action"] == "choose-distinct-file"
     assert output.read_bytes() == before
+
+
+def test_compare_observes_no_images_and_retains_independent_failed_delivery(
+    tmp_path, capsys, monkeypatch
+):
+    left = text_pdf(tmp_path / "left.pdf", [["First actual line"]])
+    right = text_pdf(tmp_path / "right.pdf", [["Other actual line"]])
+    diff = tmp_path / "differences"
+    report = tmp_path / "report.sarif"
+    args = [
+        "--diff-dir",
+        str(diff),
+        "--source-root",
+        str(tmp_path),
+        "--sarif",
+        str(report),
+    ]
+    assert main(["--json", "compare", str(left), str(left), *args]) == 0
+    normal = assert_cli_schema(capsys.readouterr().out)
+    assert normal["publications"] == {"differences": "no-images", "sarif": "committed"}
+    assert normal["payload"]["difference_state"] == "no-images"
+    assert not diff.exists()
+    assert report.is_file()
+    report.unlink()
+
+    assert main(["--json", "compare", str(left), str(right), *args]) == 2
+    dual = assert_cli_schema(capsys.readouterr().out)
+    assert dual["publications"] == {"differences": "committed", "sarif": "committed"}
+    assert report.is_file()
+    assert list(diff.glob("*.png"))
+    diff.rename(tmp_path / "retained-differences")
+    report.unlink()
+
+    original = publish._commit_file
+
+    def refuse_receipt(staging, destination, *args, **kwargs):
+        if destination == report:
+            message = "Synthetic permission failure on the SARIF output."
+            raise PermissionError(message)
+        return original(staging, destination, *args, **kwargs)
+
+    def fail_encoding(_value):
+        message = "Synthetic serialization failure after actual comparison."
+        raise ValueError(message)
+
+    monkeypatch.setattr(publish, "_commit_file", refuse_receipt)
+    monkeypatch.setattr(transport, "_encode", fail_encoding)
+    assert main(["--json", "compare", str(left), str(right), *args]) == 3
+    minimal = assert_cli_schema(capsys.readouterr().out)
+    assert minimal["kind"] == "internal-failure"
+    assert minimal["publications"] == {"differences": "committed", "sarif": "unpublished"}
+    assert minimal["next_action"] == "verify-output"
+    assert list(diff.glob("*.png"))
+    assert not report.exists()

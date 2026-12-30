@@ -4,8 +4,8 @@
 import json
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Any, Literal
+from dataclasses import dataclass, field
+from typing import Any
 
 from odfa11y import api
 
@@ -14,14 +14,14 @@ from .exit_codes import command_exit
 from .parser import CLI_CONTRACT
 from .text import display_text, remedy_hint, terminal_text
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 CAPABILITIES = {
     "sarif": "sarif-stdout/2",
     "evidence": "detached-evidence/4",
     "batch": "batch-summary/3",
 }
 
-type PrimaryOutput = Literal["committed", "unpublished", "unknown"]
+type Publications = dict[str, api.CommitObservation]
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,7 +31,7 @@ class Response:
     text: Callable[[], str] | None = None
     diagnostic: Callable[[], str] | None = None
     raw: bytes | None = None
-    primary_output: PrimaryOutput = "unknown"
+    publications: Publications = field(default_factory=dict)
 
     def write(self, *, machine: bool, command: str, width: int | None = None) -> int:
         if machine:
@@ -42,10 +42,11 @@ class Response:
                     raise RuntimeError(message)
                 return {
                     "outcome_kind": self.outcome,
+                    "publications": self.publications,
                     "payload": result_facts(self.payload()),
                 }
 
-            if not envelope("result", fields, command=command, primary_output=self.primary_output):
+            if not envelope("result", fields, command=command, publications=self.publications):
                 return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
         elif self.raw is not None:
             if self.raw:
@@ -91,20 +92,28 @@ def _encode(value: dict[str, Any]) -> bytes:
     return (text + "\n").encode("utf-8")
 
 
-def _internal_failure(command: str | None, primary_output: PrimaryOutput) -> bytes:
+def _internal_failure(command: str | None, publications: Publications | None) -> bytes:
     # Only static vocabulary and already established command/output facts are available.
+    effects = (
+        publications if publications is not None else {"operation": api.CommitObservation.UNKNOWN}
+    )
+    needs_verification = any(
+        state in {api.CommitObservation.COMMITTED, api.CommitObservation.UNKNOWN}
+        for state in effects.values()
+    )
     value = {
         "schema_version": SCHEMA_VERSION,
         "kind": "internal-failure",
         "command": command,
         "outcome_kind": api.OutcomeKind.EXECUTION_FAILURE,
-        "primary_output": primary_output,
+        "publications": effects,
+        "next_action": api.RemedyAction.VERIFY_OUTPUT.value if needs_verification else None,
     }
     return (json.JSONEncoder(ensure_ascii=True).encode(value) + "\n").encode("ascii")
 
 
 def internal_error(command: str | None) -> int:
-    writer.utf8(_internal_failure(command, "unknown"))
+    writer.utf8(_internal_failure(command, None))
     return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
 
 
@@ -113,7 +122,7 @@ def envelope(
     fields: Callable[[], dict[str, Any]],
     *,
     command: str | None = None,
-    primary_output: PrimaryOutput = "unknown",
+    publications: Publications | None = None,
 ) -> bool:
     """Stage a UTF-8 frame before its one write. Return whether encoding succeeded."""
     try:
@@ -122,7 +131,7 @@ def envelope(
             value["command"] = command
         data = _encode(value)
     except Exception, KeyboardInterrupt:
-        writer.utf8(_internal_failure(command, primary_output))
+        writer.utf8(_internal_failure(command, publications))
         return False
     writer.utf8(data)
     return True
