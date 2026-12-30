@@ -193,7 +193,13 @@ def test_stop_between_items_preserves_the_measured_prefix(
 
 @pytest.mark.parametrize(
     ("conflict", "cleanup", "exit_code"),
-    [(True, False, 4), (False, True, 3), (True, True, 3)],
+    [
+        (True, None, 4),
+        (False, "io-failure", 3),
+        (True, "io-failure", 3),
+        (False, "batch-interrupted", 3),
+        (True, "batch-interrupted", 3),
+    ],
 )
 def test_cleanup_failure_has_independent_diagnostic_and_effective_exit(
     tmp_path: Path,
@@ -201,7 +207,7 @@ def test_cleanup_failure_has_independent_diagnostic_and_effective_exit(
     capsys,
     *,
     conflict: bool,
-    cleanup: bool,
+    cleanup: str | None,
     exit_code: int,
 ) -> None:
     manifest = _inputs(tmp_path, "first", "second")
@@ -219,6 +225,8 @@ def test_cleanup_failure_has_independent_diagnostic_and_effective_exit(
             yield snapshot
         if cleanup and path == manifest:
             at_cleanup.append(_durable_files(output))
+            if cleanup == "batch-interrupted":
+                raise KeyboardInterrupt
             message = "Controlled private capture cleanup failure."
             raise OSError(errno.EIO, message)
 
@@ -229,6 +237,7 @@ def test_cleanup_failure_has_independent_diagnostic_and_effective_exit(
     assert frame["outcome_kind"] == ("execution-failure" if cleanup else "usage-error")
     assert payload["items"][0]["evidence"] == "first"
     assert payload["recovery"] is None
+    assert payload["status"] == ("interrupted" if cleanup == "batch-interrupted" else "failed")
     if conflict:
         assert payload["failure"]["code"] == "output-occupied"
         assert payload["failure"]["outcome_kind"] == "usage-error"
@@ -238,9 +247,11 @@ def test_cleanup_failure_has_independent_diagnostic_and_effective_exit(
         assert payload["failure"] is None
         assert payload["items"][1]["evidence"] == "second"
     if cleanup:
-        assert payload["cleanup_failure"]["code"] == "io-failure"
+        assert payload["cleanup_failure"]["code"] == cleanup
         assert payload["cleanup_failure"]["outcome_kind"] == "execution-failure"
-        assert "private capture cleanup" in payload["cleanup_failure"]["message"]
+        assert (
+            "interrupted" if cleanup == "batch-interrupted" else "private capture cleanup"
+        ) in payload["cleanup_failure"]["message"]
         assert _durable_files(output) == at_cleanup[0]
     else:
         assert payload["cleanup_failure"] is None

@@ -252,6 +252,8 @@ class BatchRecord:
             return None
         if self.remaining_ids:
             return RecordedRemedy(RemedyAction.RESUME_BATCH)
+        if self._summary_commit is CommitObservation.NOT_REQUESTED and not self._summary_pending:
+            return None
         if self._summary_commit is CommitObservation.COMMITTED and not self._summary_pending:
             return RecordedRemedy(RemedyAction.VERIFY_OUTPUT)
         if self._summary_commit is CommitObservation.UNKNOWN:

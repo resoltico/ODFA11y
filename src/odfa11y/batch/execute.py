@@ -167,6 +167,13 @@ class _CheckpointScan:
     unmeasured_ids: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class _BatchStop:
+    failure: RecordedFailure
+    interrupted: bool
+    blocked: bool
+
+
 def execute(
     batch_file: str | Path,
     output_dir: str | Path,
@@ -273,12 +280,13 @@ def _initialize(
         if isinstance(error, OutputOccupied) and commit is CommitObservation.UNPUBLISHED:
             remedy = Remedy(RemedyAction.CHOOSE_BATCH_ROOT, run.output.name)
             raise OutputOccupied(error.message, remedy=remedy) from error
+        stop = _observe_stop(error, run.output)
         return replace(
             record,
-            failure=_stop_failure(error, run.output),
-            _interrupted=isinstance(error, KeyboardInterrupt | BudgetExceeded),
+            failure=stop.failure,
+            _interrupted=stop.interrupted,
             _root_commit=commit,
-            _blocked=isinstance(error, OutputOccupied),
+            _blocked=stop.blocked,
             _summary_commit=CommitObservation.NOT_REQUESTED,
         )
     return replace(record, _root_commit=commit)
@@ -287,14 +295,15 @@ def _initialize(
 def _after_batch_cleanup(
     result: BatchRecord, output: Path, error: OSError | OdfA11yError | KeyboardInterrupt
 ) -> BatchRecord:
-    observed = _stop_failure(error, output)
+    stop = _observe_stop(error, output)
     cleanup_failure = replace(
-        observed, message=f"Batch cleanup failed. {observed.message}", remedy=None
+        stop.failure, message=f"Batch cleanup failed. {stop.failure.message}", remedy=None
     )
     return replace(
         result,
         _cleanup_failure=cleanup_failure,
-        _blocked=result._blocked or isinstance(error, OutputOccupied),
+        _interrupted=result._interrupted or stop.interrupted,
+        _blocked=result._blocked or stop.blocked,
     )
 
 
@@ -434,13 +443,7 @@ def _finish_items(
     write_summary: bool,
 ) -> BatchRecord:
     result = replace(record, items=completed, _complete=True, _summary_pending=False)
-    if not write_summary:
-        return replace(
-            result,
-            _summary=run.project_summary(result),
-            _summary_commit=CommitObservation.NOT_REQUESTED,
-        )
-    return _publish_summary(run, result)
+    return _finish_summary(run, result, write=write_summary)
 
 
 def _start_items(
@@ -454,7 +457,7 @@ def _start_items(
     if (retained := sum(checkpoint.byte_count for checkpoint in checkpoints)) > 0:
         run.budget.retain(retained)
     if first_summary:
-        return _publish_summary(run, record, initial=True)
+        return _finish_summary(run, record, initial=True)
     return record
 
 
@@ -477,8 +480,8 @@ def _finish_stopped(
     error: OSError | OdfA11yError | KeyboardInterrupt,
     write_summary: bool,
 ) -> BatchRecord:
-    failure = _stop_failure(error, run.output)
-    interrupted = isinstance(error, KeyboardInterrupt | BudgetExceeded)
+    stop = _observe_stop(error, run.output)
+    failure = stop.failure
     conflict = scan.blocker
     if conflict is not None and conflict != failure:
         strongest = (
@@ -491,13 +494,13 @@ def _finish_stopped(
         )
     observed = (*completed, *(checkpoint.result for checkpoint in scan.items))
     record = replace(record, _unmeasured_ids=scan.unmeasured_ids)
-    if conflict is not None or isinstance(error, OutputOccupied):
-        return _blocked_batch(replace(record, _interrupted=interrupted), observed, failure)
+    if conflict is not None or stop.blocked:
+        return _blocked_batch(replace(record, _interrupted=stop.interrupted), observed, failure)
     result = replace(
         record,
         items=observed,
         failure=failure,
-        _interrupted=interrupted,
+        _interrupted=stop.interrupted,
         _journal_work=tuple(
             (checkpoint.result.id, checkpoint.journal_work)
             for checkpoint in scan.items
@@ -509,7 +512,7 @@ def _finish_stopped(
     )
     if not write_summary or scan.unmeasured_ids:
         return replace(result, _summary_commit=CommitObservation.NOT_REQUESTED)
-    return _publish_summary(run, replace(result, _summary_pending=True))
+    return _finish_summary(run, replace(result, _summary_pending=True))
 
 
 def _blocked_batch(
@@ -551,53 +554,79 @@ def _untouched(run: _Execution) -> bool:
     )
 
 
-def _publish_summary(run: _Execution, record: BatchRecord, *, initial: bool = False) -> BatchRecord:
-    summary = run.project_summary(record)
-    failure = None
-    blocked = False
-    interrupted = record._interrupted
+def _finish_summary(
+    run: _Execution, record: BatchRecord, *, initial: bool = False, write: bool = True
+) -> BatchRecord:
+    """Observe preparation, an optional write, and the typed result of this phase."""
+    summary = None
+    commit = CommitObservation.NOT_REQUESTED
     try:
-        publish_summary(run.output, summary)
-    except (CommittedOutputFailure, PublicationInterruption) as error:
-        commit = CommitObservation.COMMITTED
-        failure = _stop_failure(error, run.output)
-        interrupted = interrupted or isinstance(error, PublicationInterruption)
-    except KeyboardInterrupt as error:
-        commit = CommitObservation.UNKNOWN
-        failure = _stop_failure(error, run.output)
-        interrupted = True
-    except (OSError, OdfA11yError) as error:
-        commit = CommitObservation.UNPUBLISHED
-        failure = _stop_failure(error, run.output)
-        blocked = isinstance(error, OutputOccupied)
-    else:
-        commit = CommitObservation.COMMITTED
+        summary = run.project_summary(record)
+        if write:
+            commit = CommitObservation.UNKNOWN
+            publish_summary(run.output, summary)
+            commit = CommitObservation.COMMITTED
+        return _summary_result(record, summary, commit, initial=initial, write=write)
+    except (OSError, OdfA11yError, KeyboardInterrupt) as error:
+        if commit is CommitObservation.UNKNOWN:
+            if isinstance(error, CommittedOutputFailure | PublicationInterruption):
+                commit = CommitObservation.COMMITTED
+            elif not isinstance(error, KeyboardInterrupt):
+                commit = CommitObservation.UNPUBLISHED
+        return _summary_result(
+            record,
+            summary,
+            commit,
+            initial=initial,
+            write=write,
+            stop=_observe_stop(error, run.output),
+        )
 
+
+def _summary_result(
+    record: BatchRecord,
+    summary: BatchSummary | None,
+    commit: CommitObservation,
+    *,
+    initial: bool,
+    write: bool,
+    stop: _BatchStop | None = None,
+) -> BatchRecord:
     # A successful initial write is interim. Retain its snapshot when a
     # post-commit failure stops execution before any final write.
-    exposed = commit is CommitObservation.COMMITTED and (not initial or failure is not None)
+    expose = (commit is CommitObservation.COMMITTED and (not initial or stop is not None)) or (
+        not write and stop is None
+    )
+    pending = write and stop is not None and commit is CommitObservation.NOT_REQUESTED
     return replace(
         record,
-        summary_failure=failure,
-        _summary=summary if exposed else None,
-        _blocked=blocked,
-        _interrupted=interrupted,
+        summary_failure=stop.failure if stop else None,
+        _summary=summary if expose else None,
+        _summary_pending=record._summary_pending or pending,
+        _blocked=record._blocked or bool(stop and stop.blocked),
+        _interrupted=record._interrupted or bool(stop and stop.interrupted),
         _initial_summary_commit=commit if initial else record._initial_summary_commit,
         _summary_commit=CommitObservation.NOT_REQUESTED if initial else commit,
     )
 
 
-def _stop_failure(
-    error: KeyboardInterrupt | OSError | OdfA11yError, output: Path
-) -> RecordedFailure:
+def _observe_stop(error: KeyboardInterrupt | OSError | OdfA11yError, output: Path) -> _BatchStop:
     if isinstance(error, KeyboardInterrupt):
-        return RecordedFailure(
+        failure = RecordedFailure(
             "batch-interrupted",
-            "The batch was interrupted. Verify recorded evidence before resuming.",
+            "The batch was interrupted.",
             OutcomeKind.EXECUTION_FAILURE,
         )
-    failure = IoFailure.from_oserror(error) if isinstance(error, OSError) else error
-    return _redact_failure(failure.as_record(), Redactor.for_locations({"output": output}))
+    else:
+        diagnostic = IoFailure.from_oserror(error) if isinstance(error, OSError) else error
+        failure = _redact_failure(
+            diagnostic.as_record(), Redactor.for_locations({"output": output})
+        )
+    return _BatchStop(
+        failure,
+        interrupted=isinstance(error, KeyboardInterrupt | BudgetExceeded),
+        blocked=isinstance(error, OutputOccupied),
+    )
 
 
 def _project_remaining(
@@ -687,7 +716,7 @@ def _final_item(
 
 
 def _checkpoint_failure(error: OSError | OdfA11yError, output: Path) -> RecordedFailure:
-    return replace(_stop_failure(error, output), remedy=None)
+    return replace(_observe_stop(error, output).failure, remedy=None)
 
 
 def _process_item(
