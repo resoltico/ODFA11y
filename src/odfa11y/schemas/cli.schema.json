@@ -113,18 +113,18 @@
         }
       },
       "required": [
-        "cleanup_failure",
-        "failure",
-        "items",
-        "pending_ids",
         "profile",
-        "recovery",
-        "remaining_ids",
-        "schema_version",
-        "status",
+        "items",
+        "warning_policy",
+        "failure",
         "summary_failure",
         "unmeasured_ids",
-        "warning_policy"
+        "cleanup_failure",
+        "status",
+        "schema_version",
+        "pending_ids",
+        "remaining_ids",
+        "recovery"
       ],
       "type": "object"
     },
@@ -2394,51 +2394,6 @@
         "command",
         "text",
         "descriptor"
-      ],
-      "type": "object"
-    },
-    {
-      "additionalProperties": false,
-      "properties": {
-        "capabilities": {
-          "additionalProperties": false,
-          "properties": {
-            "batch": {
-              "const": "batch-result/4"
-            },
-            "evidence": {
-              "const": "detached-evidence/4"
-            },
-            "sarif": {
-              "const": "sarif-stdout/2"
-            }
-          },
-          "required": [
-            "sarif",
-            "evidence",
-            "batch"
-          ],
-          "type": "object"
-        },
-        "cli_contract": {
-          "const": "odfa11y-cli/3"
-        },
-        "kind": {
-          "const": "version"
-        },
-        "schema_version": {
-          "const": 3
-        },
-        "version": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "schema_version",
-        "kind",
-        "version",
-        "cli_contract",
-        "capabilities"
       ],
       "type": "object"
     }

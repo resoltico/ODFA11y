@@ -4,20 +4,20 @@
 import json
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Literal
-lazy from pathlib import Path
+from typing import Annotated, Literal
 
 from odfa11y.batch.journal import CompletedRun
-from odfa11y.contracts import JsonProperty, record_dict
+from odfa11y.contracts import JsonProperty, Pattern, record_dict
 from odfa11y.errors import InvalidOption, RemedyAction
 from odfa11y.evidence.failure import RecordedFailure, RecordedRemedy
-from odfa11y.publish import publish_file
 from odfa11y.run.record import RunRecord, StageResult
 from odfa11y.status import CommitObservation, OutcomeKind, Profile, WarningPolicy, combine_statuses
 lazy from odfa11y.contracts import JsonObject
 lazy from odfa11y.progress import ProgressDeliveryFailure, Stage
 
-BATCH_RESULT_VERSION = 4
+BATCH_RESULT_VERSION: Literal[4] = 4
+
+type BatchStatus = Literal["running", "completed", "failed", "interrupted"]
 
 
 class JournalWork(StrEnum):
@@ -87,8 +87,32 @@ class BatchItemResult:
 
 
 @dataclass(frozen=True, slots=True)
+class BatchSummary:
+    """A durable checkpoint projection bound to the immutable journal identity."""
+
+    journal_sha256: Annotated[str, Pattern(r"^[0-9a-f]{64}$")]
+    profile: Profile
+    items: tuple[BatchItemResult, ...]
+    warning_policy: WarningPolicy
+    failure: RecordedFailure | None
+    summary_failure: RecordedFailure | None
+    outcome_kind: OutcomeKind
+    status: BatchStatus
+    pending_ids: tuple[str, ...]
+    remaining_ids: tuple[str, ...]
+    recovery: RecordedRemedy | None
+    schema_version: Literal[4] = field(default=4, init=False)
+
+    def as_dict(self) -> JsonObject:
+        return record_dict(self)
+
+    def to_bytes(self) -> bytes:
+        return (json.dumps(self.as_dict(), indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+@dataclass(frozen=True, slots=True)
 class BatchRecord:
-    """One durable snapshot of independently executed batch items."""
+    """The live batch result, including invocation-only observations."""
 
     profile: Profile
     items: tuple[BatchItemResult, ...] = ()
@@ -133,12 +157,12 @@ class BatchRecord:
     def progress_failures(self) -> tuple[ProgressDeliveryFailure, ...]:
         return self._progress_failures
 
-    @property
+    @JsonProperty
     def unmeasured_ids(self) -> tuple[str, ...]:
         """Items whose retained checkpoint was not observed in this invocation."""
         return self._unmeasured_ids
 
-    @property
+    @JsonProperty
     def cleanup_failure(self) -> RecordedFailure | None:
         """Invocation-local failure after the batch reached an observed result."""
         return self._cleanup_failure
@@ -165,7 +189,7 @@ class BatchRecord:
         ))
 
     @JsonProperty
-    def status(self) -> Literal["running", "completed", "failed", "interrupted"]:
+    def status(self) -> BatchStatus:
         if self._interrupted:
             return "interrupted"
         if self.failure or self.summary_failure or self.cleanup_failure or self._complete:
@@ -173,8 +197,8 @@ class BatchRecord:
         return "running"
 
     @JsonProperty
-    def schema_version(self) -> Literal[3]:
-        return 3
+    def schema_version(self) -> Literal[4]:
+        return BATCH_RESULT_VERSION
 
     @JsonProperty
     def pending_ids(self) -> tuple[str, ...]:
@@ -213,26 +237,25 @@ class BatchRecord:
         return None
 
     def as_dict(self) -> JsonObject:
-        """Serialize the live batch result, including invocation-only observations."""
-        cleanup = record_dict(self.cleanup_failure) if self.cleanup_failure is not None else None
-        return {
-            **record_dict(self),
-            "schema_version": BATCH_RESULT_VERSION,
-            "unmeasured_ids": list(self.unmeasured_ids),
-            "cleanup_failure": cleanup,
-        }
+        """Serialize this live result."""
+        return record_dict(self)
 
-    def summary_dict(self) -> JsonObject:
-        """Project the durable v3 summary from a fully observed batch."""
+    def summary(self, identity: str) -> BatchSummary:
+        """Project the durable checkpoint from a fully observed batch."""
         if self.unmeasured_ids or self._blocked:
             message = "A blocked or incompletely observed batch cannot publish a summary."
             raise InvalidOption(message)
-        return record_dict(replace(self, _cleanup_failure=None))
-
-    def summary_bytes(self) -> bytes:
-        return (json.dumps(self.summary_dict(), indent=2, sort_keys=True) + "\n").encode("utf-8")
-
-    def publish(self, output: Path) -> None:
-        """Atomically replace batch.json while retaining the previous valid snapshot on failure."""
-        payload = self.summary_bytes()
-        publish_file(output / "batch.json", lambda stream: stream.write(payload), replace=True)
+        observed = replace(self, _cleanup_failure=None)
+        return BatchSummary(
+            journal_sha256=identity,
+            profile=observed.profile,
+            items=observed.items,
+            warning_policy=observed.warning_policy,
+            failure=observed.failure,
+            summary_failure=observed.summary_failure,
+            outcome_kind=observed.outcome_kind,
+            status=observed.status,
+            pending_ids=observed.pending_ids,
+            remaining_ids=observed.remaining_ids,
+            recovery=observed.recovery,
+        )

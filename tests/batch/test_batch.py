@@ -18,7 +18,8 @@ from filelock import FileLock
 from odfa11y import api, publish
 from odfa11y.batch import load_batch_file
 from odfa11y.batch.batch_file import preflight
-from odfa11y.batch.record import BatchRecord
+from odfa11y.batch.record import BatchItemResult, BatchRecord
+from odfa11y.batch.summary import publish_summary
 from odfa11y.budget import Budget
 from odfa11y.cli import main
 from odfa11y.errors import IoFailure, OutputOccupied, PlanError
@@ -209,8 +210,14 @@ def test_execution_and_publication_failures_do_not_stop_later_items(
 def test_aggregate_precedence_and_atomic_summary_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    record = BatchRecord(profile=Profile.PRODUCTION, items=(batch_item("one", 1),))
-    record.publish(tmp_path)
+    identity = "a" * 64
+    one = batch_item("one", 1)
+    two = batch_item("two", 2)
+    record = BatchRecord(
+        profile=Profile.PRODUCTION,
+        items=(one, BatchItemResult("two"), BatchItemResult("three")),
+    )
+    publish_summary(tmp_path, record.summary(identity))
     previous = (tmp_path / "batch.json").read_bytes()
     original = Path.replace
 
@@ -220,13 +227,13 @@ def test_aggregate_precedence_and_atomic_summary_failure(
             raise OSError(msg)
         return original(path, destination)
 
-    record = replace(record, items=(*record.items, batch_item("two", 2)))
+    record = replace(record, items=(one, two, BatchItemResult("three")))
     assert record.outcome_kind == "errors"
-    record = replace(record, items=(*record.items, batch_item("three", 3)))
+    record = replace(record, items=(one, two, batch_item("three", 3)))
     assert record.outcome_kind == "execution-failure"
     monkeypatch.setattr(Path, "replace", failed_replace)
     with pytest.raises(IoFailure, match="publication"):
-        record.publish(tmp_path)
+        publish_summary(tmp_path, record.summary(identity))
     assert (tmp_path / "batch.json").read_bytes() == previous
     assert [path.name for path in tmp_path.iterdir()] == ["batch.json"]
 
@@ -757,7 +764,7 @@ def test_retained_batch_failure_uses_portable_recovery_vocabulary(
         "details": "",
         "remedy": expected_remedy,
     }
-    assert json.loads(summary_before)["schema_version"] == 3
+    assert json.loads(summary_before)["schema_version"] == 4
     assert json.loads(summary_before)["items"][0]["error"] == terminal["outcome"]
     assert_record_schema(result)
 

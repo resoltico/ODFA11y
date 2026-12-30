@@ -15,7 +15,12 @@ from .parser import CLI_CONTRACT
 from .text import display_text, remedy_hint, terminal_text
 
 SCHEMA_VERSION = 3
+DISCOVERY_VERSION = 1
+_CAPABILITY_NAME = r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
+CAPABILITY_NAME_PATTERN = _CAPABILITY_NAME + r"(?![\s\S])"
+CAPABILITY_MARKER_PATTERN = _CAPABILITY_NAME + r"/[1-9][0-9]*(?![\s\S])"
 CAPABILITIES = {
+    "audit": "audit-result/3",
     "sarif": "sarif-stdout/2",
     "evidence": "detached-evidence/4",
     "batch": f"batch-result/{api.BATCH_RESULT_VERSION}",
@@ -124,11 +129,21 @@ def envelope(
     publications: Publications | None = None,
 ) -> bool:
     """Stage a UTF-8 frame before its one write. Return whether encoding succeeded."""
+    return _write_frame(
+        lambda: {"schema_version": SCHEMA_VERSION, "kind": kind, "command": command, **fields()},
+        command=command,
+        publications=publications,
+    )
+
+
+def _write_frame(
+    fields: Callable[[], dict[str, Any]],
+    *,
+    command: str | None = None,
+    publications: Publications | None = None,
+) -> bool:
     try:
-        value = {"schema_version": SCHEMA_VERSION, "kind": kind, **fields()}
-        if kind != "version":
-            value["command"] = command
-        data = _encode(value)
+        data = _encode(fields())
     except Exception, KeyboardInterrupt:
         writer.utf8(_internal_failure(command, publications))
         return False
@@ -136,8 +151,17 @@ def envelope(
     return True
 
 
-def version() -> dict[str, Any]:
-    return {"version": api.__version__, "cli_contract": CLI_CONTRACT, "capabilities": CAPABILITIES}
+def write_version() -> bool:
+    """Emit the independent capability-discovery frame on successful encoding."""
+    return _write_frame(
+        lambda: {
+            "schema_version": DISCOVERY_VERSION,
+            "kind": "version",
+            "version": api.__version__,
+            "cli_contract": CLI_CONTRACT,
+            "capabilities": CAPABILITIES,
+        }
+    )
 
 
 def failure_text(error: api.OdfA11yError) -> str:

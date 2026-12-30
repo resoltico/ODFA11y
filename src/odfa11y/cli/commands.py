@@ -28,8 +28,8 @@ from .transport import (
     internal_error,
     invocation_error,
     result_facts,
-    version,
     write_human,
+    write_version,
 )
 
 
@@ -105,7 +105,7 @@ def _parse(supplied: list[str], *, machine: bool) -> argparse.Namespace:
 
 def _display(request: DisplayRequest, *, machine: bool) -> int:
     if request.version and machine:
-        if not envelope("version", version):
+        if not write_version():
             return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
     elif request.version:
         writer.out(f"odfa11y {api.__version__} ({CLI_CONTRACT})")

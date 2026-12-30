@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Supply-chain hygiene shared by every workflow."""
 
+import json
 import os
 import re
 import shutil
@@ -119,15 +120,25 @@ exit "$AUDIT_EXIT"
     }.items():
         monkeypatch.setenv(name, value)
 
-    def invoke(reply, *, status=0, format="json", version_status=0, matching=True):
-        version.write_text(
-            '{"schema_version":3,"kind":"version","cli_contract":"odfa11y-cli/3",'
-            '"capabilities":{"sarif":"sarif-stdout/2"}}'
-            if matching
-            else '{"schema_version":2,"kind":"version","cli_contract":"odfa11y-cli/2",'
-            '"capabilities":{"sarif":"sarif-stdout/2"}}',
-            encoding="utf-8",
-        )
+    def invoke(
+        reply, *, status=0, format="json", version_status=0, matching=True, version_record=None
+    ):
+        if version_record is None:
+            version_record = {
+                "schema_version": 1 if matching else 3,
+                "kind": "version",
+                "version": "0.9.0",
+                "cli_contract": "odfa11y-cli/4" if matching else "odfa11y-cli/3",
+                "capabilities": {
+                    **(
+                        {"sarif": "sarif-stdout/2"}
+                        if format == "sarif"
+                        else {"audit": "audit-result/3"}
+                    ),
+                    "future-feature": "future-result/999",
+                },
+            }
+        version.write_text(json.dumps(version_record), encoding="utf-8")
         response.write_text(reply, encoding="utf-8")
         for name, value in {
             "AUDIT_EXIT": str(status),
@@ -182,13 +193,43 @@ def test_audit_workflow_refuses_an_old_image_before_auditing(audit_workflow_step
 
 
 @pytest.mark.parametrize(
+    ("format", "capabilities"),
+    [
+        ("json", {"sarif": "sarif-stdout/2"}),
+        ("sarif", {"audit": "audit-result/3"}),
+        ("json", {"audit": "audit-result/99"}),
+        ("json", {"audit": "audit-result/3", "extra": ["bad-marker/2"]}),
+        ("json", {"audit": "audit-result/3", "extra": "bad-marker/2\n"}),
+    ],
+)
+def test_audit_workflow_requires_only_the_selected_well_formed_capability(
+    audit_workflow_step, format, capabilities
+) -> None:
+    result, report = audit_workflow_step(
+        "",
+        matching=False,
+        format=format,
+        version_record={
+            "schema_version": 1,
+            "kind": "version",
+            "version": "0.9.0",
+            "cli_contract": "odfa11y-cli/4",
+            "capabilities": capabilities,
+        },
+    )
+    assert result.returncode == 4
+    assert b"ODFA11y CLI protocol mismatch" in result.stderr
+    assert not report.exists()
+
+
+@pytest.mark.parametrize(
     ("format", "status", "reply", "expected", "retained"),
     [
         (
             "json",
             2,
             '{"schema_version":3,"kind":"result","command":"audit",'
-            '"outcome_kind":"errors","publications":{},"payload":{"inputs":[]}}\n',
+            '"outcome_kind":"errors","publications":{},"payload":{"schema_version":3,"inputs":[]}}\n',
             2,
             True,
         ),
@@ -225,6 +266,14 @@ def test_audit_workflow_refuses_an_old_image_before_auditing(audit_workflow_step
             False,
         ),
         ("sarif", 125, "", 125, False),
+        (
+            "json",
+            2,
+            '{"schema_version":3,"kind":"result","command":"audit",'
+            '"outcome_kind":"errors","publications":{},"payload":{"schema_version":2,"inputs":[]}}\n',
+            2,
+            False,
+        ),
         ("json", 0, "{}\n{}", 3, False),
         (
             "sarif",

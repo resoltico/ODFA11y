@@ -169,7 +169,7 @@ class _Show(argparse.Action):
         )
 
 
-CLI_CONTRACT = "odfa11y-cli/3"
+CLI_CONTRACT = "odfa11y-cli/4"
 
 
 def _display_options(parser: TerminalParser) -> None:

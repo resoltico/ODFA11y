@@ -59,5 +59,6 @@ and a source-bound `Plan.for_source`; target decisions require the current domai
 an installed wheel outside the checkout. Low-level model/native calls leave guard policy,
 publication and native isolation to their caller.
 
-`BatchRecord.as_dict()` returns the live version 4 result. `BatchRecord.summary_dict()`
-projects the durable version 3 summary from a fully observed batch that can publish.
+`BatchRecord.schema_version` and `BatchRecord.as_dict()` both identify the live
+version 4 result. The persisted [batch summary](BATCH.md#current-batch-manifest-and-recovery)
+is a separate journal-bound projection.

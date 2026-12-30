@@ -17,10 +17,12 @@
 - Import `odfa11y.api` for typed Python operations. Select CLI JSON with a leading `--json` and read the single effective outcome in the version 3 envelope.
 - Use `evidence verify` for recorded evidence and a fresh detached review under the current review contract. Check disposition separately from exit status.
 - Read per-output publication states in CLI version 3, including in an internal failure response. A comparison can complete without difference images.
+- Validate `--json --version` with discovery schema v1 and require the selected capability. Current builds advertise `odfa11y-cli/4` and use v3 command envelopes.
 - Read version 6 verification results for recorded readiness, current disposition, exact review IDs and permitted recovery.
 - Request `--sarif FILE` or `--sarif -` with `--source-root ROOT`. Accept the recorded inspection exit on successful SARIF 2.1.0 invocations too.
 - Select a destination with `plan create --output` and `plan format --output`. Use `--output -` for raw TOML on human stdout.
-- Read the live batch-result/4 payload for unmeasured IDs and cleanup failures. Stored batch summaries remain version 3.
+- Read the live batch-result/4 payload for unmeasured IDs and cleanup failures.
+- Start in a fresh output directory if a prior batch summary lacks journal binding. Preserve the old directory to verify its sealed item evidence.
 - Use `batch run`, `batch preview` or `batch generate-plans`. Give native tools and execution limits only to `batch run`.
 - Use `remediate preview` for guarded in-memory edits and `remediate publish --output FILE` to write the candidate.
 - Have injected exporters write the supplied private destination and return `NativeConversion`. The workflow admits the resulting PDF before use.

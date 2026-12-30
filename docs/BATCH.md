@@ -30,8 +30,8 @@ concurrent writer, stays in place. Each item requires an absent destination
 when its bundle is promoted, including on recovery. Items execute serially
 with independent captures and destinations.
 
-`batch.json` records the selected profile, lifecycle, pending and remaining IDs, typed item outcomes,
-failures and relative evidence references. A preparation failure appears there alone:
+The version 4 `batch.json` records the immutable journal identity, profile, lifecycle,
+pending and remaining IDs, typed item outcomes, failures and relative evidence references. A preparation failure appears there alone:
 there is no item bundle or fabricated run. Successfully prepared items are ordinary
 [runs](EVIDENCE.md), including evidence for later gate failures. A settled run is
 `recorded` regardless of its gate outcome. A terminal preparation failure is `refused`.
@@ -94,9 +94,14 @@ Use a fresh output directory when the manifest, source, plan, effective options
 or required run contract changes. The manifest
 remains an explicit input. The hidden journal holds the immutable batch identity, staged
 bundles, promotion receipts and per-item terminal results. `batch.json` is a derived summary
-written when execution starts or stops. After a forced kill, its previous snapshot can lag
-the journal. Once a resume identity matches, the command verifies existing
-item observations before continuing work. It adopts a matching bundle that
+written when execution starts or stops. Its `journal_sha256` hashes the canonical, sorted-key
+JSON identity used to bind each item. It is independent of journal file indentation and
+binds ownership within the local workflow. After a forced kill, the summary can lag the
+journal. Resume can repair a missing summary or refresh an earlier snapshot of the same
+journal. A foreign summary, even with the same item IDs, refuses replacement. A version 3
+summary has no journal binding and refuses resume. Start in a fresh output directory and keep
+the old evidence for separate verification. Once the resume identity matches, the command
+verifies existing item observations before continuing work. It adopts a matching bundle that
 already reached its final directory. It promotes matching sealed staging bytes
 only to an absent destination. A promotion receipt must match the bundle's
 manifest digest.
@@ -106,9 +111,9 @@ the conflict and retains independently verified final items, including ones
 after the blocker. An item whose evidence fails verification is refused.
 Cancellation ends a read-only scan immediately. The live version 4 batch
 result preserves observations already made and lists unchecked items in
-`unmeasured_ids`, separate from pending execution. The version 3 summary and
-item evidence stay intact when the scan stops or finds a conflict. A later
-private cleanup failure appears as `cleanup_failure` and contributes to the
+`unmeasured_ids`, separate from pending execution. The existing summary and item evidence
+stay intact when the scan stops or finds a conflict. A later private cleanup failure
+appears as `cleanup_failure` and contributes to the
 command outcome alongside the original blocker.
 
 Follow the reported recovery action after a recoverable stop. A batch whose

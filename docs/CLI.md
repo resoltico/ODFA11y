@@ -5,7 +5,10 @@ Use `odfa11y COMMAND --help` for executable examples.
 Use `odfa11y --json COMMAND --help` for the command descriptor.
 The descriptor gives operand and flag IDs, arity, requiredness, choices, output modes and the payload schema reference.
 Only the first token may select `--json`. Use `--` before literal option-like paths.
-Machine stdout is one UTF-8 envelope. A closed or failed stream can prevent delivery.
+Successful `odfa11y --json --version` uses discovery schema 1.
+It advertises CLI family `odfa11y-cli/4`; command responses retain envelope schema 3.
+Validate discovery, then require the CLI family and the capability marker for the operation you will invoke.
+Machine stdout is one UTF-8 frame. A closed or failed stream can prevent delivery.
 Result and internal-failure frames report publication separately for each output role.
 Commit records visibility. Check the output receipt for durability details.
 Verify any committed or unknown output before retrying an internal failure.

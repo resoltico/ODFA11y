@@ -264,6 +264,10 @@
       },
       "type": "array"
     },
+    "journal_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
     "outcome_kind": {
       "enum": [
         "passed",
@@ -344,7 +348,7 @@
     },
     "schema_version": {
       "enum": [
-        3
+        4
       ]
     },
     "status": {
@@ -456,6 +460,7 @@
     }
   },
   "required": [
+    "journal_sha256",
     "profile",
     "items",
     "warning_policy",
@@ -463,10 +468,10 @@
     "summary_failure",
     "outcome_kind",
     "status",
-    "schema_version",
     "pending_ids",
     "remaining_ids",
-    "recovery"
+    "recovery",
+    "schema_version"
   ],
   "type": "object"
 }
