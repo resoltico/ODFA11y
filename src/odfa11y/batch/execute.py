@@ -28,7 +28,13 @@ from odfa11y.batch.journal import (
     verified_run,
     write_json,
 )
-from odfa11y.batch.record import BatchItemResult, BatchRecord, BatchSummary, JournalWork
+from odfa11y.batch.record import (
+    BatchItemResult,
+    BatchItemSummary,
+    BatchRecord,
+    BatchSummary,
+    JournalWork,
+)
 from odfa11y.batch.summary import SummaryCheckpoint, observe_summary, publish_summary
 from odfa11y.budget import Budget, BudgetExceeded, EvidenceBudgetExceeded
 from odfa11y.capture import MAX_SOURCE_BYTES, CapturedSource, capture_source
@@ -106,7 +112,17 @@ class _Execution:
         return BatchSummary(
             journal_sha256=self.identity,
             profile=record.profile,
-            items=record.items,
+            items=tuple(
+                BatchItemSummary(
+                    id=item.id,
+                    error=item.error,
+                    evidence=item.evidence,
+                    failed_stage=item.failed_stage,
+                    outcome_kind=item.outcome_kind,
+                    status=item.status,
+                )
+                for item in record.items
+            ),
             warning_policy=record.warning_policy,
             failure=record.failure,
             summary_failure=record.summary_failure,

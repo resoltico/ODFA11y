@@ -62,6 +62,7 @@ publication and native isolation to their caller.
 `BatchRecord.schema_version` and `BatchRecord.as_dict()` both identify the live
 version 4 result. Read `BatchRecord.summary` for the typed
 [`BatchSummary`](BATCH.md#current-batch-manifest-and-recovery) that the invocation
-committed or confirmed current. Its identity comes from the established journal.
+committed or confirmed current. Its identity comes from the established journal,
+and its item fields are the durable checkpoint facts in `batch.json`.
 The property is `None` if no such summary was established, including blocked
 resumes and incomplete checkpoint scans.
