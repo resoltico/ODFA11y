@@ -431,14 +431,12 @@ def _execute_items(
                 completed.append(BatchItemResult(id_, result, _started=True))
                 if isinstance(result, RecordedFailure):
                     progress.state = StepState.FAILED
-        final_phase = _completed_summary(record, completed, write=not resume or advanced)
+        final_phase = _completed_summary(record, completed, write=advanced)
         return _observe_summary_phase(run, final_phase)
     except (KeyboardInterrupt, OdfA11yError, OSError) as error:
         offset = len(completed)
         if offset == len(prepared):
-            phase = final_phase or _completed_summary(
-                record, completed, write=not resume or advanced
-            )
+            phase = final_phase or _completed_summary(record, completed, write=advanced)
             return _stopped_summary(run, phase, error)
         prior = checkpoints[offset:] if checkpoints is not None else None
         remaining = _after_stop(
@@ -454,7 +452,7 @@ def _execute_items(
             tuple(completed),
             remaining,
             error=error,
-            write_summary=admitted and (not resume or advanced or remaining.items != prior),
+            write_summary=admitted and (advanced or remaining.items != prior),
         )
 
 
@@ -591,6 +589,8 @@ def _observe_summary_phase(run: _Execution, phase: _SummaryPhase) -> BatchRecord
             else:
                 publish_summary(run.output, phase.summary)
             phase.commit = CommitObservation.COMMITTED
+            if checkpoint is not None:
+                checkpoint()
         return _summary_result(
             phase.record, phase.summary, phase.commit, initial=phase.initial, write=phase.write
         )
