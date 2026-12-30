@@ -7,12 +7,31 @@ import subprocess
 import sys
 import tarfile
 import tomllib
+from http import HTTPStatus
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
 from tools.native_download import download, verify_sha256
 
 PINS = Path(__file__).with_name("native_versions.toml")
 RELEASES = "https://download.documentfoundation.org/libreoffice/stable"
+RELEASE_MIRROR = "https://ftp.osuosl.org/pub/tdf/libreoffice/stable"
+
+
+def _download_linux_release(path: str, sha256: str, destination: Path) -> None:
+    try:
+        download(f"{RELEASES}/{path}", sha256, destination)
+    except HTTPError as error:
+        # The vendor redirect can select a mirror that refuses the runner.
+        if (
+            error.code != HTTPStatus.FORBIDDEN
+            or urlsplit(error.url).hostname == urlsplit(RELEASES).hostname
+        ):
+            raise
+        error.close()
+        sys.stderr.write("LibreOffice download mirror returned HTTP 403; trying a listed mirror.\n")
+        download(f"{RELEASE_MIRROR}/{path}", sha256, destination)
 
 
 def _download_macos_archive(destination: Path, pins: dict[str, str]) -> None:
@@ -31,7 +50,7 @@ def install(destination: Path, *, macos_archive: Path | None = None) -> Path:
     if sys.platform == "linux":
         archive = destination / "libreoffice.tar.gz"
         filename = f"LibreOffice_{version}_Linux_x86-64_deb.tar.gz"
-        download(f"{RELEASES}/{version}/deb/x86_64/{filename}", pins["linux_sha256"], archive)
+        _download_linux_release(f"{version}/deb/x86_64/{filename}", pins["linux_sha256"], archive)
         with tarfile.open(archive) as bundle:
             bundle.extractall(destination / "unpacked", filter="data")
         packages = sorted((destination / "unpacked").glob("*/DEBS/*.deb"))

@@ -4,7 +4,9 @@
 import hashlib
 import io
 import subprocess
+from email.message import Message
 from pathlib import Path
+from urllib.error import HTTPError
 
 import pytest
 
@@ -80,6 +82,57 @@ def test_vendor_download_passes_a_finite_timeout_and_verifies_received_bytes(
     assert observed == [TIMEOUT_SECONDS]
     assert 0 < observed[0] < float("inf")
     assert target.read_bytes() == content
+
+
+@pytest.mark.parametrize("valid", [False, True])
+def test_refused_libreoffice_mirror_retries_with_the_same_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, valid: bool
+) -> None:
+    path = "26.8.4/deb/x86_64/libreoffice.tar.gz"
+    content = b"Pinned archive"
+    calls = []
+
+    def response(url, *, timeout):
+        calls.append(url)
+        assert timeout == TIMEOUT_SECONDS
+        if len(calls) == 1:
+            raise HTTPError(
+                "https://mirror.example/installer", 403, "Forbidden", Message(), io.BytesIO()
+            )
+        return io.BytesIO(content if valid else b"Different archive")
+
+    monkeypatch.setattr(native_download.urllib.request, "urlopen", response)
+    target = tmp_path / "installer"
+    digest = hashlib.sha256(content).hexdigest()
+
+    if valid:
+        installer._download_linux_release(path, digest, target)
+        assert target.read_bytes() == content
+    else:
+        with pytest.raises(ValueError, match="SHA-256"):
+            installer._download_linux_release(path, digest, target)
+    assert calls == [f"{installer.RELEASES}/{path}", f"{installer.RELEASE_MIRROR}/{path}"]
+
+
+@pytest.mark.parametrize(
+    ("origin", "status"),
+    [(installer.RELEASES, 403), ("https://mirror.example", 404)],
+)
+def test_libreoffice_download_leaves_other_responses_as_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str, status: int
+) -> None:
+    calls = []
+
+    def response(url, *, timeout):
+        calls.append(url)
+        raise HTTPError(f"{origin}/installer", status, "Refused", Message(), io.BytesIO())
+
+    monkeypatch.setattr(native_download.urllib.request, "urlopen", response)
+    with pytest.raises(HTTPError) as caught:
+        installer._download_linux_release("installer", "0" * 64, tmp_path / "installer")
+    caught.value.close()
+    assert caught.value.code == status
+    assert calls == [f"{installer.RELEASES}/installer"]
 
 
 def test_prefetched_macos_archive_is_verified_before_mounting(tmp_path: Path, monkeypatch) -> None:
