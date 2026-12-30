@@ -64,6 +64,18 @@ def test_machine_dispatch(arguments, exit_code, kind, scope, capsys) -> None:
     assert not captured.err
 
 
+def test_module_entry_point_reports_version_without_native_tools() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "odfa11y", "--json", "--version"],
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    frame = assert_discovery_schema(result.stdout.decode("utf-8"))
+    assert frame["kind"] == "version"
+    assert not result.stderr
+
+
 def test_literal_selector_named_hyphen_and_raw_output(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     make_minimal_odt(tmp_path / "--json")

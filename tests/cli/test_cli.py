@@ -137,8 +137,9 @@ def test_template_prints_a_loadable_commented_configuration(
 
 
 def test_remediate_previews_then_explicitly_publishes_the_same_edits(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("COLUMNS", "240")
     source = make_minimal_odt(tmp_path / "a.odt", features={"with_plain_email": True})
     destination = tmp_path / "out.odt"
     arguments = [str(source), "--plan", str(config(tmp_path))]
@@ -150,7 +151,7 @@ def test_remediate_previews_then_explicitly_publishes_the_same_edits(
     assert not destination.exists()
     assert main(["remediate", "publish", *arguments, "--output", str(destination)]) == 0
     output = capsys.readouterr().out
-    assert f"Output: {destination}" in output.replace("\n", "")
+    assert f"Output: {destination}" in output
     assert "applied document.metadata [title]" in output
     assert "Schema: passed; ODF 1.4; 0 before, 0 after, 0 new" in output
     assert destination.is_file()

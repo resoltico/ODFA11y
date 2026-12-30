@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Link-description self-test, native Name controls and pipeline evidence."""
 
-import runpy
-import sys
 import zipfile
 from dataclasses import replace
 lazy from collections.abc import Callable
@@ -203,20 +201,6 @@ def test_doctor_reports_selected_tool_versions(
     assert {"lxml", "pypdf", "pypdfium2", "pillow"} <= info["libraries"].keys()
     assert main(["doctor"], native_tools=native_tools) == 0
     assert "odfa11y:" in capsys.readouterr().out
-
-
-@pytest.mark.usefixtures("reported_tools")
-def test_module_entry_point_runs_the_cli(
-    reported_tools: NativeTools, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    native_tools = reported_tools
-    monkeypatch.setattr(probe_operations, "measure_probe", conclusive_probe)
-    monkeypatch.setattr(sys, "argv", ["odfa11y", "--json", "doctor"])
-    monkeypatch.setattr("odfa11y.cli.main", lambda: main(native_tools=native_tools))
-    with pytest.raises(SystemExit) as exit_info:
-        runpy.run_module("odfa11y", run_name="__main__")
-    assert exit_info.value.code == 0
-    assert cli_payload(capsys.readouterr().out)["odfa11y"] == __version__
 
 
 def probe_result(export: Callable[[Path, Path, ExportSettings], Path]) -> ProbeExecution:
