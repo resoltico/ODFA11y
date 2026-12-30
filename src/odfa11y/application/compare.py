@@ -214,9 +214,15 @@ class ComparisonResult:
         )
         if any(failures) and CommitObservation.COMMITTED in self.publications.values():
             return Remedy(RemedyAction.VERIFY_OUTPUT)
-        return next(
+        remedy = next(
             (failure.remedy for failure in failures if failure is not None and failure.remedy), None
         )
+        if remedy is None and self.difference_output and self.difference_output.failure:
+            return Remedy(
+                RemedyAction.CHOOSE_EMPTY_DIRECTORY,
+                detail="Select a location where difference images can be written.",
+            )
+        return remedy
 
     def as_dict(self) -> JsonObject:
         """Serialize the use case's result contract."""

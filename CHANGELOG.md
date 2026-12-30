@@ -11,6 +11,7 @@
 - Use `audit --pdf-target ua1` for independent PDF/UA-1 validation. Select the intended target explicitly in Python with `pdf_target`.
 - Regenerate older evidence from the source for the version 2 typed ledger. Use its `REVIEW.html` to record a fresh detached review.
 - Add the version 2 batch manifest header before creating new batch journals. Resume requires the original manifest, input bytes and effective settings.
+- Remove per-item timeouts from source-profile manifests. Start a fresh batch if an earlier run ignored an explicit item timeout.
 - Start batches in a fresh output directory when their journal predates the typed sealed ledger. Resume requires the original locale and run context.
 - Accept the `env` keyword in injected `NativeTools` version probes to receive the same locale as execution.
 - Import `odfa11y.api` for typed Python operations. Select CLI JSON with a leading `--json` and read the single effective outcome in the version 3 envelope.
@@ -55,6 +56,8 @@
 - Require readable staged PDF structure and at least one page before publishing LibreOffice output.
 - Check the retained validator report against the candidate digest, recorded verdict and structured failed-rule details during evidence verification.
 - Keep completed batch item outcomes visible when a resumed invocation exhausts its budget.
+- Publish the initial batch root with its complete journal, so an interrupted startup leaves either a resumable root or no batch root.
+- Read raw SARIF inspection output on stdout and independent difference-image publication failures on stderr.
 - Apply the invocation deadline during input capture and native version discovery.
 - Report resolved PDF 2.0 namespace roles, contrast observations and reviewed semantic changes before distribution decisions.
 - Refuse invalid named settings even when valid flags would have overridden them.

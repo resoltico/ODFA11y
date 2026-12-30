@@ -217,6 +217,7 @@ def test_batch_encoding_fallback_separates_item_and_summary_publications(
     frame = assert_cli_schema(capsys.readouterr().out)
     assert frame["kind"] == "internal-failure"
     assert frame["publications"] == {
+        "batch-root": "committed",
         "batch-items": "committed",
         "batch-initial-summary": "committed",
         "batch-summary": expected_summary,
@@ -260,6 +261,7 @@ def test_batch_initial_summary_sync_failure_leaves_final_write_not_requested(
     )
     frame = assert_cli_schema(capsys.readouterr().out)
     assert frame["publications"] == {
+        "batch-root": "committed",
         "batch-items": "unpublished",
         "batch-initial-summary": "committed",
         "batch-summary": "not-requested",

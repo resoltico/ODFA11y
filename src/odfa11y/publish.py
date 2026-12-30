@@ -5,13 +5,19 @@ import errno
 import ntpath
 import os
 import stat
+import sys
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO
+lazy import ctypes
 
 from odfa11y.errors import IoFailure, OutputOccupied, Remedy, RemedyAction
+
+_AT_FDCWD = -100
+_RENAME_NOREPLACE = 1
+_RENAME_EXCL = 4
 
 
 class CommittedOutputFailure(IoFailure):
@@ -211,9 +217,47 @@ def require_empty_directory(directory: Path) -> None:
         )
 
 
-def publish_directory(staged: Path, destination: Path) -> None:
+def _require_absent_directory(destination: Path) -> None:
+    require_usable_destination(destination)
+    if destination.exists() or destination.is_symlink():
+        message = f"Output directory must not exist: {destination.name}"
+        raise OutputOccupied(message)
+
+
+def _rename_exclusive(staged: Path, destination: Path) -> None:
+    """Commit a directory only if its destination is absent at the rename."""
+    if os.name == "nt":
+        Path(staged).rename(destination)
+        return
+    library = ctypes.CDLL(None, use_errno=True)
+    old, new = os.fsencode(staged), os.fsencode(destination)
+    if sys.platform == "darwin" and hasattr(library, "renamex_np"):
+        rename = library.renamex_np
+        rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        result = rename(old, new, _RENAME_EXCL)
+    elif sys.platform == "linux" and hasattr(library, "renameat2"):
+        rename = library.renameat2
+        rename.argtypes = [
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        ]
+        result = rename(_AT_FDCWD, old, _AT_FDCWD, new, _RENAME_NOREPLACE)
+    else:
+        message = "Exclusive directory publication is unavailable on this platform."
+        raise IoFailure(message)
+    if result != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), staged, None, destination)
+
+
+def publish_directory(staged: Path, destination: Path, *, exclusive: bool = False) -> None:
+    """Commit prepared directory contents, optionally requiring an absent destination."""
+    check_destination = _require_absent_directory if exclusive else require_empty_directory
     try:
-        require_empty_directory(destination)
+        check_destination(destination)
         identity = staged.lstat()
         if not stat.S_ISDIR(identity.st_mode):
             message = "Publication staging must be a directory without a symbolic-link leaf."
@@ -223,13 +267,16 @@ def publish_directory(staged: Path, destination: Path) -> None:
         raise IoFailure.from_oserror(error) from error
     try:
         try:
-            if os.name == "nt":
-                with suppress(FileNotFoundError):
-                    destination.rmdir()
-            staged.replace(destination)
+            if exclusive:
+                _rename_exclusive(staged, destination)
+            else:
+                if os.name == "nt":
+                    with suppress(FileNotFoundError):
+                        destination.rmdir()
+                staged.replace(destination)
         except OSError as error:
             if _possible_collision(error):
-                require_empty_directory(destination)
+                check_destination(destination)
             raise
         _sync_committed(destination)
     except OSError as error:

@@ -408,11 +408,13 @@ def test_only_one_concurrent_fresh_batch_can_create_its_root(tmp_path: Path, mon
     output = tmp_path / "out"
     synchronize = Barrier(2, timeout=10)
     module = importlib.import_module("odfa11y.batch.execute")
-    original = module._journal
+    original = module.publish_directory
 
-    def race(*args, **kwargs):
-        synchronize.wait()
-        return original(*args, **kwargs)
+    def race(staged, destination, *, exclusive=False):
+        if exclusive:
+            assert (staged / ".journal" / "batch.json").is_file()
+            synchronize.wait()
+        return original(staged, destination, exclusive=exclusive)
 
     def invoke() -> str:
         try:
@@ -420,7 +422,7 @@ def test_only_one_concurrent_fresh_batch_can_create_its_root(tmp_path: Path, mon
         except OutputOccupied:
             return "occupied"
 
-    monkeypatch.setattr(module, "_journal", race)
+    monkeypatch.setattr(module, "publish_directory", race)
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(lambda _: invoke(), range(2))) == ["completed", "occupied"]
     assert check_bundle(output / "one") == []
@@ -564,7 +566,9 @@ def _interrupt_at_batch_promotion(manifest, output, staged, boundary, monkeypatc
     runner = importlib.import_module("odfa11y.batch.execute")
     publish = runner.publish_directory
 
-    def stop_at_promotion(source, destination):
+    def stop_at_promotion(source, destination, *, exclusive=False):
+        if exclusive:
+            return publish(source, destination, exclusive=True)
         if boundary in {"after-move", "missing-receipt"}:
             publish(source, destination)
         raise KeyboardInterrupt

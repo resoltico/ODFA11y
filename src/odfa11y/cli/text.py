@@ -313,7 +313,10 @@ def render_batch(record: api.BatchRecord, directory) -> str:
         lines += _field("Remaining: ", ", ".join(record.remaining_ids))
     if record.recovery:
         lines.append(remedy_hint(record.recovery))
-    lines += _field("Evidence: ", directory)
+    if record.publications["batch-root"] is api.CommitObservation.UNPUBLISHED:
+        lines += _field("Unpublished batch destination: ", directory)
+    else:
+        lines += _field("Evidence: ", directory)
     return "\n".join(lines)
 
 
