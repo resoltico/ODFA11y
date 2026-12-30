@@ -18,7 +18,9 @@
 - Use `evidence verify` for recorded evidence and a fresh detached review under the current review contract. Check disposition separately from exit status.
 - Read per-output publication states in CLI version 3, including in an internal failure response. A comparison can complete without difference images.
 - Validate `--json --version` with discovery schema v1 and require the selected capability. Current builds advertise `odfa11y-cli/4` and use v3 command envelopes.
+- Read Audit JSON using `audit-result/4`. Interrupted audits retain observed reports and list unmeasured inputs. Pin the matching workflow and container image.
 - Read version 6 verification results for recorded readiness, current disposition, exact review IDs and permitted recovery.
+- Require `audit-result/4` for JSON audit and read `unmeasured_inputs` and `interruption` alongside completed inspection reports.
 - Request `--sarif FILE` or `--sarif -` with `--source-root ROOT`. Accept the recorded inspection exit on successful SARIF 2.1.0 invocations too.
 - Select a destination with `plan create --output` and `plan format --output`. Use `--output -` for raw TOML on human stdout.
 - Read live batch-result/4 for unmeasured IDs and cleanup failures. Use Python’s `BatchRecord.summary` property for the journal-bound summary.
@@ -31,7 +33,7 @@
 
 ### Changes
 
-- Stop standalone commands at cooperative work and delivery checkpoints. Keep committed evidence visible and allow matching batches to resume unfinished work.
+- Stop standalone commands at cooperative checkpoints. Keep completed audits and committed evidence visible, and allow matching batches to resume unfinished work.
 - Retain validated SARIF or JSON through the reusable audit workflow. Pin a matching image digest and workflow commit to use the current CLI contract.
 - Seal a typed run ledger with declared artifact roles and guard observations for applied, unchanged, unanswered and declined decisions. Derive command and review results from that ledger.
 - Read sealed evidence and optional private validator output failures separately. The CLI reports a committed bundle even when the private write fails.
