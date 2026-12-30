@@ -9,7 +9,7 @@ from typing import cast
 import pytest
 
 import odfa11y as api
-from odfa11y.cli import main
+from odfa11y.cli import commands, main, transport
 from odfa11y.cli.exit_codes import command_exit
 from odfa11y.cli.parser import build_parser
 from odfa11y.rules import registry as rules
@@ -33,8 +33,29 @@ COMMANDS = (
 )
 
 
+@pytest.fixture
+def forbid_human_renderers(monkeypatch) -> None:
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("A human formatter was called for a machine response.")
+
+    for renderer in (
+        "_render_findings",
+        "_render_verification",
+        "_render_export",
+        "render_remediation",
+        "render_doctor",
+        "render_run",
+        "render_batch",
+        "_receipt_text",
+    ):
+        monkeypatch.setattr(commands, renderer, forbidden)
+    monkeypatch.setattr(transport, "display_text", forbidden)
+
+
 @pytest.mark.parametrize("command", COMMANDS)
-def test_json_is_exactly_the_result_contract(tmp_path: Path, capsys, command: str) -> None:
+def test_json_is_exactly_the_result_contract(
+    tmp_path: Path, capsys, command: str, forbid_human_renderers
+) -> None:
     source = make_minimal_odt(tmp_path / "source.odt")
     plan = tmp_path / "plan.toml"
     plan.write_text(plan_header(source))
@@ -91,6 +112,7 @@ def test_json_is_exactly_the_result_contract(tmp_path: Path, capsys, command: st
             result = api.doctor(native_tools=native)
             arguments = [command]
     expected = assert_record_schema(result)
+
     assert main(["--json", *arguments], native_tools=native) == command_exit(result.outcome_kind)
     captured = capsys.readouterr()
     envelope = assert_cli_schema(captured.out)
@@ -174,14 +196,14 @@ def test_text_foregrounds_the_gate_and_keeps_detailed_observations(tmp_path: Pat
     assert main(["audit", str(source), "--strict", "--details"]) == 1
     text = capsys.readouterr().out
     assert text.count("Findings:") == 1
-    assert text.count("Result:") == 1
+    assert text.count("Strict audit found warnings") == 1
     assert (
-        text.index("Result:")
+        text.index("Strict audit found warnings")
         < text.index("Findings:")
         < text.index("Open decisions:")
         < text.index("Facts:")
     )
-    assert "Result: failed (exit 1)" in text
+    assert "Strict audit found warnings (exit 1)" in text
 
 
 def test_sarif_preflight_happens_before_any_required_native_tool(tmp_path: Path) -> None:

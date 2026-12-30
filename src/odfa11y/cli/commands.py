@@ -15,12 +15,12 @@ from .parser import CLI_CONTRACT, ArgumentFailure, DisplayRequest, build_parser
 from .progress import progress_callback
 from .text import (
     audit_next_step,
+    inspection_verdict,
     render_batch,
     render_doctor,
     render_remediation,
     render_reports,
     render_run,
-    render_verdict,
     terminal_text,
 )
 from .transport import Response, envelope, invocation_error, version
@@ -37,6 +37,7 @@ def main(argv: list[str] | None = None, *, native_tools: api.NativeTools | None 
 def _dispatch(supplied, native_tools, *, process: bool) -> int:
     machine = supplied[:1] == ["--json"]
     command = None
+    width = None
     if not supplied:
         writer.err(build_parser().format_help(), end="")
         return command_exit(api.OutcomeKind.USAGE_ERROR)
@@ -45,6 +46,7 @@ def _dispatch(supplied, native_tools, *, process: bool) -> int:
         args.native_tools = native_tools
         args.format = "json" if machine else "text"
         command = _command_name(args)
+        width = getattr(args, "width", None)
         response = _HANDLERS[args.command](args)
     except DisplayRequest as request:
         return _display(request, machine=machine)
@@ -57,19 +59,21 @@ def _dispatch(supplied, native_tools, *, process: bool) -> int:
         )
     except KeyboardInterrupt:
         error = api.OdfA11yError("Command interrupted.")
-        return invocation_error(error, machine=machine, command=command)
+        return invocation_error(error, machine=machine, command=command, width=width)
     except writer.OutputUnavailable:
         raise
     except OSError as error:
-        return invocation_error(api.IoFailure.from_oserror(error), machine=machine, command=command)
+        return invocation_error(
+            api.IoFailure.from_oserror(error), machine=machine, command=command, width=width
+        )
     except api.OdfA11yError as error:
-        return invocation_error(error, machine=machine, command=command)
+        return invocation_error(error, machine=machine, command=command, width=width)
     except Exception:
         if not machine or not process:
             raise
         error = api.OdfA11yError("Unexpected internal command failure.")
         return invocation_error(error, machine=True, command=command)
-    return response.write(machine=machine, command=command)
+    return response.write(machine=machine, command=command, width=width)
 
 
 def _parse(supplied: list[str], *, machine: bool) -> argparse.Namespace:
@@ -120,8 +124,8 @@ def _scope(prog: str) -> str | None:
 
 def _command_name(args: argparse.Namespace) -> str:
     child = getattr(args, args.command + "_command", None)
-    if args.command == "batch":
-        child = "preview" if args.dry_run else "generate-plans" if args.generate_plans else None
+    if args.command == "batch" and args.batch_mode != "run":
+        child = args.batch_mode
     return f"{args.command} {child}" if child else args.command
 
 
@@ -136,7 +140,9 @@ def _tools(args) -> api.Tools:
 def _observer(args):
     return (
         None
-        if getattr(args, "quiet", False) or getattr(args, "sarif", None) is not None
+        if args.format == "json"
+        or getattr(args, "quiet", False)
+        or getattr(args, "sarif", None) is not None
         else progress_callback(args.format)
     )
 
@@ -208,7 +214,7 @@ def _finding_response(args, inputs, operation) -> Response:
         return Response(
             receipt.outcome_kind,
             {"report": None, "output": receipt.as_dict(), "failure": None},
-            text=_receipt_text(receipt),
+            text=lambda: _receipt_text(receipt),
         )
     failure = None
     result = None
@@ -238,24 +244,28 @@ def _finding_response(args, inputs, operation) -> Response:
         return Response(
             api.combine_statuses((outcome, receipt.outcome_kind)),
             payload,
-            text=_receipt_text(receipt)
-            + f"\nInspection exit {command_exit(outcome)}. Command exit "
-            + f"{command_exit(api.combine_statuses((outcome, receipt.outcome_kind)))}.",
+            text=lambda: (
+                _receipt_text(receipt)
+                + f"\nInspection exit {command_exit(outcome)}. Command exit "
+                + f"{command_exit(api.combine_statuses((outcome, receipt.outcome_kind)))}."
+            ),
         )
     if result is None:
         message = "The findings command completed without a report."
         raise RuntimeError(message)
-    reports = result.reports if isinstance(result, api.AuditResult) else (result.report,)
-    text = _render_findings(args, reports, outcome, result.strict)
-    diagnostic = ""
-    if isinstance(result, api.AuditResult):
-        if hint := audit_next_step(result):
-            text += "\n" + hint
-        diagnostic = "\n".join(
-            f"error: Cannot audit {terminal_text(item.source)}: {terminal_text(item.error)}"
-            for item in result.failures
-        )
-    return Response(outcome, result.as_dict(), text, diagnostic)
+    return Response(
+        outcome,
+        result.as_dict(),
+        lambda: _render_findings(args, result),
+        lambda: _audit_diagnostic(result) if isinstance(result, api.AuditResult) else "",
+    )
+
+
+def _audit_diagnostic(result: api.AuditResult) -> str:
+    return "\n".join(
+        f"error: Cannot audit {terminal_text(item.source)}: {terminal_text(item.error)}"
+        for item in result.failures
+    )
 
 
 def _check_named_report(path: Path, inputs: tuple[Path, ...], args) -> api.OutputReceipt | None:
@@ -287,26 +297,26 @@ def _receipt_text(receipt: api.OutputReceipt) -> str:
 
 
 def _file_response(receipt: api.OutputReceipt) -> Response:
-    return Response(receipt.outcome_kind, receipt.as_dict(), _receipt_text(receipt))
+    return Response(receipt.outcome_kind, receipt.as_dict(), lambda: _receipt_text(receipt))
 
 
 def _plan(args) -> Response:
     if args.plan_command == "diff":
         difference = api.diff_plans(args.before, args.after)
-        lines = difference.answer_diff.splitlines()
-        delta = "\n".join(map(terminal_text, lines)) if lines else "No answer changes."
         return Response(
             api.OutcomeKind.PASSED,
             difference.as_dict(),
-            f"Source SHA-256 {difference.before_sha256} → {difference.after_sha256}\n{delta}",
+            lambda: _render_plan_diff(difference),
         )
     if args.plan_command == "check":
         checked = api.check_plan(args.source, args.review)
         return Response(
             checked.outcome_kind,
             checked.as_dict(),
-            f"Plan compiled with {checked.answered} answers, "
-            f"{checked.unanswered} unanswered questions, and {checked.declined} declined.",
+            lambda: (
+                f"Plan compiled with {checked.answered} answers, "
+                f"{checked.unanswered} unanswered questions, and {checked.declined} declined."
+            ),
         )
     raw = args.output == "-"
     if raw and (args.format == "json" or args.replace):
@@ -325,7 +335,7 @@ def _plan(args) -> Response:
             return Response(
                 result.outcome_kind,
                 {"plan": result.as_dict(), "output": None},
-                diagnostic="No plan was written.\n" + render_reports((result.report,)),
+                diagnostic=lambda: "No plan was written.\n" + render_reports((result.report,)),
             )
     if path is None:
         return Response(api.OutcomeKind.PASSED, raw=template)
@@ -337,7 +347,7 @@ def _plan(args) -> Response:
     return Response(
         receipt.outcome_kind,
         {"plan": result.as_dict(), "output": receipt.as_dict()},
-        _receipt_text(receipt),
+        lambda: _receipt_text(receipt),
     )
 
 
@@ -345,7 +355,11 @@ def _remediate(args) -> Response:
     result = api.remediate(
         args.source, args.destination, args.plan, dry_run=args.dry_run, replace=args.replace
     )
-    return Response(result.outcome_kind, result.as_dict(), render_remediation(result))
+    return Response(
+        result.outcome_kind,
+        result.as_dict(),
+        lambda: render_remediation(result, preview=args.dry_run),
+    )
 
 
 def _export(args) -> Response:
@@ -357,23 +371,36 @@ def _export(args) -> Response:
         observer=_observer(args),
         native_tools=args.native_tools,
     )
+    return Response(result.outcome_kind, result.as_dict(), lambda: _render_export(result))
+
+
+def _render_export(result: api.ExportResult) -> str:
     text = "Wrote PDF: " + terminal_text(result.output)
     if result.failure:
         text += "\n" + terminal_text(result.failure.message)
-    return Response(result.outcome_kind, result.as_dict(), text)
+    return text
 
 
-def _render_findings(args, reports, outcome, strict) -> str:
+def _render_plan_diff(difference: api.PlanDiff) -> str:
+    lines = difference.answer_diff.splitlines()
+    delta = "\n".join(map(terminal_text, lines)) if lines else "No answer changes."
+    return f"Source SHA-256 {difference.before_sha256} → {difference.after_sha256}\n{delta}"
+
+
+def _render_findings(args, result: api.AuditResult | api.ComparisonResult) -> str:
+    comparison = isinstance(result, api.ComparisonResult)
+    reports = (result.report,) if comparison else result.reports
     presented = render_reports(
         reports,
         severities=args.severity,
         rules=args.rule,
         limit=args.limit,
         group=args.group,
-        width=args.width,
         details=args.details,
     )
-    return "\n".join(filter(None, (render_verdict(outcome, strict=strict), presented)))
+    verdict = inspection_verdict(result.outcome_kind, comparison=comparison)
+    hint = "" if comparison else audit_next_step(result)
+    return "\n".join(filter(None, (verdict, presented, hint)))
 
 
 def _settings(args) -> api.WorkflowSettings:
@@ -397,11 +424,14 @@ def _settings(args) -> api.WorkflowSettings:
 def _config(args) -> Response:
     settings = _settings(args)
     values = settings.as_dict()
-    text = "\n".join(
-        f"{name} = {terminal_text(values[name])} ({origin})"
-        for name, origin in settings.origins.items()
+    return Response(
+        api.OutcomeKind.PASSED,
+        values,
+        lambda: "\n".join(
+            f"{name} = {terminal_text(values[name])} ({origin})"
+            for name, origin in settings.origins.items()
+        ),
     )
-    return Response(api.OutcomeKind.PASSED, values, text)
 
 
 def _run(args) -> Response:
@@ -429,21 +459,24 @@ def _run(args) -> Response:
         return Response(
             error.outcome.outcome_kind,
             error.outcome.as_dict(),
-            render_run(error.record, args.output_dir, output_failure=error.outcome),
-            "error: " + terminal_text(str(error)),
+            lambda error=error: render_run(
+                error.record, args.output_dir, output_failure=error.outcome
+            ),
+            lambda error=error: "error: " + terminal_text(str(error)),
         )
     return Response(
         result.outcome_kind,
         {"record": result.as_dict(), "evidence_directory": str(args.output_dir)},
-        render_run(result, args.output_dir),
+        lambda: render_run(result, args.output_dir),
     )
 
 
 def _batch_preview(args) -> Response:
-    if args.resume or args.generate_plans or args.output_dir is not None:
-        message = "A batch dry run does not accept resume, plan generation or an output directory."
-        raise api.InvalidOption(message)
     preview = api.preview_batch(args.batch_file)
+    return Response(preview.outcome_kind, preview.as_dict(), lambda: _render_batch_preview(preview))
+
+
+def _render_batch_preview(preview: api.BatchPreview) -> str:
     lines = ["Preview of batch answers. No output written."]
     for item in preview.items:
         lines.append(terminal_text(item.id) + ":")
@@ -453,24 +486,15 @@ def _batch_preview(args) -> Response:
             lines.extend(
                 map(terminal_text, item.delta.answer_diff.splitlines() or ["No answer changes."])
             )
-    return Response(preview.outcome_kind, preview.as_dict(), "\n".join(lines))
+    return "\n".join(lines)
 
 
 def _batch(args) -> Response:
-    if args.dry_run:
+    if args.batch_mode == "preview":
         return _batch_preview(args)
-    if args.output_dir is None:
-        message = "Executing or generating plans for a batch requires --output-dir."
-        raise api.InvalidOption(message)
-    if args.generate_plans:
-        if args.resume:
-            message = "Bulk planning requires a new output directory."
-            raise api.InvalidOption(message)
+    if args.batch_mode == "generate-plans":
         product = api.bulk_plan(args.batch_file, args.output_dir)
-        text = f"Wrote {len(product.written)} plans. Refused {len(product.refused)} sources."
-        if product.failure:
-            text += "\n" + terminal_text(product.failure.message)
-        return Response(product.outcome_kind, product.as_dict(), text)
+        return Response(product.outcome_kind, product.as_dict(), lambda: _render_bulk_plan(product))
     settings = _settings(args)
     result = api.batch(
         args.batch_file,
@@ -485,7 +509,16 @@ def _batch(args) -> Response:
         observer=_observer(args),
         native_tools=args.native_tools,
     )
-    return Response(result.outcome_kind, result.as_dict(), render_batch(result, args.output_dir))
+    return Response(
+        result.outcome_kind, result.as_dict(), lambda: render_batch(result, args.output_dir)
+    )
+
+
+def _render_bulk_plan(product: api.BulkPlan) -> str:
+    text = f"Wrote {len(product.written)} plans. Refused {len(product.refused)} sources."
+    if product.failure:
+        text += "\n" + terminal_text(product.failure.message)
+    return text
 
 
 def _evidence(args) -> Response:
@@ -494,14 +527,18 @@ def _evidence(args) -> Response:
             return _file_response(api.prepare_review(args.directory, args.output))
         case "finalize-review":
             receipt = api.finalize_review(args.directory, args.draft, args.output)
-            response = _file_response(receipt)
-            if not receipt.failure:
-                return Response(
-                    response.outcome,
-                    response.payload,
-                    response.text + "\nNext: verify this bundle with the detached final review.",
-                )
-            return response
+            return Response(
+                receipt.outcome_kind,
+                receipt.as_dict(),
+                lambda: (
+                    _receipt_text(receipt)
+                    + (
+                        ""
+                        if receipt.failure
+                        else "\nNext: verify this bundle with the detached final review."
+                    )
+                ),
+            )
         case "prepare-attachment":
             return _file_response(
                 api.prepare_attachment(
@@ -515,31 +552,51 @@ def _evidence(args) -> Response:
             )
     external = tuple(args.external_validator) if args.external_validator is not None else None
     result = api.verify_evidence(args.directory, review=args.review, external_validator=external)
+    return Response(result.outcome_kind, result.as_dict(), lambda: _render_verification(result))
+
+
+def _render_verification(result: api.VerificationResult) -> str:
     lines = [
         f"Bundle integrity {result.integrity}. Run format {result.run_format}.",
         f"Artifact completeness {result.completeness}. Review binding {result.review_binding}.",
         f"Review assessment {result.review_assessment}. "
         f"Attachment binding {result.attachment_binding}.",
         f"Distribution {result.disposition}. {result.reason}",
-        *map(terminal_text, result.problems),
-        f"Inspection exit {command_exit(result.outcome_kind)}.",
     ]
-    return Response(result.outcome_kind, result.as_dict(), "\n".join(lines))
+    if result.action:
+        lines.append("Next: " + terminal_text(result.action))
+    lines.extend(terminal_text(problem) for problem in result.problems if problem != result.reason)
+    for problem in result.detached_problems:
+        lines.extend("  - " + terminal_text(detail) for detail in problem.details)
+        if problem.action and problem.action != result.action:
+            lines.append("Next: " + terminal_text(problem.action))
+    lines.append(f"Inspection exit {command_exit(result.outcome_kind)}.")
+    return "\n".join(lines)
 
 
 def _doctor(args) -> Response:
     result = api.doctor(
         tools=_tools(args), observer=_observer(args), native_tools=args.native_tools
     )
-    diagnostic = "error: " + terminal_text(result.failure.message) if result.failure else ""
-    return Response(result.outcome_kind, result.as_dict(), render_doctor(result), diagnostic)
+    return Response(
+        result.outcome_kind,
+        result.as_dict(),
+        lambda: render_doctor(result),
+        lambda: "error: " + terminal_text(result.failure.message) if result.failure else "",
+    )
 
 
 def _explain(args) -> Response:
     result = api.explain_rule(args.rule_id)
-    lines = [f"{result.id} ({result.severity}) {result.title}"]
-    lines.extend(f"{item.edition} {item.criterion}. {item.establishes}" for item in result.coverage)
-    return Response(api.OutcomeKind.PASSED, result.as_dict(), "\n".join(lines))
+
+    def format_explanation() -> str:
+        lines = [f"{result.id} ({result.severity}) {result.title}"]
+        lines.extend(
+            f"{item.edition} {item.criterion}. {item.establishes}" for item in result.coverage
+        )
+        return "\n".join(lines)
+
+    return Response(api.OutcomeKind.PASSED, result.as_dict(), format_explanation)
 
 
 def _example(args) -> Response:

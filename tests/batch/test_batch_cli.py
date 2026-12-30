@@ -2,10 +2,12 @@
 """The public batch command uses ordinary pipeline options and exit statuses."""
 
 import json
+import tomllib
 lazy from pathlib import Path
 
 lazy import pytest
 
+from odfa11y import NativeTools, check_plan
 from odfa11y.cli import main
 from tests.batch.test_batch import write_batch_file
 from tests.fixtures.plans import plan_header
@@ -52,8 +54,99 @@ def test_batch_cli_text_and_global_validation_have_documented_statuses(
     args = ["batch", str(manifest), "--output-dir", str(tmp_path / "out"), "--profile", "source"]
     assert main(args) == 3
     text = capsys.readouterr().out
-    assert "Result: failed (exit 3)" in text
+    assert "Batch failed (exit 3)." in text
     assert "one: refused" in text
-    assert "evidence None" in text
+    assert "no evidence recorded" in text
     assert main(args) == 4
     assert "must not exist" in capsys.readouterr().err
+
+
+def _unexpected_native(_path: str | Path | None) -> str:
+    pytest.fail("Preview and plan generation must not locate native tools.")
+
+
+@pytest.mark.parametrize("mode", ["--dry-run", "--generate-plans"])
+@pytest.mark.parametrize(
+    "option",
+    [
+        ("--config", "not-found.toml"),
+        ("--profile", "production"),
+        ("--warning-policy", "review"),
+        ("--pdf-target", "ua1"),
+        ("--quiet",),
+        ("--wall-time", "10"),
+        ("--evidence-bytes", "4096"),
+        ("--soffice", "absent-soffice"),
+        ("--verapdf", "absent-verapdf"),
+        ("--timeout", "120"),
+        ("--resume",),
+    ],
+)
+def test_source_only_batch_modes_reject_explicit_execution_options(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], mode: str, option: tuple[str, ...]
+) -> None:
+    source = make_minimal_odt(tmp_path / "doc.odt", title="")
+    plan = tmp_path / "plan.toml"
+    plan.write_text(plan_header(source), encoding="utf-8")
+    manifest = write_batch_file(tmp_path, [("one", source.name, plan.name)])
+    files = {path: path.read_bytes() for path in (source, plan, manifest)}
+    output = tmp_path / "new-parent" / "plans"
+    args = ["--json", "batch", str(manifest), mode, *option]
+    if mode == "--generate-plans":
+        args.extend(["--output-dir", str(output)])
+    assert main(args, native_tools=NativeTools(locate=_unexpected_native)) == 4
+    captured = capsys.readouterr()
+    assert not captured.err
+    response = json.loads(captured.out)
+    assert response["kind"] == "invocation-error"
+    assert response["failure"]["message"] == f"{mode} does not accept {option[0]}."
+    assert not output.parent.exists()
+    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == files
+
+
+def test_preview_rejects_output_directory_and_generation_mode(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = tmp_path / "not-opened.toml"
+    output = tmp_path / "new-parent/plans"
+    assert main(["batch", str(manifest), "--dry-run", "--output-dir", str(output)]) == 4
+    assert "--dry-run does not accept --output-dir." in capsys.readouterr().err
+    assert main(["batch", str(manifest), "--dry-run", "--generate-plans"]) == 4
+    assert "not allowed with argument" in capsys.readouterr().err
+    assert not output.parent.exists()
+
+
+def test_batch_plan_generation_is_native_free_and_preserves_a_colliding_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ODFA11Y_PROFILE", "invalid-execution-profile")
+    source = make_minimal_odt(tmp_path / "doc.odt", title="")
+    original = source.read_bytes()
+    unused_plan = tmp_path / "reviewed.toml"
+    manifest = write_batch_file(tmp_path, [("one", source.name, unused_plan.name)])
+    output = tmp_path / "plans"
+    native = NativeTools(locate=_unexpected_native)
+    args = ["--json", "batch", str(manifest), "--generate-plans"]
+    assert main(args, native_tools=native) == 4
+    response = json.loads(capsys.readouterr().out)
+    assert response["kind"] == "invocation-error"
+    assert "require --output-dir" in response["failure"]["message"]
+    assert not output.exists()
+
+    args.extend(["--output-dir", str(output)])
+    assert main(args, native_tools=native) == 0
+    response = json.loads(capsys.readouterr().out)
+    assert response["command"] == "batch generate-plans"
+    assert response["payload"]["written"] == ["one"]
+    plan = output / "one.toml"
+    assert sorted(output.iterdir()) == [plan]
+    assert check_plan(source, plan).answered == 0
+    retained = plan.read_bytes()
+    assert tomllib.loads(retained.decode())["decisions"]["document.metadata"]["unanswered"]
+
+    assert main(args, native_tools=native) == 4
+    refusal = json.loads(capsys.readouterr().out)
+    assert refusal["failure"]["code"] == "output-occupied"
+    assert plan.read_bytes() == retained
+    assert source.read_bytes() == original
+    assert not unused_plan.exists()

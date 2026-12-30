@@ -15,9 +15,11 @@
 - Accept the `env` keyword in injected `NativeTools` version probes to receive the same locale as execution.
 - Read `outcome_kind` in the API. Select CLI JSON with a leading `--json` and handle the version 1 envelope. Numeric process exits belong to the CLI.
 - Use `evidence verify` for recorded evidence and a fresh detached review under the current review contract. Check disposition separately from exit status.
+- Read version 4 verification results for the current blocker, recovery and typed detached assessment details. The CLI envelope remains version 1.
 - Request `--sarif FILE` or `--sarif -` with `--source-root ROOT`. Redirect stdout for human or JSON reports.
 - Select a destination with `plan create --output` and `plan format --output`. Use `--output -` for raw TOML on human stdout.
 - Read version 3 batch summaries for lifecycle, per-item outcomes and remaining work. Resume with the exact original manifest and inputs.
+- Supply execution options only when running a batch. Batch preview and plan generation refuse them before accessing inputs or writing outputs.
 - Have injected exporters write the supplied private destination and return `NativeConversion`. The workflow admits the resulting PDF before use.
 - Select strict warning enforcement with `--warning-policy strict`. Workflow depth now selects stages independently of the warning policy.
 - Produce separate evidence bundles from smaller source documents when `run.json` would exceed the 32 MiB verification limit.
@@ -35,6 +37,7 @@
 - Measure registered language membership and bounded text contrast. Supply a versioned standards coverage map and profile-specific publication review.
 - Use the qualified macOS Writer stack for PDF/UA-2 production export. The native exporter omits PDF outline bookmarks in this mode.
 - Show workflow setting sources, rule explanations and concise filtered terminal findings. Use `--details` for additional observations.
+- Keep machine audit output independent of terminal rendering. Human previews lead with proposed changes, and narrow output wraps long paths.
 
 ### Fixed
 

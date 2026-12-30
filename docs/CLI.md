@@ -4,6 +4,8 @@ Generated from the CLI parser and core outcome vocabulary.
 Use `odfa11y COMMAND --help` for executable examples.
 Only the first token may select `--json`. Use `--` before literal option-like paths.
 Machine stdout is one UTF-8 envelope. A closed or failed stream can prevent delivery.
+Human audit and compare `--width` applies to the complete text response.
+Overlong paths wrap for display. Machine payloads retain the original path.
 Values: 0 means a flag, 1 one value, + one or more, ? optional, * zero or more.
 
 ## Global options
@@ -174,7 +176,7 @@ Prepare, remediate and retain selected assurance evidence.
 
 ## batch
 
-Execute independent batch-file items and retain progress.
+Execute batch items, preview answers or generate plans. Workflow settings and resume apply only to batch execution.
 
 | Argument | Values | Required | Default / choices | Help |
 | --- | --- | --- | --- | --- |
@@ -182,19 +184,19 @@ Execute independent batch-file items and retain progress.
 | `--version` | 0 | no |  | Show version and CLI contract. |
 | `batch_file` | 1 | yes |  | Batch file listing document IDs, source paths and plans. |
 | `--output-dir` | 1 | no |  | Evidence output directory. |
+| `--dry-run` | 0 | no | False | Preview without writing output. |
+| `--generate-plans` | 0 | no | False | Prepare unanswered plans only. |
 | `--config` | 1 | no |  | Read a named workflow TOML file. |
 | `--profile` | 1 | no | choices: source, pdf, production | Workflow depth (default: pdf). source — Inspect and remediate the OpenDocument source without native export. pdf — Inspect source, native PDF export and fidelity without requiring veraPDF. production — Include independent PDF validation for publication evidence. |
 | `--warning-policy` | 1 | no | choices: review, strict | Advisory warning treatment. |
 | `--pdf-target` | 1 | no | choices: ua1, ua2, wt1a, wt1r | Requested PDF conformance target. |
-| `--quiet` | 0 | no | False | Suppress progress updates. |
+| `--quiet` | 0 | no |  | Suppress progress updates. |
 | `--wall-time` | 1 | no |  | Wall-time budget in seconds. |
 | `--evidence-bytes` | 1 | no |  | Maximum retained evidence bytes. |
 | `--soffice` | 1 | no |  | LibreOffice executable (default: PATH). |
 | `--verapdf` | 1 | no |  | veraPDF executable (default: PATH). |
 | `--timeout` | 1 | no |  | Seconds per native call (default: 120). |
-| `--dry-run` | 0 | no | False | Preview without writing output. |
-| `--resume` | 0 | no | False | Resume a matching batch journal. |
-| `--generate-plans` | 0 | no | False | Prepare unanswered plans only. |
+| `--resume` | 0 | no |  | Resume a matching batch journal. |
 
 ## evidence
 

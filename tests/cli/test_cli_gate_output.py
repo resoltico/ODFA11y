@@ -32,7 +32,7 @@ def test_strict_text_warning_has_one_authoritative_failed_outcome(
     assert main(["audit", str(source), "--strict"]) == 1
     output = capsys.readouterr()
     assert "Findings: 0 error(s)" in output.out
-    assert "Result: failed (exit 1)" in output.out
+    assert "Strict audit found warnings (exit 1)" in output.out
     assert rules.LINK001.id in output.out
     assert "PASS" not in output.out
     assert not output.err
@@ -45,7 +45,7 @@ def test_partial_audit_ends_with_execution_failure(
     assert main(["audit", str(source), str(tmp_path / "missing.odt")]) == 3
     output = capsys.readouterr()
     assert "Findings: 0 error(s)" in output.out
-    assert "Result: failed (exit 3)" in output.out
+    assert "One or more requested audits could not complete (exit 3)" in output.out
     assert "Cannot audit" in output.err
 
 
@@ -238,7 +238,8 @@ def test_completed_batch_runs_render_stage_reasons_and_remedies(
         == outcome_kind
     )
     output = capsys.readouterr().out
-    assert output.count("Result:") == 1
+    assert output.count(f"Batch failed (exit {outcome_kind}).") == 1
+    assert "Gate:" not in output
     assert "\x1b" not in output
     for identity in ("one", "two"):
         item_text = output.split(f"- {identity}: ", 1)[1]

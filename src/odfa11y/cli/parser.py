@@ -40,10 +40,18 @@ class ArgumentFailure(SystemExit):
 
 
 class TerminalParser(argparse.ArgumentParser):
+    _batch_execution_options: tuple[tuple[str, str, object], ...] = ()
+
     def __init__(self, *args, **kwargs) -> None:
         kwargs.setdefault("allow_abbrev", False)
         kwargs.setdefault("add_help", False)
         super().__init__(*args, **kwargs)
+
+    def parse_known_args(self, args=None, namespace=None):
+        parsed, remaining = super().parse_known_args(args, namespace)
+        if self._batch_execution_options and not remaining:
+            _select_batch_mode(self, parsed, self._batch_execution_options)
+        return parsed, remaining
 
     def error(self, message: str) -> Never:
         raise ArgumentFailure(self, message)
@@ -213,19 +221,7 @@ def build_parser() -> TerminalParser:
     _run_options(p)
     p.add_argument("--private-validator-report", type=Path, help="Retain raw XML separately.")
 
-    p = _command(
-        sub,
-        "batch",
-        "Execute independent batch-file items and retain progress.",
-        "odfa11y batch batch.toml --output-dir batch-evidence",
-    )
-    p.add_argument(
-        "batch_file", type=Path, help="Batch file listing document IDs, source paths and plans."
-    )
-    _run_options(p, require_output=False)
-    p.add_argument("--dry-run", action="store_true", help=HELP["dry_run"])
-    p.add_argument("--resume", action="store_true", help="Resume a matching batch journal.")
-    p.add_argument("--generate-plans", action="store_true", help="Prepare unanswered plans only.")
+    _batch_parser(sub)
 
     p = _command(
         sub,
@@ -420,8 +416,64 @@ def _profile_value(value: str) -> Profile:
         raise argparse.ArgumentTypeError(str(error)) from error
 
 
-def _run_options(parser, *, require_output: bool = True) -> None:
-    parser.add_argument("--output-dir", type=Path, required=require_output, help=HELP["output_dir"])
+def _batch_parser(sub) -> None:
+    parser = _command(
+        sub,
+        "batch",
+        "Execute batch items, preview answers or generate plans. "
+        "Workflow settings and resume apply only to batch execution.",
+        "odfa11y batch batch.toml --output-dir batch-evidence\n"
+        "odfa11y batch batch.toml --dry-run\n"
+        "odfa11y batch batch.toml --generate-plans --output-dir plans",
+    )
+    parser.add_argument(
+        "batch_file", type=Path, help="Batch file listing document IDs, source paths and plans."
+    )
+    parser.add_argument("--output-dir", type=Path, help=HELP["output_dir"])
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--dry-run", action="store_true", help=HELP["dry_run"])
+    modes.add_argument(
+        "--generate-plans", action="store_true", help="Prepare unanswered plans only."
+    )
+    execution = parser.add_argument_group("Batch execution only")
+    _workflow_settings(execution)
+    execution.add_argument("--resume", action="store_true", help="Resume a matching batch journal.")
+    # Absence stays distinguishable from explicitly supplying a default value.
+    parser._batch_execution_options = tuple(
+        (action.dest, action.option_strings[0], action.default)
+        for action in execution._group_actions
+    )
+    for action in execution._group_actions:
+        action.default = argparse.SUPPRESS
+
+
+def _select_batch_mode(
+    parser: TerminalParser,
+    parsed: argparse.Namespace,
+    execution_options: tuple[tuple[str, str, object], ...],
+) -> None:
+    if parsed.dry_run or parsed.generate_plans:
+        selector = "--dry-run" if parsed.dry_run else "--generate-plans"
+        forbidden = [option for dest, option, _ in execution_options if hasattr(parsed, dest)]
+        if parsed.dry_run and parsed.output_dir is not None:
+            forbidden.append("--output-dir")
+        if forbidden:
+            parser.error(f"{selector} does not accept {', '.join(forbidden)}.")
+    if not parsed.dry_run and parsed.output_dir is None:
+        parser.error("Batch execution and plan generation require --output-dir.")
+    if parsed.dry_run:
+        parsed.batch_mode = "preview"
+    elif parsed.generate_plans:
+        parsed.batch_mode = "generate-plans"
+    else:
+        parsed.batch_mode = "run"
+        for dest, _, default in execution_options:
+            if not hasattr(parsed, dest):
+                setattr(parsed, dest, default)
+
+
+def _run_options(parser) -> None:
+    parser.add_argument("--output-dir", type=Path, required=True, help=HELP["output_dir"])
     _workflow_settings(parser)
 
 
