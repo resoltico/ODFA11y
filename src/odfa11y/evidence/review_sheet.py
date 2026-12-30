@@ -30,7 +30,7 @@ p { margin: .35rem 0 .8rem; }
 .subject { font-size: 1.12rem; }
 .profile { color: #425963; font-weight: 650; }
 a { color: #005164; text-underline-offset: .21em; }
-a:focus-visible, summary:focus-visible, main:focus {
+a:focus-visible, summary:focus-visible, main:focus, .stage:focus {
   outline: 3px solid #005164; outline-offset: 3px;
 }
 :target { scroll-margin-block: .8rem; }
@@ -51,21 +51,28 @@ li { margin-block: .45rem; }
 small { color: #425963; }
 code { font-family: ui-monospace, monospace; }
 summary { font-weight: 650; cursor: pointer; padding: .55rem 0; }
-table { border-collapse: collapse; width: 100%; }
-caption { margin-block-end: .4rem; text-align: start; }
-th, td { padding: .35em; border-block-end: 1px solid #c7d7da;
-  text-align: start; vertical-align: top; }
+.stage { padding-block: .85rem; border-block-start: 1px solid #c7d7da; }
+.stage h3 { margin-block: 0 .1rem; }
+.stage-facts { display: grid; gap: .55rem 1rem; margin-block: .55rem 0; }
+.stage-facts dt { font-weight: 650; }
+.stage-facts dd { margin-inline: 0; }
+.stage-detail { grid-column: 1 / -1; }
+@media (min-width: 45rem) {
+  .stage-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media forced-colors: active {
-  a:focus-visible, summary:focus-visible, main:focus { outline-color: Highlight; }
-  section, th, td { border-color: CanvasText; }
+  a:focus-visible, summary:focus-visible, main:focus, .stage:focus {
+    outline-color: Highlight;
+  }
+  section, .stage { border-color: CanvasText; }
 }
 @media print {
   :root { background: white; color: black; }
   .skip, nav { display: none; }
   main, .heading { max-inline-size: none; padding: .6em 0; }
   section { background: white; }
-  h2, h3, caption { break-after: avoid; }
-  li, tr { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+  li, .stage { break-inside: avoid; }
   li:has(ul) { break-inside: auto; }
 }
 </style>"""
@@ -75,7 +82,7 @@ def render_review(review: RunReview, redactor: Redactor) -> str:
     """Render a recorded view without implying that review or verification has occurred."""
     source = _text(review.source_name, redactor)
     ready = review.readiness.state == "ready"
-    checklist = "Human checklist" if ready else "Checklist reference"
+    checklist = review.readiness.checklist.heading
     sections = (
         (("artifacts", "Artifacts"), ("checklist", checklist), ("findings", "Findings"))
         if ready
@@ -144,14 +151,13 @@ def _status(review: RunReview, redactor: Redactor) -> Iterator[str]:
 def _finding(finding: ReviewFinding, review: RunReview, redactor: Redactor) -> str:
     item = finding.observation
     reference = finding.reference
-    required = reference.id in review.admissible_advisories
     stage_label = reference.stage.label
     stage_url = _fragment(f"stage-{reference.stage.value}")
     context = f" · {_literal(item.location.label, redactor)}" if item.location is not None else ""
     identity = (
-        f' · <a href="{_fragment(reference.id)}">Required exception at position '
-        f"{reference.position}</a>"
-        if required
+        f' · <a href="{_fragment(reference.id)}">'
+        f"{review.readiness.checklist.exception_link.format(position=reference.position)}</a>"
+        if reference.id in review.admissible_advisories
         else f" · <code>{escape(reference.id)}</code>"
     )
     return (
@@ -244,11 +250,11 @@ def _question(
 
 def _checklist(review: RunReview, redactor: Redactor) -> Iterator[str]:
     yield '<section id="checklist" aria-labelledby="checklist-heading">'
-    title = "Human checklist" if review.readiness.state == "ready" else "Checklist reference"
-    yield f'<h2 id="checklist-heading">{title}</h2>'
+    wording = review.readiness.checklist
+    yield f'<h2 id="checklist-heading">{wording.heading}</h2>'
     yield (
         f"<p>Review questions: {len(review.items)}. "
-        f"Required warning exceptions: {len(review.admissible_advisories)}.</p>"
+        f"{wording.exception_count}: {len(review.admissible_advisories)}.</p>"
     )
     if note := review.readiness.checklist_note:
         yield f"<p>{note}</p>"
@@ -279,8 +285,8 @@ def _checklist(review: RunReview, redactor: Redactor) -> Iterator[str]:
         for advisory in exceptions:
             yield (
                 f'<li class="obligation" id="{escape(advisory.id, quote=True)}">'
-                "<strong>Required warning exception</strong>. "
-                "Explain the rationale for accepting this occurrence."
+                f"<strong>{wording.exception_row}</strong>"
+                f"{'. ' + wording.exception_instruction if wording.exception_instruction else ''}"
                 f"<br><small><code>{escape(advisory.id)}</code></small> "
                 f'<a href="{_fragment(advisory.finding.anchor)}">'
                 f"Finding {advisory.rule} at position {advisory.position} · "
@@ -325,11 +331,6 @@ def _artifacts(review: RunReview, redactor: Redactor) -> Iterator[str]:
 def _stages(review: RunReview, redactor: Redactor) -> Iterator[str]:
     yield '<section id="stages" aria-labelledby="stages-heading">'
     yield '<h2 id="stages-heading">Run stages</h2>'
-    yield (
-        "<table><caption>Stage completion and gate decisions</caption><thead><tr>"
-        '<th scope="col">Stage</th><th scope="col">Completion</th>'
-        '<th scope="col">Gate</th><th scope="col">Recorded detail</th></tr></thead><tbody>'
-    )
     for stage in review.stages:
         detail = _literal(stage.detail, redactor)
         if stage.failure:
@@ -343,11 +344,16 @@ def _stages(review: RunReview, redactor: Redactor) -> Iterator[str]:
                 if remedy.detail:
                     detail += f"<p>{_literal(remedy.detail, redactor)}</p>"
         yield (
-            f'<tr id="{stage.anchor}"><th scope="row">{stage.name.label}<br>'
-            f"<small><code>{stage.name.value}</code></small></th><td>{stage.completion.label}</td>"
-            f"<td>{stage.gate.label}</td><td>{detail}</td></tr>"
+            f'<div class="stage" id="{stage.anchor}" role="group" '
+            f'aria-labelledby="{stage.anchor}-heading" tabindex="-1">'
+            f'<h3 id="{stage.anchor}-heading">{stage.name.label}</h3>'
+            f"<small><code>{stage.name.value}</code></small>"
+            '<dl class="stage-facts">'
+            f"<div><dt>Completion</dt><dd>{stage.completion.label}</dd></div>"
+            f"<div><dt>Gate</dt><dd>{stage.gate.label}</dd></div>"
+            f'<div class="stage-detail"><dt>Recorded detail</dt><dd>{detail}</dd></div>'
+            "</dl></div>"
         )
-    yield "</tbody></table>"
     if review.remediation and review.remediation.edits:
         yield "<h3>Remediation outcomes</h3><ul>"
         for edit in review.remediation.edits:

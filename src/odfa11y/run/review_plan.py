@@ -52,6 +52,32 @@ class ReadinessReason(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class ChecklistWording:
+    """Checklist labels that distinguish permitted actions from recorded references."""
+
+    heading: str
+    exception_count: str
+    exception_row: str
+    exception_link: str
+    exception_instruction: str = ""
+
+
+_REVIEW_CHECKLIST = ChecklistWording(
+    "Human checklist",
+    "Required warning exceptions",
+    "Required warning exception",
+    "Required exception at position {position}",
+    "Explain the rationale for accepting this occurrence.",
+)
+_REFERENCE_CHECKLIST = ChecklistWording(
+    "Checklist reference",
+    "Warning occurrences for reference",
+    "Warning occurrence for reference",
+    "Warning reference at position {position}",
+)
+
+
+@dataclass(frozen=True, slots=True)
 class ReviewReadiness:
     """The recorded prerequisites for a detached review of a candidate."""
 
@@ -110,6 +136,10 @@ class ReviewReadiness:
             "blocked": "Use these observations as a reference while resolving the blocker.",
             "incomplete": "Use these observations as a reference while completing the evidence.",
         }[self.state]
+
+    @property
+    def checklist(self) -> ChecklistWording:
+        return _REVIEW_CHECKLIST if self.state == "ready" else _REFERENCE_CHECKLIST
 
 
 @dataclass(frozen=True, slots=True)
