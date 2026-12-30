@@ -127,7 +127,11 @@ def _human_transport_failure(message: str, publications: Publications, width: in
                 lines.append(f"{label}: {', '.join(roles)}.")
         if _verify_publications(publications):
             lines.append("Verify output state before retrying.")
-        writer.err(_layout_human("\n".join(lines), width, stderr=True), flush=True)
+        diagnostic = "\n".join(lines)
+        # A formatter fault must not prevent the only attempt to write stderr.
+        with suppress(Exception, KeyboardInterrupt):
+            diagnostic = _layout_human(diagnostic, width, stderr=True)
+        writer.err(diagnostic, flush=True)
 
 
 def _scalars(value: Any) -> Any:

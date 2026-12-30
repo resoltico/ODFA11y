@@ -254,6 +254,23 @@ def test_interrupted_human_preparation_reports_the_actual_file_commit(
     assert "Verify output state before retrying." in observed.err
 
 
+def test_failed_shared_formatter_can_report_the_commit_on_stderr(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    def unrenderable(*_args, **_kwargs):
+        message = "Synthetic shared formatter failure"
+        raise ValueError(message)
+
+    monkeypatch.setattr(transport, "display_text", unrenderable)
+    output = tmp_path / "guide.fodt"
+    assert main(["example", "copy", str(output)]) == 3
+    assert output.is_file()
+    observed = capsys.readouterr()
+    assert not observed.out
+    assert "Response preparation failed." in observed.err
+    assert "Committed outputs: output." in observed.err
+
+
 @pytest.mark.parametrize("raw", [False, True])
 @pytest.mark.parametrize("fault", ["short", "interrupt", "flush"])
 def test_failed_human_or_raw_delivery_never_retries_stdout(raw, fault, monkeypatch, capsys) -> None:
