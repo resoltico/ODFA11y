@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Durable summary replacement requires the matching journal identity."""
 
+import errno
 import importlib
 import json
 from hashlib import sha256
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from odfa11y import api
+from odfa11y import api, publish
 from odfa11y.cli import main
 from tests.batch.test_batch_reconciliation import _arguments, _durable_files, _inputs
 from tests.fixtures.plans import plan_header
@@ -59,6 +60,78 @@ def test_public_summary_agrees_with_published_checkpoint(tmp_path: Path) -> None
     assert not live_validator.is_valid(durable)
     assert not summary_validator.is_valid(live)
     assert not summary_validator.is_valid({**durable, "journal_sha256": "bad"})
+
+
+@pytest.mark.parametrize("phase", ["running", "completed"])
+@pytest.mark.parametrize("committed", [False, True])
+def test_summary_failure_retains_the_projection_of_its_own_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str, committed: bool
+) -> None:
+    manifest = _inputs(tmp_path, "item")
+    target = tmp_path / "output"
+    path = target / "batch.json"
+    initial = phase == "running"
+    save = _runner.publish_summary
+
+    def fail_sync(directory: Path) -> None:
+        assert directory == target
+        assert json.loads(path.read_bytes())["status"] == phase
+        message = "Controlled summary sync failure."
+        raise OSError(errno.EIO, message)
+
+    def fail_replace(_staged: Path, destination: Path) -> Path:
+        assert destination == path
+        message = "Controlled summary replacement failure."
+        raise OSError(errno.ENOSPC, message)
+
+    def publish_with_fault(directory: Path, summary: api.BatchSummary) -> None:
+        if summary.status != phase:
+            return save(directory, summary)
+        with monkeypatch.context() as fault:
+            if committed:
+                fault.setattr(publish, "_sync_directory", fail_sync)
+            else:
+                fault.setattr(Path, "replace", fail_replace)
+            save(directory, summary)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(_runner, "publish_summary", publish_with_fault)
+        stopped = api.batch(manifest, target, profile=api.Profile.SOURCE)
+
+    assert stopped.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
+    assert stopped.summary_failure is not None
+    assert stopped.summary_failure.code == (
+        "publication-sync-failed" if committed else "io-failure"
+    )
+    commit = api.CommitObservation.COMMITTED if committed else api.CommitObservation.UNPUBLISHED
+    assert stopped.publications["batch-initial-summary"] is (
+        commit if initial else api.CommitObservation.COMMITTED
+    )
+    assert stopped.publications["batch-summary"] is (
+        api.CommitObservation.NOT_REQUESTED if initial else commit
+    )
+    assert (target / "item").exists() is not initial
+    if committed:
+        assert stopped.summary is not None
+        assert stopped.summary.status == phase
+        assert stopped.summary.to_bytes() == path.read_bytes()
+    else:
+        assert stopped.summary is None
+        if initial:
+            assert not path.exists()
+        else:
+            assert json.loads(path.read_bytes())["status"] == "running"
+
+    retained = _durable_files(target)
+    resumed = api.batch(manifest, target, profile=api.Profile.SOURCE, resume=True)
+    assert resumed.outcome_kind is api.OutcomeKind.PASSED
+    assert resumed.summary is not None
+    assert resumed.summary.status == "completed"
+    assert resumed.summary.to_bytes() == path.read_bytes()
+    after = _durable_files(target)
+    assert all(
+        after[name] == value for name, value in retained.items() if name != Path("batch.json")
+    )
 
 
 def test_cancelled_checkpoint_scan_has_no_public_summary(

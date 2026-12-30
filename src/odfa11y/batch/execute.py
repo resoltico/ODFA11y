@@ -453,15 +453,9 @@ def _start_items(
     """Admit retained evidence before attempting any summary write."""
     if (retained := sum(checkpoint.byte_count for checkpoint in checkpoints)) > 0:
         run.budget.retain(retained)
-    if not first_summary:
-        return record
-    initial = _publish_summary(run, record)
-    return replace(
-        initial,
-        _summary=None,
-        _initial_summary_commit=initial._summary_commit,
-        _summary_commit=CommitObservation.NOT_REQUESTED,
-    )
+    if first_summary:
+        return _publish_summary(run, record, initial=True)
+    return record
 
 
 def _observe_summary(
@@ -557,31 +551,36 @@ def _untouched(run: _Execution) -> bool:
     )
 
 
-def _publish_summary(run: _Execution, record: BatchRecord) -> BatchRecord:
+def _publish_summary(run: _Execution, record: BatchRecord, *, initial: bool = False) -> BatchRecord:
     summary = run.project_summary(record)
+    failure = None
+    blocked = False
     try:
         publish_summary(run.output, summary)
     except (CommittedOutputFailure, PublicationInterruption) as error:
-        return replace(
-            record,
-            summary_failure=_stop_failure(error, run.output),
-            _summary=summary,
-            _summary_commit=CommitObservation.COMMITTED,
-        )
+        commit = CommitObservation.COMMITTED
+        failure = _stop_failure(error, run.output)
     except KeyboardInterrupt as error:
-        return replace(
-            record,
-            summary_failure=_stop_failure(error, run.output),
-            _summary_commit=CommitObservation.UNKNOWN,
-        )
+        commit = CommitObservation.UNKNOWN
+        failure = _stop_failure(error, run.output)
     except (OSError, OdfA11yError) as error:
-        return replace(
-            record,
-            summary_failure=_stop_failure(error, run.output),
-            _blocked=isinstance(error, OutputOccupied),
-            _summary_commit=CommitObservation.UNPUBLISHED,
-        )
-    return replace(record, _summary=summary, _summary_commit=CommitObservation.COMMITTED)
+        commit = CommitObservation.UNPUBLISHED
+        failure = _stop_failure(error, run.output)
+        blocked = isinstance(error, OutputOccupied)
+    else:
+        commit = CommitObservation.COMMITTED
+
+    # A successful initial write is interim. Retain its snapshot when a
+    # post-commit failure stops execution before any final write.
+    exposed = commit is CommitObservation.COMMITTED and (not initial or failure is not None)
+    return replace(
+        record,
+        summary_failure=failure,
+        _summary=summary if exposed else None,
+        _blocked=blocked,
+        _initial_summary_commit=commit if initial else record._initial_summary_commit,
+        _summary_commit=CommitObservation.NOT_REQUESTED if initial else commit,
+    )
 
 
 def _stop_failure(
