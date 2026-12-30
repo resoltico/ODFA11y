@@ -38,8 +38,9 @@ class Response:
     diagnostic: Callable[[], str] | None = None
     raw: bytes | None = None
     publications: Publications = field(default_factory=dict)
+    plain_text_fallback: bool = False
 
-    def write(self, *, machine: bool, command: str, width: int | None = None) -> int:
+    def write(self, *, machine: bool, command: str | None, width: int | None = None) -> int:
         if machine:
 
             def fields() -> dict[str, Any]:
@@ -61,12 +62,11 @@ class Response:
     def _write_human(self, width: int | None) -> bool:
         try:
             text = (
-                _layout_human(self.text(), width, stderr=False)
+                _layout_human(self.text(), width, stderr=False, fallback=self.plain_text_fallback)
                 if self.raw is None and self.text is not None
                 else None
             )
-            diagnostic = self.diagnostic() if self.diagnostic is not None else ""
-            diagnostic_text = _layout_human(diagnostic, width, stderr=True) if diagnostic else None
+            diagnostic_text, diagnostic_ready = self._prepare_diagnostic(width)
         except (Exception, KeyboardInterrupt) as error:
             message = (
                 "Response preparation interrupted."
@@ -87,7 +87,34 @@ class Response:
         except Exception, KeyboardInterrupt:
             _human_transport_failure("Response delivery failed.", self.publications, width)
             return False
-        return True
+        return diagnostic_ready
+
+    def _prepare_diagnostic(self, width: int | None) -> tuple[str | None, bool]:
+        try:
+            diagnostic = self.diagnostic() if self.diagnostic is not None else ""
+            if diagnostic:
+                return _layout_human(diagnostic, width, stderr=True, fallback=True), True
+        except Exception:
+            return _publication_diagnostic(
+                "Response diagnostic preparation failed.", self.publications
+            ), False
+        return None, True
+
+
+def human_notice(
+    outcome: api.OutcomeKind,
+    text: Callable[[], str],
+    *,
+    width: int | None = None,
+    stderr: bool = False,
+) -> int:
+    """Deliver help, version text or an invocation refusal through the response boundary."""
+    return Response(
+        outcome,
+        text=None if stderr else text,
+        diagnostic=text if stderr else None,
+        plain_text_fallback=True,
+    ).write(machine=False, command=None, width=width)
 
 
 def result_facts(result: dict[str, Any]) -> dict[str, Any]:
@@ -95,14 +122,16 @@ def result_facts(result: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in result.items() if key != "outcome_kind"}
 
 
-def _layout_human(text: str, width: int | None, *, stderr: bool) -> str:
+def _layout_human(text: str, width: int | None, *, stderr: bool, fallback: bool = False) -> str:
     stream = sys.stderr if stderr else sys.stdout
-    return display_text(text.removesuffix("\n"), width, encoding=getattr(stream, "encoding", None))
-
-
-def write_human(text: str, width: int | None = None, *, stderr: bool = False) -> None:
-    render = writer.err if stderr else writer.out
-    render(_layout_human(text, width, stderr=stderr))
+    encoding = getattr(stream, "encoding", None)
+    text = text.removesuffix("\n")
+    try:
+        return display_text(text, width, encoding=encoding)
+    except Exception:
+        if not fallback:
+            raise
+        return text.encode(encoding, "backslashreplace").decode(encoding) if encoding else text
 
 
 def _verify_publications(publications: Publications) -> bool:
@@ -112,23 +141,23 @@ def _verify_publications(publications: Publications) -> bool:
     )
 
 
+def _publication_diagnostic(message: str, publications: Publications) -> str:
+    lines = [message]
+    for state, label in (
+        (api.CommitObservation.COMMITTED, "Committed outputs"),
+        (api.CommitObservation.UNKNOWN, "Outputs with unknown commit state"),
+    ):
+        if roles := sorted(role for role, observed in publications.items() if observed == state):
+            lines.append(f"{label}: {', '.join(roles)}.")
+    if _verify_publications(publications):
+        lines.append("Verify output state before retrying.")
+    return "\n".join(lines)
+
+
 def _human_transport_failure(message: str, publications: Publications, width: int | None) -> None:
     """Best-effort response failure using only the already observed output state."""
-    # The diagnostic stream may also be unavailable.
     with suppress(Exception, KeyboardInterrupt):
-        lines = [message]
-        for state, label in (
-            (api.CommitObservation.COMMITTED, "Committed outputs"),
-            (api.CommitObservation.UNKNOWN, "Outputs with unknown commit state"),
-        ):
-            if roles := sorted(
-                role for role, observed in publications.items() if observed == state
-            ):
-                lines.append(f"{label}: {', '.join(roles)}.")
-        if _verify_publications(publications):
-            lines.append("Verify output state before retrying.")
-        diagnostic = "\n".join(lines)
-        # A formatter fault must not prevent the only attempt to write stderr.
+        diagnostic = _publication_diagnostic(message, publications)
         with suppress(Exception, KeyboardInterrupt):
             diagnostic = _layout_human(diagnostic, width, stderr=True)
         writer.err(diagnostic, flush=True)
@@ -235,7 +264,7 @@ def invocation_error(
     *,
     machine: bool,
     command: str | None,
-    usage: str = "",
+    usage: Callable[[], str] | None = None,
     width: int | None = None,
 ) -> int:
     if machine:
@@ -250,5 +279,13 @@ def invocation_error(
         if not envelope("invocation-error", fields, command=command):
             return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
     else:
-        write_human(usage + failure_text(error), width, stderr=True)
+
+        def notice() -> str:
+            prefix = ""
+            if usage is not None:
+                with suppress(Exception):
+                    prefix = usage()
+            return prefix + failure_text(error)
+
+        return human_notice(error.outcome_kind, notice, width=width, stderr=True)
     return command_exit(error.outcome_kind)

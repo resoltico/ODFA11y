@@ -12,7 +12,7 @@ from jsonschema import Draft7Validator
 
 from odfa11y import publish
 from odfa11y.application.native import NativeTools
-from odfa11y.cli import main
+from odfa11y.cli import main, transport
 from odfa11y.errors import ToolFailure
 from odfa11y.rules import registry as rules
 from tests.fixtures.native import native_fakes, validation_result
@@ -478,7 +478,7 @@ def _raw_comparison_args(directory: Path) -> list[str]:
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX directory modes do not deny Windows writes")
 def test_raw_sarif_preserves_bytes_and_reports_real_difference_permission_failure(
-    tmp_path, capsys
+    tmp_path, capsys, monkeypatch
 ) -> None:
     arguments = _raw_comparison_args(tmp_path)
     assert main(arguments) == 2
@@ -505,6 +505,29 @@ def test_raw_sarif_preserves_bytes_and_reports_real_difference_permission_failur
         assert "Choose an absent or empty output directory" in observed.err
         assert "Progress:" not in observed.err
         assert not destination.exists()
+
+        def reject_layout(*_args, **_kwargs):
+            message = "Controlled diagnostic layout failure"
+            raise ValueError(message)
+
+        with monkeypatch.context() as fault:
+            fault.setattr(transport, "display_text", reject_layout)
+            assert main([*arguments, "--diff-dir", str(destination)]) == 3
+        fallback = capsys.readouterr()
+        assert fallback.out == baseline.out
+        assert "Difference images: PermissionError" in fallback.err
+        assert "Choose an absent or empty output directory" in fallback.err
+        assert not destination.exists()
+
+        def interrupt_layout(*_args, **_kwargs):
+            raise KeyboardInterrupt
+
+        with monkeypatch.context() as fault:
+            fault.setattr(transport, "display_text", interrupt_layout)
+            assert main([*arguments, "--diff-dir", str(destination)]) == 3
+        interrupted = capsys.readouterr()
+        assert not interrupted.out
+        assert "Response preparation interrupted." in interrupted.err
     finally:
         locked.chmod(0o700)
 

@@ -137,6 +137,115 @@ def test_broken_pipe_is_a_transport_failure_without_a_traceback() -> None:
     assert not stderr
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX pipe descriptor inheritance")
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_closed_process_pipe_preserves_the_delivery_exit(tmp_path, stream) -> None:
+    source = tmp_path / "plain.txt"
+    source.write_text("An ordinary non-document fixture.", encoding="utf-8")
+    args = [sys.executable, "-m", "odfa11y", "audit", str(source)]
+    healthy = subprocess.run(args, capture_output=True, timeout=10, check=False)  # noqa: S603
+    assert healthy.returncode == 2
+
+    read, write = os.pipe()
+    os.close(read)
+    try:
+        failed = subprocess.run(  # noqa: S603 Fixed interpreter and synthetic input.
+            args,
+            stdout=write if stream == "stdout" else subprocess.PIPE,
+            stderr=write if stream == "stderr" else subprocess.PIPE,
+            timeout=10,
+            check=False,
+        )
+    finally:
+        os.close(write)
+    assert failed.returncode == 3
+    if stream == "stdout":
+        assert b"Response delivery failed." in failed.stderr
+        assert b"Traceback" not in failed.stderr
+    else:
+        assert failed.stdout == healthy.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX standard descriptor manipulation")
+@pytest.mark.parametrize("descriptor", [1, 2])
+def test_already_closed_process_descriptor_stays_neutralized_at_shutdown(
+    tmp_path, descriptor
+) -> None:
+    source = tmp_path / "plain.txt"
+    source.write_text("An ordinary non-document fixture.", encoding="utf-8")
+    child = """
+import os
+import sys
+from odfa11y.cli import console_main
+os.close(int(sys.argv.pop(1)))
+raise SystemExit(console_main())
+"""
+    completed = subprocess.run(  # noqa: S603 Fixed interpreter and synthetic input.
+        [sys.executable, "-c", child, str(descriptor), "audit", str(source)],
+        capture_output=True,
+        timeout=10,
+        check=False,
+    )
+    assert completed.returncode == 3
+    assert b"Exception ignored" not in completed.stderr
+    if descriptor == 1:
+        assert b"Response delivery failed." in completed.stderr
+    else:
+        assert b"Audit found errors" in completed.stdout
+
+
+def test_failed_embedded_stderr_is_neither_retried_nor_redirected(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    source = tmp_path / "plain.txt"
+    source.write_text("An ordinary non-document fixture.", encoding="utf-8")
+    attempts = []
+
+    class BrokenDiagnostic:
+        encoding = "utf-8"
+
+        def isatty(self) -> bool:
+            return False
+
+        def write(self, text: str) -> int:
+            attempts.append(text)
+            raise BrokenPipeError
+
+        def fileno(self) -> int:
+            pytest.fail("The CLI inspected a caller-owned descriptor after delivery failed.")
+
+    diagnostic = BrokenDiagnostic()
+    with monkeypatch.context() as environment:
+        environment.setattr(sys, "stderr", diagnostic)
+        environment.setattr(sys, "__stderr__", diagnostic)
+        assert main(["audit", str(source)]) == 3
+        assert sys.stderr is diagnostic
+    assert len(attempts) == 1
+    assert "Audit found errors" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("arguments", "exit_code"),
+    [(["audit", "--help"], 0), (["audit", "--unknown-flag", "source.odt"], 4), ([], 4)],
+)
+def test_human_help_and_usage_can_deliver_plain_text_after_layout_failure(
+    arguments, exit_code, capsys, monkeypatch
+) -> None:
+    def unrenderable(*_args, **_kwargs):
+        message = "Synthetic shared formatter failure"
+        raise ValueError(message)
+
+    monkeypatch.setattr(transport, "display_text", unrenderable)
+    assert main(arguments) == exit_code
+    observed = capsys.readouterr()
+    output, unused = (observed.err, observed.out) if exit_code else (observed.out, observed.err)
+    assert output.startswith("usage: odfa11y")
+    if "--unknown-flag" in arguments:
+        assert "unrecognized arguments: --unknown-flag" in output
+    assert not unused
+    assert "Traceback" not in output
+
+
 @pytest.mark.parametrize("option", ["--help", "--version", "--json"])
 def test_human_root_terminator_does_not_dispatch_literal_options(option, capsys) -> None:
     assert main(["--", option]) == 4
@@ -339,6 +448,26 @@ def test_response_diagnostic_is_best_effort_and_without_unobserved_output_advice
     monkeypatch.setattr(transport.writer, "err", broken_stderr)
     assert response.write(machine=False, command="doctor") == 3
     assert capsys.readouterr() == ("", "")
+
+
+def test_ready_raw_output_survives_a_failed_diagnostic_builder(capsys) -> None:
+    def unavailable() -> str:
+        message = "Synthetic private diagnostic exception"
+        raise RuntimeError(message)
+
+    raw = b'{"ready":true}\n'
+    response = transport.Response(
+        OutcomeKind.ERRORS,
+        raw=raw,
+        diagnostic=unavailable,
+        publications={"output": CommitObservation.COMMITTED},
+    )
+    assert response.write(machine=False, command="compare") == 3
+    observed = capsys.readouterr()
+    assert observed.out.encode("utf-8") == raw
+    assert "Response diagnostic preparation failed." in observed.err
+    assert "Committed outputs: output." in observed.err
+    assert "Synthetic private" not in observed.err
 
 
 LEAVES = (
