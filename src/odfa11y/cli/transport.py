@@ -4,6 +4,7 @@
 import json
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -53,19 +54,40 @@ class Response:
 
             if not envelope("result", fields, command=command, publications=self.publications):
                 return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
-        elif self.raw is not None:
-            if self.raw:
-                writer.utf8(self.raw)
-            self._diagnose(width)
-        else:
-            if self.text:
-                write_human(self.text(), width)
-            self._diagnose(width)
+        elif not self._write_human(width):
+            return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
         return command_exit(self.outcome)
 
-    def _diagnose(self, width: int | None) -> None:
-        if self.diagnostic and (diagnostic := self.diagnostic()):
-            write_human(diagnostic, width, stderr=True)
+    def _write_human(self, width: int | None) -> bool:
+        try:
+            text = (
+                _layout_human(self.text(), width, stderr=False)
+                if self.raw is None and self.text is not None
+                else None
+            )
+            diagnostic = self.diagnostic() if self.diagnostic is not None else ""
+            diagnostic_text = _layout_human(diagnostic, width, stderr=True) if diagnostic else None
+        except (Exception, KeyboardInterrupt) as error:
+            message = (
+                "Response preparation interrupted."
+                if isinstance(error, KeyboardInterrupt)
+                else "Response preparation failed."
+            )
+            _human_transport_failure(message, self.publications, width)
+            return False
+
+        # A delivery failure can follow a partial write. Keep diagnostics off stdout.
+        try:
+            if self.raw:
+                writer.utf8(self.raw)
+            if text is not None:
+                writer.out(text)
+            if diagnostic_text is not None:
+                writer.err(diagnostic_text, flush=True)
+        except Exception, KeyboardInterrupt:
+            _human_transport_failure("Response delivery failed.", self.publications, width)
+            return False
+        return True
 
 
 def result_facts(result: dict[str, Any]) -> dict[str, Any]:
@@ -73,10 +95,39 @@ def result_facts(result: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in result.items() if key != "outcome_kind"}
 
 
-def write_human(text: str, width: int | None = None, *, stderr: bool = False) -> None:
+def _layout_human(text: str, width: int | None, *, stderr: bool) -> str:
     stream = sys.stderr if stderr else sys.stdout
+    return display_text(text.removesuffix("\n"), width, encoding=getattr(stream, "encoding", None))
+
+
+def write_human(text: str, width: int | None = None, *, stderr: bool = False) -> None:
     render = writer.err if stderr else writer.out
-    render(display_text(text.removesuffix("\n"), width, encoding=getattr(stream, "encoding", None)))
+    render(_layout_human(text, width, stderr=stderr))
+
+
+def _verify_publications(publications: Publications) -> bool:
+    return any(
+        state in {api.CommitObservation.COMMITTED, api.CommitObservation.UNKNOWN}
+        for state in publications.values()
+    )
+
+
+def _human_transport_failure(message: str, publications: Publications, width: int | None) -> None:
+    """Best-effort response failure using only the already observed output state."""
+    # The diagnostic stream may also be unavailable.
+    with suppress(Exception, KeyboardInterrupt):
+        lines = [message]
+        for state, label in (
+            (api.CommitObservation.COMMITTED, "Committed outputs"),
+            (api.CommitObservation.UNKNOWN, "Outputs with unknown commit state"),
+        ):
+            if roles := sorted(
+                role for role, observed in publications.items() if observed == state
+            ):
+                lines.append(f"{label}: {', '.join(roles)}.")
+        if _verify_publications(publications):
+            lines.append("Verify output state before retrying.")
+        writer.err(_layout_human("\n".join(lines), width, stderr=True), flush=True)
 
 
 def _scalars(value: Any) -> Any:
@@ -101,17 +152,15 @@ def _internal_failure(command: str | None, publications: Publications | None) ->
     effects = (
         publications if publications is not None else {"operation": api.CommitObservation.UNKNOWN}
     )
-    needs_verification = any(
-        state in {api.CommitObservation.COMMITTED, api.CommitObservation.UNKNOWN}
-        for state in effects.values()
-    )
     value = {
         "schema_version": SCHEMA_VERSION,
         "kind": "internal-failure",
         "command": command,
         "outcome_kind": api.OutcomeKind.EXECUTION_FAILURE,
         "publications": effects,
-        "next_action": api.RemedyAction.VERIFY_OUTPUT.value if needs_verification else None,
+        "next_action": api.RemedyAction.VERIFY_OUTPUT.value
+        if _verify_publications(effects)
+        else None,
     }
     return (json.JSONEncoder(ensure_ascii=True).encode(value) + "\n").encode("ascii")
 
