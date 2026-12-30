@@ -48,6 +48,7 @@ Dependency/tool constraints and the lockfile define Python inputs. Native instal
 checksums, runner selection and cache policy are declared in
 [native pins](../tools/native_versions.toml) and [Checks](../.github/workflows/checks.yml). Some native/runner inputs follow their configured
 current distributions; a Python lockfile does not freeze the complete toolchain.
+The [Linux LibreOffice installer](../tools/install_libreoffice.py) retries a redirected mirror's HTTP 403 once at a listed mirror using the same pinned SHA-256.
 
 ## Start a release
 
