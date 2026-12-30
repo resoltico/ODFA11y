@@ -110,18 +110,23 @@ leaves the existing summary and item files in place when reconciliation finds
 a conflict.
 
 Follow the reported recovery action after a recoverable stop. A batch whose
-items are all recorded can still need `--resume` to refresh its summary after
-a failed final write. That repair preserves the sealed item bytes. A missing,
-uncommitted item is retried and terminal preparation refusals are retained.
+items are all recorded can still need `--resume` to write the terminal
+checkpoint, retire its staging receipt, or refresh its summary. That work
+preserves the sealed item bytes and can be required even when `remaining_ids`
+is empty. Resume retries missing, uncommitted items and retains terminal
+preparation refusals.
 
 `--wall-time` is a cooperative invocation budget. Preparation checks it during input capture
 and before and after tool discovery. Native version probes, conversion and validation receive
 the smaller of their call timeout and the remaining duration. Individual filesystem operations,
 input parsing, launcher hashing, process startup and cleanup, and journal reconciliation
 can finish after the deadline.
-`--evidence-bytes` limits staged
-artifact and manifest writes, counting verified evidence retained from prior invocations toward
-the same budget. An expired invocation can be resumed with a fresh budget. The manifest is limited
+`--evidence-bytes` limits staged artifact and manifest writes. Resume counts
+verified retained bundles, including sealed staging bundles, toward that same
+budget before advancing the journal or summary. If those bundles exceed the
+limit, the response reports the required retained bytes and the prior
+checkpoint stays intact. A fresh budget must also cover any new evidence
+produced by the remaining items. The manifest is limited
 to 1 MiB and 256 items. The staged journal identity must also fit its 1 MiB read limit before
 the batch root can commit. Captured input is limited to 256 MiB per source, 8 MiB per plan and 1 GiB
 in aggregate. Use a controlled local filesystem for journal and evidence ownership.

@@ -30,6 +30,92 @@ class DuplicateEvidenceKey(PackageError):
 class CheckedManifest:
     sha256: str
     files: dict[str, str]
+    witness: BundleWitness | None = None
+
+
+type _EntryIdentity = tuple[int, int, int, int, int, int]
+
+
+def _entry_identity(path: Path) -> _EntryIdentity:
+    info = path.lstat()
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class BundleWitness:
+    """The identities of verified artifacts and their directory namespace."""
+
+    byte_count: int
+    _files: dict[Path, _EntryIdentity]
+    _directories: dict[Path, _EntryIdentity]
+
+    def unchanged(self, root: Path) -> bool:
+        """Check evidence identity without reading artifact bodies."""
+        try:
+            return all(
+                _entry_identity(root / name) == prior for name, prior in self._directories.items()
+            ) and all(_entry_identity(root / name) == prior for name, prior in self._files.items())
+        except OSError:
+            return False
+
+
+def _directory_identities(root: Path) -> dict[Path, _EntryIdentity]:
+    directories = {}
+    remaining = [Path()]
+    while remaining:
+        relative = remaining.pop()
+        directory = root / relative
+        identity = _entry_identity(directory)
+        if not stat.S_ISDIR(identity[2]):
+            message = "A verified evidence directory changed type."
+            raise PackageError(message)
+        directories[relative] = identity
+        with os.scandir(directory) as entries:
+            remaining.extend(
+                relative / entry.name for entry in entries if entry.is_dir(follow_symlinks=False)
+            )
+    return directories
+
+
+def _file_identities(
+    root: Path, names: Iterable[str], directories: Mapping[Path, _EntryIdentity]
+) -> dict[Path, _EntryIdentity]:
+    files = {}
+    for name in names:
+        path = Path(name)
+        if path.parent not in directories:
+            message = "A verified evidence artifact has a missing or unsafe parent."
+            raise PackageError(message)
+        identity = _entry_identity(root / path)
+        if not stat.S_ISREG(identity[2]):
+            message = "A verified evidence artifact changed type."
+            raise PackageError(message)
+        files[path] = identity
+    return files
+
+
+def _control_identities(root: Path) -> tuple[_EntryIdentity, _EntryIdentity]:
+    return _entry_identity(root), _entry_identity(root / MANIFEST_NAME)
+
+
+def _capture_witness(
+    root: Path,
+    names: Iterable[str],
+    original: tuple[_EntryIdentity, _EntryIdentity],
+) -> BundleWitness:
+    directories = _directory_identities(root)
+    files = _file_identities(root, (*names, MANIFEST_NAME), directories)
+    if (directories.get(Path()), files[Path(MANIFEST_NAME)]) != original:
+        message = "The evidence controls changed during verification."
+        raise PackageError(message)
+    return BundleWitness(sum(identity[3] for identity in files.values()), files, directories)
 
 
 def write_manifest(
@@ -88,10 +174,14 @@ def check_bundle(directory: str | Path) -> list[str]:
     return problems
 
 
-def inspect_bundle(directory: str | Path) -> tuple[CheckedManifest | None, list[str]]:
+def inspect_bundle(
+    directory: str | Path, *, track_identity: bool = False
+) -> tuple[CheckedManifest | None, list[str]]:
     root = Path(directory)
     try:
+        control = _control_identities(root) if track_identity else None
         manifest = _read_manifest(root)
+        witness = _capture_witness(root, manifest.files, control) if control else None
     except (OSError, PackageError, ValueError, TypeError, RecursionError) as exc:
         return None, [f"Cannot read {MANIFEST_NAME}: {exc}"]
     problems: list[str] = []
@@ -100,6 +190,10 @@ def inspect_bundle(directory: str | Path) -> tuple[CheckedManifest | None, list[
         if problem:
             problems.append(problem)
     problems.extend(_unlisted(root, set(manifest.files)))
+    if witness is not None:
+        if not witness.unchanged(root):
+            problems.append("The evidence identities changed during verification.")
+        manifest = CheckedManifest(manifest.sha256, manifest.files, witness)
     return manifest, problems
 
 

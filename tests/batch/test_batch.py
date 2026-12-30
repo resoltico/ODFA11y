@@ -299,7 +299,7 @@ def test_batch_requires_an_exact_integer_schema_version(tmp_path: Path, resume: 
     assert not output.exists()
 
 
-@pytest.mark.parametrize("limit", ["bytes", "deadline"])
+@pytest.mark.parametrize("limit", ["bytes", "admission-deadline", "deadline"])
 def test_resume_budget_stop_projects_completed_terminal_facts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
 ) -> None:
@@ -311,11 +311,23 @@ def test_resume_budget_stop_projects_completed_terminal_facts(
     original_manifest = (output / "one" / "manifest.json").read_bytes()
     terminal = output / ".journal" / "one.terminal.json"
     initial_terminal = terminal.read_bytes()
+    initial_summary = (output / "batch.json").read_bytes()
     now = 0.0
     application = importlib.import_module("odfa11y.application.batch")
     monkeypatch.setattr(
         application, "Budget", lambda wall, size: Budget(wall, size, _clock=lambda: now)
     )
+    if limit == "admission-deadline":
+        execution = importlib.import_module("odfa11y.batch.execute")
+        project = execution._project_remaining
+
+        def finish_after_deadline(*args, **kwargs):
+            nonlocal now
+            observed = project(*args, **kwargs)
+            now = 2.0
+            return observed
+
+        monkeypatch.setattr(execution, "_project_remaining", finish_after_deadline)
 
     def observe(event: ProgressEvent) -> None:
         nonlocal now
@@ -328,14 +340,22 @@ def test_resume_budget_stop_projects_completed_terminal_facts(
         profile=Profile.SOURCE,
         resume=True,
         observer=observe,
-        evidence_bytes=1 if limit == "bytes" else None,
-        wall_time=1 if limit == "deadline" else None,
+        evidence_bytes=1 if limit != "deadline" else None,
+        wall_time=1 if limit != "bytes" else None,
     )
     assert result.failure is not None
     assert result.failure.code == "budget-exceeded"
-    stopped = json.loads((output / "batch.json").read_text())
-    assert stopped["status"] == "interrupted"
-    assert stopped["items"] == final.as_dict()["items"]
+    assert result.publications["batch-summary"] == "not-requested"
+    assert result.as_dict()["items"] == final.as_dict()["items"]
+    assert result.remaining_ids == ()
+    if limit == "bytes":
+        assert result.recovery is not None
+        assert result.recovery.action is api.RemedyAction.RESUME_BATCH
+        assert result.recovery.detail is not None
+        assert "evidence byte limit" in result.recovery.detail
+    else:
+        assert result.recovery is None
+    assert (output / "batch.json").read_bytes() == initial_summary
     assert terminal.read_bytes() == initial_terminal
     assert (output / "one" / "manifest.json").read_bytes() == original_manifest
 
