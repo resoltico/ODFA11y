@@ -49,7 +49,7 @@ class _Distribution:
 class VerificationResult:
     """Independent integrity, stage completeness and human decision evidence."""
 
-    schema_version: Literal[4] = field(default=4, init=False)
+    schema_version: Literal[5] = field(default=5, init=False)
     problems: tuple[str, ...]
     integrity: CheckState
     run_format: CheckState = "unmeasured"

@@ -21,6 +21,7 @@ from odfa11y.errors import (
     PackageError,
     ReviewAssessmentFailure,
     ReviewAssessmentIds,
+    ReviewFieldProblem,
     ToolFailure,
 )
 from odfa11y.evidence.manifest import (
@@ -76,11 +77,17 @@ class DetachedProblem:
     message: str
     action: str | None = None
     assessment: ReviewAssessmentIds | None = None
+    field_problems: tuple[ReviewFieldProblem, ...] = ()
 
     @property
     def details(self) -> tuple[str, ...]:
         """Provide concise human diagnostic detail for this problem."""
-        return self.assessment.brief if self.assessment else ()
+        secondary_fields = tuple(
+            f"{item.message} {item.action}"
+            for item in self.field_problems
+            if item.code != self.code
+        )
+        return (*secondary_fields, *(self.assessment.brief if self.assessment else ()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,9 +214,11 @@ class DetachedRecordProblem(PackageError):
         *,
         action: str | None = None,
         assessment: ReviewAssessmentIds | None = None,
+        field_problems: tuple[ReviewFieldProblem, ...] = (),
     ) -> None:
-        super().__init__(message, problems=assessment.brief if assessment else ())
-        self.problem = DetachedProblem(code, self.message, action, assessment)
+        problem = DetachedProblem(code, message, action, assessment, field_problems)
+        super().__init__(message, problems=problem.details)
+        self.problem = replace(problem, message=self.message)
 
     def as_record(self) -> Failure:
         """Expose the specific problem at the public failure boundary."""
@@ -225,11 +234,14 @@ class ReviewAssessmentProblem(DetachedRecordProblem):
         message: str,
         *,
         action: str,
-        assessment: ReviewAssessmentIds | None = None,
-        reviewer_declared: bool = True,
+        assessment: ReviewAssessmentIds,
+        field_problems: tuple[ReviewFieldProblem, ...],
+        reviewer_declared: bool,
     ) -> None:
-        self.assessment = assessment if assessment is not None else ReviewAssessmentIds()
-        super().__init__(code, message, action=action, assessment=self.assessment)
+        self.assessment = assessment
+        super().__init__(
+            code, message, action=action, assessment=assessment, field_problems=field_problems
+        )
         self.action = action
         self.reviewer_declared = reviewer_declared
 
@@ -241,6 +253,7 @@ class ReviewAssessmentProblem(DetachedRecordProblem):
             self.outcome_kind,
             problems=self.problems,
             assessment=self.assessment,
+            field_problems=self.problem.field_problems,
             action=self.action,
         )
 
@@ -299,39 +312,53 @@ def evaluate_review(
         raise DetachedRecordProblem(
             "review-binding", "The review does not bind to this manifest and candidate PDF."
         )
-    _assess_decision_fields(record)
     _assess_review(record, projection, declared)
     return record.decision
 
 
-def _assess_decision_fields(record: ReviewDecision) -> None:
+def _decision_field_problems(record: ReviewDecision) -> tuple[ReviewFieldProblem, ...]:
+    problems = []
     if not record.reviewer.strip():
-        raise ReviewAssessmentProblem(
-            "review-reviewer-blank",
-            "The bound review has no declared reviewer.",
-            action="Enter a nonblank reviewer name in the review.",
-            reviewer_declared=False,
+        problems.append(
+            ReviewFieldProblem(
+                "reviewer",
+                "review-reviewer-blank",
+                "The bound review has no declared reviewer.",
+                "Enter a nonblank reviewer name in the review.",
+            )
         )
+    if (timestamp_problem := _timestamp_problem(record.reviewed_at)) is not None:
+        problems.append(timestamp_problem)
+    if not record.rationale.strip():
+        problems.append(
+            ReviewFieldProblem(
+                "rationale",
+                "review-rationale-blank",
+                "The bound review has a blank rationale.",
+                "Explain the review decision in the rationale.",
+            )
+        )
+    return tuple(problems)
+
+
+def _timestamp_problem(value: str) -> ReviewFieldProblem | None:
     try:
-        timestamp = datetime.fromisoformat(record.reviewed_at)
-    except ValueError as error:
-        raise ReviewAssessmentProblem(
+        timestamp = datetime.fromisoformat(value)
+    except ValueError:
+        return ReviewFieldProblem(
+            "reviewed_at",
             "review-timestamp-invalid",
             "The bound review has a missing or invalid timestamp.",
-            action="Enter a valid UTC timestamp in the review.",
-        ) from error
+            "Enter a valid UTC timestamp in the review.",
+        )
     if timestamp.utcoffset() != timedelta(0):
-        raise ReviewAssessmentProblem(
+        return ReviewFieldProblem(
+            "reviewed_at",
             "review-timestamp-not-utc",
             "The bound review timestamp must be in UTC.",
-            action="Enter the review time in UTC with Z or +00:00.",
+            "Enter the review time in UTC with Z or +00:00.",
         )
-    if not record.rationale.strip():
-        raise ReviewAssessmentProblem(
-            "review-rationale-blank",
-            "The bound review has a blank rationale.",
-            action="Explain the review decision in the rationale.",
-        )
+    return None
 
 
 def _assessment_ids(
@@ -359,42 +386,57 @@ def _assessment_ids(
 
 
 def _assess_review(record: ReviewDecision, projection: RunReview, entries: ReviewEntryIds) -> None:
+    fields = _decision_field_problems(record)
     ids = _assessment_ids(record, projection, entries)
-    if ids.unknown_questions:
+    if fields:
+        first = fields[0]
+        lead = (first.code, first.message, first.action)
+    else:
+        lead = _identifier_problem(ids)
+    if lead is not None:
+        code, message, action = lead
         raise ReviewAssessmentProblem(
+            code,
+            message,
+            action=action,
+            assessment=ids,
+            field_problems=fields,
+            reviewer_declared=all(problem.field != "reviewer" for problem in fields),
+        )
+
+
+def _identifier_problem(ids: ReviewAssessmentIds) -> tuple[str, str, str] | None:
+    if ids.unknown_questions:
+        return (
             "review-question-unknown",
             "The review names an unknown question ID.",
-            action="Check the current review questions and remove unknown IDs from the decision.",
-            assessment=ids,
+            "Check the current review questions and remove unknown IDs from the decision.",
         )
     if ids.rejected_questions:
-        raise ReviewAssessmentProblem(
+        return (
             "review-contradiction",
             "The decision to approve contradicts a rejected review question.",
-            action="Resolve the rejected questions or record a decision to reject.",
-            assessment=ids,
+            "Resolve the rejected questions or record a decision to reject.",
         )
     if ids.unknown_advisories or ids.disallowed_advisories or ids.advisories_without_rationale:
-        raise ReviewAssessmentProblem(
+        return (
             "review-exception-invalid",
             "A review exception needs an admissible warning occurrence and a rationale.",
-            action="Check the current advisories and record only admissible, reasoned exceptions.",
-            assessment=ids,
+            "Check the current advisories and record only admissible, reasoned exceptions.",
         )
     if ids.missing_questions:
-        raise ReviewAssessmentProblem(
+        return (
             "review-question-unanswered",
             "Approve only after every required question is accepted.",
-            action="Assess and explicitly accept the unanswered questions before approval.",
-            assessment=ids,
+            "Assess and explicitly accept the unanswered questions before approval.",
         )
     if ids.missing_advisories:
-        raise ReviewAssessmentProblem(
+        return (
             "review-exception-unanswered",
             "Every retained advisory warning requires an explicit exception.",
-            action="Assess the missing advisory occurrences and record their exceptions.",
-            assessment=ids,
+            "Assess the missing advisory occurrences and record their exceptions.",
         )
+    return None
 
 
 @dataclass(frozen=True, slots=True)

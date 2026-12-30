@@ -7,7 +7,7 @@ Registered facts and decisions are closed vocabularies.
 | --- | --- | --- |
 | `cli` | 1 | [cli.schema.json](../src/odfa11y/schemas/cli.schema.json) |
 | `audit` | 2 | [audit.schema.json](../src/odfa11y/schemas/audit.schema.json) |
-| `invocation-failure` | 2 | [invocation-failure.schema.json](../src/odfa11y/schemas/invocation-failure.schema.json) |
+| `invocation-failure` | 3 | [invocation-failure.schema.json](../src/odfa11y/schemas/invocation-failure.schema.json) |
 | `plan` | 2 | [plan.schema.json](../src/odfa11y/schemas/plan.schema.json) |
 | `plan-check` | 1 | [plan-check.schema.json](../src/odfa11y/schemas/plan-check.schema.json) |
 | `plan-diff` | 1 | [plan-diff.schema.json](../src/odfa11y/schemas/plan-diff.schema.json) |
@@ -25,7 +25,7 @@ Registered facts and decisions are closed vocabularies.
 | `batch` | 3 | [batch.schema.json](../src/odfa11y/schemas/batch.schema.json) |
 | `bulk-plan` | 2 | [bulk-plan.schema.json](../src/odfa11y/schemas/bulk-plan.schema.json) |
 | `batch-preview` | 1 | [batch-preview.schema.json](../src/odfa11y/schemas/batch-preview.schema.json) |
-| `evidence-verification` | 4 | [evidence-verification.schema.json](../src/odfa11y/schemas/evidence-verification.schema.json) |
+| `evidence-verification` | 5 | [evidence-verification.schema.json](../src/odfa11y/schemas/evidence-verification.schema.json) |
 | `workflow-settings` | 1 | [workflow-settings.schema.json](../src/odfa11y/schemas/workflow-settings.schema.json) |
 | `doctor` | 2 | [doctor.schema.json](../src/odfa11y/schemas/doctor.schema.json) |
 | `report` | 1 | [report.schema.json](../src/odfa11y/schemas/report.schema.json) |

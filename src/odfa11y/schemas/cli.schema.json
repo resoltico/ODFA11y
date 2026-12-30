@@ -875,7 +875,7 @@
               "const": "batch-summary/3"
             },
             "evidence": {
-              "const": "detached-evidence/2"
+              "const": "detached-evidence/3"
             },
             "sarif": {
               "const": "sarif-stdout/1"

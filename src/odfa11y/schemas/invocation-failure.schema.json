@@ -74,6 +74,37 @@
             "details": {
               "type": "string"
             },
+            "field_problems": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "field": {
+                    "enum": [
+                      "reviewer",
+                      "reviewed_at",
+                      "rationale"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "field",
+                  "code",
+                  "message",
+                  "action"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "message": {
               "type": "string"
             },
@@ -149,6 +180,7 @@
             "problems",
             "details",
             "assessment",
+            "field_problems",
             "action"
           ],
           "type": "object"
@@ -248,7 +280,7 @@
     },
     "schema_version": {
       "enum": [
-        2
+        3
       ]
     }
   },
