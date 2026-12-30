@@ -6,12 +6,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Annotated, Literal, cast, get_args
+from typing import Annotated, Literal
 
 from odfa11y.audit.engine import BLOCKING_RULES
 from odfa11y.concepts.review import ReviewTopic
 from odfa11y.contracts import JsonObject, JsonValue, Pattern, decode, record_dict
-from odfa11y.errors import Failure, PackageError, Remedy, RemedyAction
+from odfa11y.errors import PackageError
+from odfa11y.evidence.failure import RecordedFailure
 from odfa11y.native.tools import Toolchain
 from odfa11y.odf import Detection
 from odfa11y.odf.schema import SchemaSummary
@@ -158,55 +159,10 @@ class ObservedStage:
     kind: Literal["observed"] = field(default="observed", init=False)
 
 
-RecordedStageAction = Literal[
-    RemedyAction.REGENERATE_PLAN,
-    RemedyAction.REBIND_PLAN,
-    RemedyAction.CHOOSE_OUTPUT,
-    RemedyAction.VERIFY_OUTPUT,
-    RemedyAction.RESUME_BATCH,
-    RemedyAction.INSTALL_TOOL,
-    RemedyAction.EDIT_IN_APPLICATION,
-    RemedyAction.EMBED_RESOURCE,
-]
-
-
-@dataclass(frozen=True, slots=True)
-class RecordedStageRemedy(Remedy):
-    """The stable recovery vocabulary admitted by the portable run ledger."""
-
-    action: RecordedStageAction
-
-
-@dataclass(frozen=True, slots=True)
-class RecordedStageFailure(Failure):
-    """Retain stage diagnostics independently of application recovery controls."""
-
-    remedy: RecordedStageRemedy | None = None
-
-    @classmethod
-    def observe(cls, failure: Failure) -> RecordedStageFailure:
-        remedy = failure.remedy
-        retained = (
-            RecordedStageRemedy(
-                cast(RecordedStageAction, remedy.action), remedy.target, remedy.detail
-            )
-            if remedy is not None and remedy.action in get_args(RecordedStageAction)
-            else None
-        )
-        return cls(
-            failure.code,
-            failure.message,
-            failure.outcome_kind,
-            retained,
-            failure.problems,
-            failure.details,
-        )
-
-
 @dataclass(frozen=True, slots=True)
 class RemediatedStage:
     observation: RemediationObservation
-    materialization_failure: RecordedStageFailure | None = None
+    materialization_failure: RecordedFailure | None = None
     kind: Literal["remediation"] = field(default="remediation", init=False)
 
     @property
@@ -226,7 +182,7 @@ class ValidatedStage:
 @dataclass(frozen=True, slots=True)
 class FailedStage:
     kind: Literal["refused", "crashed"]
-    failure: RecordedStageFailure
+    failure: RecordedFailure
 
 
 @dataclass(frozen=True, slots=True)

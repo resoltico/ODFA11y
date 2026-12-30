@@ -8,7 +8,8 @@ lazy from pathlib import Path
 
 from odfa11y.batch.journal import CompletedRun
 from odfa11y.contracts import JsonProperty, record_dict
-from odfa11y.errors import Failure, Remedy, RemedyAction
+from odfa11y.errors import RemedyAction
+from odfa11y.evidence.failure import RecordedFailure, RecordedRemedy
 from odfa11y.publish import publish_file
 from odfa11y.run.record import RunRecord, StageResult
 from odfa11y.status import OutcomeKind, Profile, WarningPolicy, combine_statuses
@@ -21,7 +22,7 @@ class BatchItemResult:
     """A pending invocation, a completed run or a preparation failure; never a fabricated run."""
 
     id: str
-    _result: RunRecord | CompletedRun | Failure | None = None
+    _result: RunRecord | CompletedRun | RecordedFailure | None = None
     _started: bool = False
     _interrupted: bool = False
 
@@ -31,8 +32,8 @@ class BatchItemResult:
         return self._result.stages if isinstance(self._result, RunRecord) else ()
 
     @JsonProperty
-    def error(self) -> Failure | None:
-        return self._result if isinstance(self._result, Failure) else None
+    def error(self) -> RecordedFailure | None:
+        return self._result if isinstance(self._result, RecordedFailure) else None
 
     @JsonProperty
     def evidence(self) -> str | None:
@@ -58,7 +59,7 @@ class BatchItemResult:
         if self._interrupted:
             return "interrupted"
         if self._result is not None:
-            return "refused" if isinstance(self._result, Failure) else "recorded"
+            return "refused" if isinstance(self._result, RecordedFailure) else "recorded"
         return "running" if self._started else "pending"
 
 
@@ -71,8 +72,8 @@ class BatchRecord:
     _complete: bool = False
     _interrupted: bool = False
     warning_policy: WarningPolicy = WarningPolicy.REVIEW
-    failure: Failure | None = None
-    summary_failure: Failure | None = None
+    failure: RecordedFailure | None = None
+    summary_failure: RecordedFailure | None = None
     _progress_failures: tuple[ProgressDeliveryFailure, ...] = ()
 
     @property
@@ -114,9 +115,9 @@ class BatchRecord:
         )
 
     @JsonProperty
-    def recovery(self) -> Remedy | None:
+    def recovery(self) -> RecordedRemedy | None:
         if (self.failure is not None or self.summary_failure is not None) and self.remaining_ids:
-            return Remedy(RemedyAction.RESUME_BATCH)
+            return RecordedRemedy(RemedyAction.RESUME_BATCH)
         return None
 
     def as_dict(self) -> JsonObject:

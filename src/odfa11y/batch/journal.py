@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Literal
 
 from odfa11y.contracts import JsonObject, decode, record_dict
-from odfa11y.errors import Failure, OutputOccupied, PackageError
+from odfa11y.errors import OutputOccupied, PackageError
+from odfa11y.evidence.failure import RecordedFailure
 from odfa11y.evidence.manifest import inspect_bundle, read_evidence_json
 from odfa11y.progress import Stage
 from odfa11y.publish import publish_bytes
@@ -31,7 +32,7 @@ class CompletedRun:
 class ItemEntry:
     schema_version: Literal[1]
     binding: str
-    outcome: CompletedRun | Failure
+    outcome: CompletedRun | RecordedFailure
 
 
 def digest_of(value: JsonObject) -> str:
@@ -43,11 +44,11 @@ def write_json(path: Path, value: JsonObject) -> None:
     publish_bytes(path, encoded)
 
 
-def terminal(path: Path, binding: str, outcome: CompletedRun | Failure) -> None:
+def terminal(path: Path, binding: str, outcome: CompletedRun | RecordedFailure) -> None:
     write_json(path, record_dict(ItemEntry(1, binding, outcome)))
 
 
-def read_terminal(path: Path, binding: str) -> CompletedRun | Failure | None:
+def read_terminal(path: Path, binding: str) -> CompletedRun | RecordedFailure | None:
     if not path.exists() and not path.is_symlink():
         return None
     try:

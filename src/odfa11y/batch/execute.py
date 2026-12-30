@@ -31,6 +31,7 @@ from odfa11y.budget import Budget, BudgetExceeded
 from odfa11y.capture import MAX_SOURCE_BYTES, CapturedSource, capture_source
 from odfa11y.contracts import JsonObject, record_dict
 from odfa11y.errors import Failure, IoFailure, OdfA11yError, OutputOccupied, PackageError
+from odfa11y.evidence.failure import RecordedFailure
 from odfa11y.evidence.manifest import read_evidence_json
 from odfa11y.evidence.redact import Redactor
 from odfa11y.plans import MAX_PLAN_BYTES
@@ -52,7 +53,7 @@ class PreparedItem:
     item: BatchItem
     source: CapturedSource | None
     plan: CapturedSource | None
-    refusal: Failure | None = None
+    refusal: RecordedFailure | None = None
 
     def identity(self) -> JsonObject:
         return {
@@ -224,7 +225,7 @@ def _execute_items(
                     run, item, digest_of({"batch": identity, "id": id_}), observer
                 )
                 completed.append(BatchItemResult(id_, result, _started=True))
-                if isinstance(result, Failure):
+                if isinstance(result, RecordedFailure):
                     progress.state = StepState.FAILED
     except (KeyboardInterrupt, BudgetExceeded, IoFailure, OSError) as error:
         remaining = _project_remaining(run, identity, prepared[len(completed) :])
@@ -247,9 +248,11 @@ def _publish_summary(record: BatchRecord, output: Path) -> BatchRecord:
     return record
 
 
-def _stop_failure(error: KeyboardInterrupt | OSError | OdfA11yError, output: Path) -> Failure:
+def _stop_failure(
+    error: KeyboardInterrupt | OSError | OdfA11yError, output: Path
+) -> RecordedFailure:
     if isinstance(error, KeyboardInterrupt):
-        return Failure(
+        return RecordedFailure(
             "batch-interrupted",
             "The batch was interrupted. Verify recorded evidence before resuming.",
             OutcomeKind.EXECUTION_FAILURE,
@@ -294,7 +297,7 @@ def _process_item(
     item: PreparedItem,
     binding: str,
     observer: ProgressObserver | None,
-) -> RunRecord | CompletedRun | Failure:
+) -> RunRecord | CompletedRun | RecordedFailure:
     id_ = item.item.id
     target = run.output / id_
     record = run.journal / (id_ + ".terminal.json")
@@ -319,7 +322,7 @@ def _process_item(
             raise OutputOccupied(message)
         write_json(started, {"binding": binding})
     result = _run_item(item, workspace, target, binding, observer=observer, runner=run.runner)
-    if isinstance(result, Failure):
+    if isinstance(result, RecordedFailure):
         terminal(record, binding, result)
         return result
     completed_run, receipt = result
@@ -367,7 +370,7 @@ def _read_receipt(workspace: Path, binding: str) -> CompletedRun | None:
         message = "The interrupted item workspace is unsafe."
         raise OutputOccupied(message)
     receipt = read_terminal(workspace / "receipt.json", binding)
-    if isinstance(receipt, Failure):
+    if isinstance(receipt, RecordedFailure):
         message = "A batch promotion receipt must identify sealed evidence."
         raise OutputOccupied(message)
     return receipt
@@ -391,7 +394,9 @@ def _verified_promotion(
     return completed
 
 
-def _retire_workspace(workspace: Path, binding: str, finished: CompletedRun | Failure) -> None:
+def _retire_workspace(
+    workspace: Path, binding: str, finished: CompletedRun | RecordedFailure
+) -> None:
     receipt = _read_receipt(workspace, binding)
     if not workspace.exists():
         return
@@ -429,7 +434,7 @@ def _verify_terminal(
     target: Path,
     item: PreparedItem,
     binding: str,
-    finished: CompletedRun | Failure,
+    finished: CompletedRun | RecordedFailure,
 ) -> None:
     if isinstance(finished, CompletedRun):
         if _verified(target, item, binding) != finished:
@@ -448,7 +453,7 @@ def _run_item(
     *,
     observer: ProgressObserver | None,
     runner: ItemRunner,
-) -> tuple[RunRecord, CompletedRun] | Failure:
+) -> tuple[RunRecord, CompletedRun] | RecordedFailure:
     if prepared.refusal is not None:
         return prepared.refusal
     if prepared.source is None or prepared.plan is None:
@@ -482,7 +487,7 @@ def _run_item(
             shutil.rmtree(workspace)
 
 
-def _failure(item: BatchItem, target: Path, exc: OSError | OdfA11yError) -> Failure:
+def _failure(item: BatchItem, target: Path, exc: OSError | OdfA11yError) -> RecordedFailure:
     error = IoFailure.from_oserror(exc) if isinstance(exc, OSError) else exc
     redactor = Redactor.for_locations({
         "source": item.source,
@@ -493,7 +498,7 @@ def _failure(item: BatchItem, target: Path, exc: OSError | OdfA11yError) -> Fail
     return _redact_failure(error.as_record(), redactor)
 
 
-def _redact_failure(failure: Failure, redactor: Redactor) -> Failure:
+def _redact_failure(failure: Failure, redactor: Redactor) -> RecordedFailure:
     remedy = failure.remedy
     if remedy is not None:
         remedy = replace(
@@ -501,10 +506,12 @@ def _redact_failure(failure: Failure, redactor: Redactor) -> Failure:
             target=redactor.text(remedy.target) if remedy.target else None,
             detail=redactor.text(remedy.detail) if remedy.detail else None,
         )
-    return replace(
-        failure,
-        remedy=remedy,
-        message=redactor.text(failure.message),
-        details=redactor.text(failure.details),
-        problems=tuple(redactor.text(problem) for problem in failure.problems),
+    return RecordedFailure.observe(
+        replace(
+            failure,
+            remedy=remedy,
+            message=redactor.text(failure.message),
+            details=redactor.text(failure.details),
+            problems=tuple(redactor.text(problem) for problem in failure.problems),
+        )
     )

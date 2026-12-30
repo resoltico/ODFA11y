@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from odfa11y.batch.record import BatchItemResult
 from odfa11y.errors import DocumentRefusal, PlanError, ToolFailure
+from odfa11y.evidence.failure import RecordedFailure
 from odfa11y.families.text import SPEC
 from odfa11y.odf import Detection, Layout
 from odfa11y.odf.kinds import KINDS
@@ -89,7 +90,7 @@ def batch_item(identity: str, status: int):
             if status == 3
             else PlanError("Controlled plan failure")
         )
-        return BatchItemResult(identity, error.as_record(), _started=True)
+        return BatchItemResult(identity, RecordedFailure.observe(error.as_record()), _started=True)
     result = record()
     report = Report(kind=ReportKind.ODF, subject="fixture.odt")
     if status == 1:
