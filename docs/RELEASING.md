@@ -182,16 +182,17 @@ docker load --input /path/to/odfa11y.oci.tar
 bash tools/smoke_image.sh odfa11y:local
 ```
 
-The OCI export includes an SBOM and BuildKit provenance. The smoke check runs the
-installed sample through native export, validation and evidence verification without
-network access. For an audit, mount the source directory read-only and redirect JSON
+The OCI export includes an SBOM and BuildKit provenance. The smoke check uses the real container entrypoint to probe the CLI contract,
+inspect the source via root JSON and retain SARIF findings on a strict gate failure.
+It also runs the installed sample through native export, validation and evidence
+verification without network access. For an audit, mount the source directory read-only and redirect JSON
 to a caller-owned file.
 
 ```sh
 docker run --rm --platform linux/amd64 --network none --read-only \
   --tmpfs /tmp:rw --tmpfs /work:rw,mode=1777 \
   --volume "/absolute/input:/source:ro" IMAGE_AT_DIGEST \
-  audit --schema --format json -- /source/document.odt > audit.json
+  --json audit --schema -- /source/document.odt > audit.json
 ```
 
 The [GHCR workflow](../.github/workflows/ghcr.yml) prepares and retains the verified OCI
@@ -200,7 +201,10 @@ authorized publish job requires the `ghcr` GitHub environment with required revi
 Use an independently managed
 positive packaging revision for each image and reference the published digest when
 consuming it. The [reusable audit workflow](../.github/workflows/audit-document.yml)
-uses the same digest form and retains SARIF by default, with the audit exit status.
-Pass `format: json` to retain full audit details, including potentially private source
-content. Apply the repository's artifact access policy before selecting JSON. Callers
+requires callers to pin both the workflow commit and the matching image digest. It
+probes the image under the same confinement before retaining any report. Images
+without the expected `odfa11y-cli/1` contract and `sarif-stdout/1` capability are refused. The workflow retains
+validated SARIF by default and propagates the audit exit, including ordinary findings.
+It uploads no empty or malformed transport output. Pass `format: json` to retain
+full audit details, including potentially private source content. Apply the repository's artifact access policy before selecting JSON. Callers
 can send the SARIF artifact to their authorized code-scanning workflow.

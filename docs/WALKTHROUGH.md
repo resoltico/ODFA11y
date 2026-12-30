@@ -13,7 +13,7 @@ odfa11y_work=/absolute/new-fieldtest
 mkdir "$odfa11y_work"
 soffice "-env:UserInstallation=file://$odfa11y_work/profile" --headless \
   --convert-to odt --outdir "$odfa11y_work" docs/examples/report-source.html
-uv run --no-sync odfa11y audit "$odfa11y_work/report-source.odt" --format json
+uv run --no-sync odfa11y --json audit "$odfa11y_work/report-source.odt"
 uv run --no-sync odfa11y plan create "$odfa11y_work/report-source.odt" --output "$odfa11y_work/plan.toml"
 ```
 
@@ -53,8 +53,8 @@ Leave the unanswered marker in every other block. Unanswered blocks change nothi
 is not an accepted way to express a decorative role.
 
 ```sh
-uv run --no-sync odfa11y remediate "$odfa11y_work/report-source.odt" \
-  "$odfa11y_work/reviewed.odt" --plan "$odfa11y_work/reviewed.toml" --dry-run --format json
+uv run --no-sync odfa11y --json remediate "$odfa11y_work/report-source.odt" \
+  "$odfa11y_work/reviewed.odt" --plan "$odfa11y_work/reviewed.toml" --dry-run
 ```
 
 The preview publishes nothing. Changing only the first heading to level 2 leaves this finding:
@@ -71,12 +71,12 @@ source findings. The [plan reference](PLAN.md) explains bindings and unanswered/
 ## Publish the guarded candidate and retain evidence
 
 ```sh
-uv run --no-sync odfa11y remediate "$odfa11y_work/report-source.odt" \
-  "$odfa11y_work/reviewed.odt" --plan "$odfa11y_work/reviewed.toml" --format json
-uv run --no-sync odfa11y run "$odfa11y_work/report-source.odt" \
+uv run --no-sync odfa11y --json remediate "$odfa11y_work/report-source.odt" \
+  "$odfa11y_work/reviewed.odt" --plan "$odfa11y_work/reviewed.toml"
+uv run --no-sync odfa11y --json run "$odfa11y_work/report-source.odt" \
   --plan "$odfa11y_work/reviewed.toml" --output-dir "$odfa11y_work/evidence-pdf" \
-  --profile pdf --format json
-uv run --no-sync odfa11y verify-evidence "$odfa11y_work/evidence-pdf" --format json
+  --profile pdf
+uv run --no-sync odfa11y --json evidence verify "$odfa11y_work/evidence-pdf"
 ```
 
 Remediation can publish a guarded candidate while its audit retains `HEADING002`. Native
@@ -85,8 +85,9 @@ A run can retain a verifiable evidence bundle despite those failures. Inspect th
 stage reasons in the failed run. Verification returns exit 0 for intact evidence and a
 separate blocked distribution disposition.
 
-Open `REVIEW.html`: outstanding human work comes first, the checklist identifies source, candidate and PDF tasks, including unresolved trace occurrences.
-Facts appear once as source → candidate. Embed/review the actual chart
+Open `REVIEW.html` to read the recorded readiness and stage reasons. The printable
+checklist identifies tasks for the retained artifacts, including unresolved trace
+occurrences. Embed/review the actual chart
 in the authoring application and generate a newly bound plan before attempting distribution.
 
 Without veraPDF, the production preparation control is:
@@ -114,11 +115,27 @@ python3.15 -m venv /absolute/wheel-demo-environment
 /absolute/wheel-demo-environment/bin/python -m pip install /absolute/checkout/dist/odfa11y-0.9.0-py3-none-any.whl
 ```
 
-Open a new working directory and activate the demo environment. Copy the bundled flat Writer
-source with Python.
+On Windows, run the same setup from PowerShell with a fresh virtual environment
+and working directory. Call the installed executable directly:
+
+```powershell
+$demo = 'C:\path\to\new-wheel-demo-environment'
+$wheel = 'C:\path\to\checkout\dist\odfa11y-0.9.0-py3-none-any.whl'
+$work = 'C:\path\to\new-wheel-demo'
+uv venv --python 3.15 $demo
+uv pip install --python "$demo\Scripts\python.exe" $wheel
+New-Item -ItemType Directory -Path $work
+Set-Location -LiteralPath $work
+$odfa11y = "$demo\Scripts\odfa11y.exe"
+& $odfa11y example copy 'first-run.fodt'
+& $odfa11y plan create --output 'reviewed.toml' -- 'first-run.fodt'
+```
+
+With a POSIX shell, open a fresh working directory and activate the demo
+environment. Copy the bundled flat Writer source with the installed command.
 
 ```sh
-python -c 'from importlib.resources import files; from pathlib import Path; Path("first-run.fodt").write_bytes(files("odfa11y").joinpath("examples", "first-run.fodt").read_bytes())'
+odfa11y example copy first-run.fodt
 odfa11y plan create first-run.fodt --output reviewed.toml
 ```
 
@@ -133,8 +150,12 @@ title = "Garden volunteer orientation"
 odfa11y plan check first-run.fodt reviewed.toml
 odfa11y remediate first-run.fodt reviewed.fodt --plan reviewed.toml --dry-run
 odfa11y run first-run.fodt --plan reviewed.toml --output-dir evidence --profile source
-odfa11y verify-evidence evidence
+odfa11y evidence verify evidence
 ```
+
+In PowerShell, invoke the last four commands with `& $odfa11y` in place of
+`odfa11y`. To retain exact raw bytes on any shell, select a named output with
+`--output FILE` for plans or `--sarif FILE` for SARIF.
 
 The preview resolves `META001`. The source run retains the reviewed candidate and
 the evidence records. The description and embedded image are protected content.

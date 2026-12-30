@@ -13,7 +13,12 @@
 - Add the version 2 batch manifest header before creating new batch journals. Resume requires the original manifest, input bytes and effective settings.
 - Start batches in a fresh output directory when their journal predates the typed sealed ledger. Resume requires the original locale and run context.
 - Accept the `env` keyword in injected `NativeTools` version probes to receive the same locale as execution.
-- Read `outcome_kind` in the API and command JSON. Numeric process exits belong to the CLI.
+- Read `outcome_kind` in the API. Select CLI JSON with a leading `--json` and handle the version 1 envelope. Numeric process exits belong to the CLI.
+- Use `evidence verify` for recorded evidence and a fresh detached review under the current review contract. Check disposition separately from exit status.
+- Request `--sarif FILE` or `--sarif -` with `--source-root ROOT`. Redirect stdout for human or JSON reports.
+- Select a destination with `plan create --output` and `plan format --output`. Use `--output -` for raw TOML on human stdout.
+- Read version 3 batch summaries for lifecycle, per-item outcomes and remaining work. Resume with the exact original manifest and inputs.
+- Pin the reusable audit workflow and image as a matched pair. This workflow requires the image to advertise `odfa11y-cli/1`.
 - Have injected exporters write the supplied private destination and return `NativeConversion`. The workflow admits the resulting PDF before use.
 - Select strict warning enforcement with `--warning-policy strict`. Workflow depth now selects stages independently of the warning policy.
 - Produce separate evidence bundles from smaller source documents when `run.json` would exceed the 32 MiB verification limit.
@@ -23,16 +28,18 @@
 - Seal a typed run ledger with declared artifact roles and guard observations for applied, unchanged, unanswered and declined decisions. Derive command and review results from that ledger.
 - Read sealed evidence and optional private validator output failures separately. The CLI reports a committed bundle even when the private write fails.
 - Request standalone veraPDF checks for PDF/UA-2 or WTPDF accessibility and reuse with `audit --pdf-target`.
-- Handle command failures from JSON envelopes or SARIF errors, including usage errors once the requested format is established.
-- Write source-bound plans to a new file with `plan create --output`. The installed wheel includes a schema-valid source-only walkthrough.
+- Copy the bundled source with `example copy` for the installed-wheel walkthrough.
+- Prepare an unanswered detached review, finalize an explicit approval or early rejection, and bind an external validator report without replacing production checks.
 - Resume interrupted batches without repeating a matching sealed item, including one awaiting promotion. Optional invocation budgets limit elapsed work and staged evidence bytes.
-- Review generic Writer graphic alternatives and link labels with nearby prose. Expand grouped wording and contrast observations in the review sheet.
+- Review generic Writer graphic alternatives and link labels with nearby prose. Read and print all grouped wording and contrast observations in the offline review sheet.
 - Measure registered language membership and bounded text contrast. Supply a versioned standards coverage map and profile-specific publication review.
 - Use the qualified macOS Writer stack for PDF/UA-2 production export. The native exporter omits PDF outline bookmarks in this mode.
-- Show workflow setting sources, rule explanations and filtered terminal findings. Named report output protects source paths and defaults to no replacement.
+- Show workflow setting sources, rule explanations and concise filtered terminal findings. Use `--details` for additional observations.
 
 ### Fixed
 
+- Preserve the committed evidence location if a later durability check or optional output fails, and refuse a competing destination without overwriting it.
+- Keep a complete result in a qualified workflow artifact when the audit gate fails. Refuse an empty or malformed container response.
 - Stop and reap a native tool when the command is interrupted during output-reader startup.
 - Resolve explicitly relative native executable paths before probing or running the tool.
 - Require successful, complete native version probes with an unambiguous tool-specific version field.

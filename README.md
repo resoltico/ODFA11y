@@ -36,7 +36,7 @@ uv run --no-sync odfa11y plan check original.odt reviewed.toml
 uv run --no-sync odfa11y remediate original.odt reviewed.odt --plan reviewed.toml --dry-run
 uv run --no-sync odfa11y run original.odt --plan reviewed.toml \
   --output-dir evidence --profile pdf
-uv run --no-sync odfa11y verify-evidence evidence
+uv run --no-sync odfa11y evidence verify evidence
 ```
 
 For a first run with the locally built development wheel, use the [bundled sample](docs/WALKTHROUGH.md#installed-wheel-source-only-walkthrough).

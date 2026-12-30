@@ -224,6 +224,7 @@ def notes_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pat
     (root / "uv.lock").write_bytes(b"selected lock")
     (root / "tools").mkdir()
     (root / "tools/core_examples.py").write_bytes(b"selected examples")
+    (root / "tools/installed_cli_examples.py").write_bytes(b"selected CLI examples")
     section = f"## [{PROJECT['version']}] - 2026-11-17\r\n\r\n- Invented **exact** notes.".encode()
     (root / "CHANGELOG.md").write_bytes(b"# Changelog\n\n" + section + b"\n\n## [0.0.1]\nOlder.\n")
     monkeypatch.setattr(release_checks, "__file__", str(root / "tools/check_release.py"))
@@ -296,6 +297,7 @@ def test_unmerged_notes_are_optional_inputs_and_cannot_replace_existing_output(
         "changelog",
         "lock",
         "examples",
+        "cli-examples",
         "symlink",
         "hardlink",
         "symlink-parent",
@@ -313,6 +315,7 @@ def test_notes_destination_cannot_alias_any_release_input(
         "changelog": root / "CHANGELOG.md",
         "lock": root / "uv.lock",
         "examples": root / "tools/core_examples.py",
+        "cli-examples": root / "tools/installed_cli_examples.py",
     }
     before = {path: path.read_bytes() for path in protected.values()}
     output = protected.get(alias, tmp_path / "notes.md")
@@ -333,7 +336,7 @@ def test_notes_destination_cannot_alias_any_release_input(
             f"v{PROJECT['version']}",
             artifacts,
             notes_output=output,
-            qualify_build=alias in {"lock", "examples"},
+            qualify_build=alias in {"lock", "examples", "cli-examples"},
         )
     assert output.read_bytes() == original_output
     assert {path: path.read_bytes() for path in protected.values()} == before
@@ -371,6 +374,7 @@ def test_full_release_commits_the_bundle_from_the_validated_snapshot(
         assert project["version"] == PROJECT["version"]
         assert inputs["uv.lock"] == b"selected lock"
         assert inputs["tools/core_examples.py"] == b"selected examples"
+        assert inputs["tools/installed_cli_examples.py"] == b"selected CLI examples"
         assert inputs["pyproject.toml"] == (source / "pyproject.toml").read_bytes()
         assert not published.exists()
         (source / "CHANGELOG.md").write_bytes(b"Later changelog change")
