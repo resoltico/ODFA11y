@@ -6,7 +6,6 @@ import re
 
 import pytest
 
-from odfa11y import render_json
 from odfa11y.concepts.metadata import DocumentMetadata
 from odfa11y.decisions import OpenDecision
 from odfa11y.pdf.fidelity.compare import FidelityMeasurements
@@ -17,6 +16,7 @@ from odfa11y.report import (
     Report,
     Severity,
     outcome_kind,
+    render_json,
 )
 from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules

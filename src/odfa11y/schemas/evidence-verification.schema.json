@@ -3,16 +3,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
-    "action": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
     "advisories": {
       "items": {
         "additionalProperties": false,
@@ -307,6 +297,212 @@
     "reason": {
       "type": "string"
     },
+    "reason_code": {
+      "anyOf": [
+        {
+          "enum": [
+            "evidence-invalid",
+            "review-rejected",
+            "review-invalid",
+            "attachment-invalid",
+            "approved"
+          ]
+        },
+        {
+          "enum": [
+            "stage-failed",
+            "gate-blocked",
+            "production-required",
+            "production-incomplete",
+            "review-required"
+          ]
+        }
+      ]
+    },
+    "recorded_readiness": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "enum": [
+                "stage-failed",
+                "gate-blocked",
+                "production-required",
+                "production-incomplete",
+                "review-required"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "remedy": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "create-plan",
+                    "regenerate-plan",
+                    "rebind-plan",
+                    "choose-output",
+                    "choose-distinct-file",
+                    "choose-empty-directory",
+                    "choose-batch-root",
+                    "replace-regular-file",
+                    "resolve-run-blocker",
+                    "run-production",
+                    "complete-production",
+                    "prepare-review",
+                    "regenerate-evidence",
+                    "repair-review",
+                    "repair-attachment",
+                    "resolve-rejected-review",
+                    "verify-output",
+                    "resume-batch",
+                    "install-tool",
+                    "edit-in-application",
+                    "embed-resource"
+                  ]
+                },
+                "detail": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "target": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "action",
+                "target",
+                "detail"
+              ],
+              "type": "object"
+            },
+            "stage": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "audit-source",
+                    "remediate",
+                    "audit-remediated",
+                    "export-source",
+                    "export-remediated",
+                    "audit-pdf",
+                    "validate-pdf",
+                    "fidelity",
+                    "publish-evidence"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "enum": [
+                "ready",
+                "blocked",
+                "incomplete"
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "stage",
+            "state",
+            "reason",
+            "remedy"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "remedy": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "create-plan",
+                "regenerate-plan",
+                "rebind-plan",
+                "choose-output",
+                "choose-distinct-file",
+                "choose-empty-directory",
+                "choose-batch-root",
+                "replace-regular-file",
+                "resolve-run-blocker",
+                "run-production",
+                "complete-production",
+                "prepare-review",
+                "regenerate-evidence",
+                "repair-review",
+                "repair-attachment",
+                "resolve-rejected-review",
+                "verify-output",
+                "resume-batch",
+                "install-tool",
+                "edit-in-application",
+                "embed-resource"
+              ]
+            },
+            "detail": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "target": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "action",
+            "target",
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "required_advisories": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "review_assessment": {
       "enum": [
         "passed",
@@ -327,18 +523,58 @@
         "properties": {
           "observations": {
             "items": {
-              "items": false,
-              "maxItems": 2,
-              "minItems": 2,
-              "prefixItems": [
-                {
+              "additionalProperties": false,
+              "properties": {
+                "finding": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "position": {
+                          "type": "integer"
+                        },
+                        "rule_id": {
+                          "type": "string"
+                        },
+                        "stage": {
+                          "enum": [
+                            "audit-source",
+                            "remediate",
+                            "audit-remediated",
+                            "export-source",
+                            "export-remediated",
+                            "audit-pdf",
+                            "validate-pdf",
+                            "fidelity",
+                            "publish-evidence"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "stage",
+                        "position",
+                        "rule_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "position": {
                   "type": "integer"
                 },
-                {
+                "text": {
                   "type": "string"
                 }
+              },
+              "required": [
+                "position",
+                "text",
+                "finding"
               ],
-              "type": "array"
+              "type": "object"
             },
             "type": "array"
           },
@@ -358,6 +594,68 @@
               "key": {
                 "type": "string"
               },
+              "producer": {
+                "enum": [
+                  "audit-source",
+                  "remediate",
+                  "audit-remediated",
+                  "export-source",
+                  "export-remediated",
+                  "audit-pdf",
+                  "validate-pdf",
+                  "fidelity",
+                  "publish-evidence"
+                ]
+              },
+              "reference": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "position": {
+                        "type": "integer"
+                      },
+                      "rule_id": {
+                        "type": "string"
+                      },
+                      "stage": {
+                        "enum": [
+                          "audit-source",
+                          "remediate",
+                          "audit-remediated",
+                          "export-source",
+                          "export-remediated",
+                          "audit-pdf",
+                          "validate-pdf",
+                          "fidelity",
+                          "publish-evidence"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "stage",
+                      "position",
+                      "rule_id"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "position": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "position"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "text": {
                 "type": "string"
               }
@@ -366,7 +664,9 @@
               "key",
               "text",
               "artifact",
-              "id"
+              "reference",
+              "id",
+              "producer"
             ],
             "type": "object"
           }
@@ -406,6 +706,68 @@
           "key": {
             "type": "string"
           },
+          "producer": {
+            "enum": [
+              "audit-source",
+              "remediate",
+              "audit-remediated",
+              "export-source",
+              "export-remediated",
+              "audit-pdf",
+              "validate-pdf",
+              "fidelity",
+              "publish-evidence"
+            ]
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "position": {
+                    "type": "integer"
+                  },
+                  "rule_id": {
+                    "type": "string"
+                  },
+                  "stage": {
+                    "enum": [
+                      "audit-source",
+                      "remediate",
+                      "audit-remediated",
+                      "export-source",
+                      "export-remediated",
+                      "audit-pdf",
+                      "validate-pdf",
+                      "fidelity",
+                      "publish-evidence"
+                    ]
+                  }
+                },
+                "required": [
+                  "stage",
+                  "position",
+                  "rule_id"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "position": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "position"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "text": {
             "type": "string"
           }
@@ -414,7 +776,9 @@
           "key",
           "text",
           "artifact",
-          "id"
+          "reference",
+          "id",
+          "producer"
         ],
         "type": "object"
       },
@@ -435,7 +799,7 @@
     },
     "schema_version": {
       "enum": [
-        5
+        6
       ]
     }
   },
@@ -451,8 +815,10 @@
     "detached_problems",
     "reviewer_identity",
     "disposition",
+    "reason_code",
     "reason",
-    "action",
+    "remedy",
+    "recorded_readiness",
     "manifest_sha256",
     "artifact_sha256",
     "review_policy",
@@ -460,6 +826,7 @@
     "review_questions",
     "review_groups",
     "advisories",
+    "required_advisories",
     "external_validator",
     "outcome_kind"
   ],

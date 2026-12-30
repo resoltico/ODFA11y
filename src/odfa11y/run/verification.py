@@ -19,6 +19,7 @@ from odfa11y.contracts import Length, Pattern, decode
 from odfa11y.errors import (
     Failure,
     PackageError,
+    Remedy,
     ReviewAssessmentFailure,
     ReviewAssessmentIds,
     ReviewFieldProblem,
@@ -213,11 +214,12 @@ class DetachedRecordProblem(PackageError):
         message: str,
         *,
         action: str | None = None,
+        remedy: Remedy | None = None,
         assessment: ReviewAssessmentIds | None = None,
         field_problems: tuple[ReviewFieldProblem, ...] = (),
     ) -> None:
         problem = DetachedProblem(code, message, action, assessment, field_problems)
-        super().__init__(message, problems=problem.details)
+        super().__init__(message, remedy=remedy, problems=problem.details)
         self.problem = replace(problem, message=self.message)
 
     def as_record(self) -> Failure:

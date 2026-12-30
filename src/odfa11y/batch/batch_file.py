@@ -6,7 +6,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from odfa11y.errors import InvalidOption, OutputOccupied, PlanError
+from odfa11y.errors import InvalidOption, OutputOccupied, PlanError, Remedy, RemedyAction
 from odfa11y.publish import require_usable_destination
 from odfa11y.status import WarningPolicy
 from odfa11y.tool_timeout import Timeout
@@ -151,15 +151,16 @@ def preflight(
 
     """
     require_usable_destination(output)
+    fresh_root = Remedy(RemedyAction.CHOOSE_BATCH_ROOT, output.name)
     absolute = output.absolute()
     if any(path.is_symlink() for path in (absolute, *absolute.parents)):
         msg = "Batch output and its ancestors must not be symbolic links"
-        raise OutputOccupied(msg)
+        raise OutputOccupied(msg, remedy=fresh_root)
     if not resume and absolute.exists():
         msg = "Batch output directory must not exist"
-        raise OutputOccupied(msg)
+        raise OutputOccupied(msg, remedy=fresh_root)
     root = absolute.resolve()
     for path in (batch_file, *(item.source for item in items), *(item.plan for item in items)):
         if path.absolute().is_relative_to(absolute) or path.resolve().is_relative_to(root):
             msg = "Batch output must not contain a batch file, source or plan"
-            raise OutputOccupied(msg)
+            raise OutputOccupied(msg, remedy=fresh_root)

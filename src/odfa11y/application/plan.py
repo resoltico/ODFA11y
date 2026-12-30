@@ -6,13 +6,18 @@ from difflib import unified_diff
 from pathlib import Path
 from typing import Literal
 
-from odfa11y.application.io_errors import translate_io
+from odfa11y.application.io_errors import FileTarget, translate_io
+from odfa11y.application.report_output import (
+    TOML_MEDIA_TYPE,
+    ArtifactRepresentation,
+    deliver_artifact,
+)
 from odfa11y.audit import prepare_plan
 from odfa11y.capture import capture_source
 from odfa11y.contracts import JsonObject, JsonProperty, JsonValue, record_dict
+from odfa11y.errors import IoFailure
 from odfa11y.odf import OdfDocument
 from odfa11y.plans import Plan, render_reviewed_plan
-from odfa11y.publish import publish_bytes, require_distinct
 from odfa11y.remediate.catalogue import load_plan
 from odfa11y.remediate.compile import compile_decisions
 from odfa11y.remediate.execute import require_remediable
@@ -24,19 +29,36 @@ from odfa11y.status import OutcomeKind
 class PlanResult:
     """A source report and its bound disabled-answer template when planning is possible."""
 
-    schema_version: Literal[2] = field(default=2, init=False)
+    schema_version: Literal[3] = field(default=3, init=False)
 
     report: Report
-    template: str | None
+    representation: ArtifactRepresentation | None
+
+    @property
+    def template(self) -> str | None:
+        """The UTF-8 plan template when in-memory output was requested."""
+        data = self.representation.payload if self.representation is not None else None
+        return data.decode("utf-8") if data is not None else None
 
     @JsonProperty
     def outcome_kind(self) -> OutcomeKind:
-        """Whether a reviewable plan was prepared."""
-        return OutcomeKind.PASSED if self.template is not None else outcome_kind([self.report])
+        """Whether a reviewable plan was prepared and delivered as requested."""
+        if self.representation is None:
+            return outcome_kind([self.report])
+        return self.representation.outcome_kind
 
     def as_dict(self) -> JsonObject:
         """Serialize the use case's result contract."""
         return record_dict(self)
+
+
+def _represent_plan(text: str, output: FileTarget | None, source: Path) -> ArtifactRepresentation:
+    try:
+        payload = text.encode("utf-8")
+    except UnicodeError:
+        failure = IoFailure("The plan representation could not be encoded as UTF-8.")
+        return ArtifactRepresentation(TOML_MEDIA_TYPE, failure.as_record())
+    return deliver_artifact(payload, TOML_MEDIA_TYPE, output, (source,))
 
 
 @translate_io
@@ -44,17 +66,16 @@ def plan(
     source: str | Path,
     *,
     include_all: bool = False,
-    destination: str | Path | None = None,
-    replace: bool = False,
+    output: FileTarget | None = None,
 ) -> PlanResult:
-    """Prepare source-bound questions and optionally write a new UTF-8 plan."""
+    """Prepare source-bound questions and deliver a complete UTF-8 plan."""
+    source = Path(source)
+    if output is not None:
+        output.check((source,))
     report, template = prepare_plan(source, include_all=include_all)
-    if template is not None and destination is not None:
-        destination = Path(destination)
-        require_distinct(Path(source), destination)
-        encoded = template.encode("utf-8")
-        publish_bytes(destination, encoded, replace=replace)
-    return PlanResult(report, template)
+    return PlanResult(
+        report, _represent_plan(template, output, source) if template is not None else None
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,18 +111,30 @@ def check_plan(source: str | Path, review: Plan | str | Path) -> PlanCheck:
         return PlanCheck(len(decisions), len(review.unanswered) - declined, declined)
 
 
+@dataclass(frozen=True, slots=True)
+class FormattedPlan:
+    """Canonical representation and delivery of a current-format reviewed plan."""
+
+    representation: ArtifactRepresentation
+    schema_version: Literal[1] = field(default=1, init=False)
+
+    @JsonProperty
+    def outcome_kind(self) -> OutcomeKind:
+        """Return the representation and delivery outcome."""
+        return self.representation.outcome_kind
+
+    def as_dict(self) -> JsonObject:
+        """Serialize the canonical formatting result."""
+        return record_dict(self)
+
+
 @translate_io
-def format_plan(
-    path: str | Path, *, destination: str | Path | None = None, replace: bool = False
-) -> str:
+def format_plan(path: str | Path, *, output: FileTarget | None = None) -> FormattedPlan:
     """Render a parsed current-format plan canonically, without adding any answers."""
-    parsed = load_plan(path)
-    text = render_reviewed_plan(parsed)
-    if destination is not None:
-        destination = Path(destination)
-        require_distinct(Path(path), destination)
-        publish_bytes(destination, text.encode("utf-8"), replace=replace)
-    return text
+    path = Path(path)
+    if output is not None:
+        output.check((path,))
+    return FormattedPlan(_represent_plan(render_reviewed_plan(load_plan(path)), output, path))
 
 
 def _answer_lines(plan: Plan) -> list[str]:
@@ -122,6 +155,11 @@ class PlanDiff:
     before_sha256: str
     after_sha256: str
     answer_diff: str
+
+    @property
+    def outcome_kind(self) -> OutcomeKind:
+        """Report completion of the requested comparison, independent of answer acceptance."""
+        return OutcomeKind.PASSED
 
     def as_dict(self) -> JsonObject:
         """Serialize the plan difference."""

@@ -16,6 +16,14 @@ class Severity(StrEnum):
     INFO = "info"
 
     @property
+    def label(self) -> str:
+        return {
+            self.ERROR: "Error",
+            self.WARNING: "Warning",
+            self.INFO: "Information",
+        }[self]
+
+    @property
     def meaning(self) -> str:
         """Return the core-owned meaning of this value."""
         return {

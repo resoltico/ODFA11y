@@ -1,47 +1,71 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The CLI envelope and the single command-response writer."""
 
+import json
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
-import odfa11y as api
+from odfa11y import api
 
 from . import writer
 from .exit_codes import command_exit
 from .parser import CLI_CONTRACT
 from .text import display_text, remedy_hint, terminal_text
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 CAPABILITIES = {
-    "sarif": "sarif-stdout/1",
-    "evidence": "detached-evidence/3",
+    "sarif": "sarif-stdout/2",
+    "evidence": "detached-evidence/4",
     "batch": "batch-summary/3",
 }
+
+type PrimaryOutput = Literal["committed", "unpublished", "unknown"]
 
 
 @dataclass(frozen=True, slots=True)
 class Response:
     outcome: api.OutcomeKind
-    payload: Any = None
+    payload: Callable[[], dict[str, Any]] | None = None
     text: Callable[[], str] | None = None
     diagnostic: Callable[[], str] | None = None
-    raw: str | None = None
+    raw: bytes | None = None
+    primary_output: PrimaryOutput = "unknown"
 
     def write(self, *, machine: bool, command: str, width: int | None = None) -> int:
         if machine:
-            envelope("result", command=command, outcome_kind=self.outcome, payload=self.payload)
+
+            def fields() -> dict[str, Any]:
+                if self.payload is None:
+                    message = "A parsed machine command has no result payload."
+                    raise RuntimeError(message)
+                return {
+                    "outcome_kind": self.outcome,
+                    "payload": result_facts(self.payload()),
+                }
+
+            if not envelope("result", fields, command=command, primary_output=self.primary_output):
+                return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
         elif self.raw is not None:
-            writer.utf8(self.raw)
+            if self.raw:
+                writer.utf8(self.raw)
+            else:
+                self._diagnose(width)
         else:
             if self.text:
                 write_human(self.text(), width)
-            if self.diagnostic:
-                diagnostic = self.diagnostic()
-                if diagnostic:
-                    write_human(diagnostic, width, stderr=True)
+            self._diagnose(width)
         return command_exit(self.outcome)
+
+    def _diagnose(self, width: int | None) -> None:
+        if self.diagnostic and (diagnostic := self.diagnostic()):
+            write_human(diagnostic, width, stderr=True)
+
+
+def result_facts(result: dict[str, Any]) -> dict[str, Any]:
+    """Leave the invocation verdict to its envelope."""
+    return {key: value for key, value in result.items() if key != "outcome_kind"}
 
 
 def write_human(text: str, width: int | None = None, *, stderr: bool = False) -> None:
@@ -60,9 +84,48 @@ def _scalars(value: Any) -> Any:
     return value
 
 
-def envelope(kind: str, **fields: Any) -> None:
-    value = {"schema_version": SCHEMA_VERSION, "kind": kind, **fields}
-    writer.utf8(api.render_json(_scalars(value)) + "\n")
+def _encode(value: dict[str, Any]) -> bytes:
+    text = json.dumps(
+        _scalars(value), ensure_ascii=False, allow_nan=False, sort_keys=True, indent=2
+    )
+    return (text + "\n").encode("utf-8")
+
+
+def _internal_failure(command: str | None, primary_output: PrimaryOutput) -> bytes:
+    # Only static vocabulary and already established command/output facts are available.
+    value = {
+        "schema_version": SCHEMA_VERSION,
+        "kind": "internal-failure",
+        "command": command,
+        "outcome_kind": api.OutcomeKind.EXECUTION_FAILURE,
+        "primary_output": primary_output,
+    }
+    return (json.JSONEncoder(ensure_ascii=True).encode(value) + "\n").encode("ascii")
+
+
+def internal_error(command: str | None) -> int:
+    writer.utf8(_internal_failure(command, "unknown"))
+    return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
+
+
+def envelope(
+    kind: str,
+    fields: Callable[[], dict[str, Any]],
+    *,
+    command: str | None = None,
+    primary_output: PrimaryOutput = "unknown",
+) -> bool:
+    """Stage a UTF-8 frame before its one write. Return whether encoding succeeded."""
+    try:
+        value = {"schema_version": SCHEMA_VERSION, "kind": kind, **fields()}
+        if kind != "version":
+            value["command"] = command
+        data = _encode(value)
+    except Exception, KeyboardInterrupt:
+        writer.utf8(_internal_failure(command, primary_output))
+        return False
+    writer.utf8(data)
+    return True
 
 
 def version() -> dict[str, Any]:
@@ -91,13 +154,16 @@ def invocation_error(
     width: int | None = None,
 ) -> int:
     if machine:
-        serialized = api.invocation_failure(error).as_dict()
-        envelope(
-            "invocation-error",
-            command=command,
-            outcome_kind=error.outcome_kind,
-            failure=serialized["error"],
-        )
+
+        def fields() -> dict[str, Any]:
+            failure = api.invocation_failure(error).as_dict()["error"]
+            if not isinstance(failure, dict):
+                message = "A serialized invocation error must be an object."
+                raise TypeError(message)
+            return {"outcome_kind": error.outcome_kind, "failure": result_facts(failure)}
+
+        if not envelope("invocation-error", fields, command=command):
+            return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
     else:
         write_human(usage + failure_text(error), width, stderr=True)
     return command_exit(error.outcome_kind)

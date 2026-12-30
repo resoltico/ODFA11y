@@ -5,7 +5,7 @@ import pytest
 from pypdf.errors import PdfReadError
 from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NullObject, NumberObject
 
-from odfa11y import audit
+from odfa11y.api import audit
 from odfa11y.pdf.reading import open_pdf
 from odfa11y.pdf.structure.links import link_annotations
 from odfa11y.rules import registry as rules

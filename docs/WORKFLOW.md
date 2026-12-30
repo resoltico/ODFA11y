@@ -24,8 +24,8 @@ reviewed values in each question you answer. Unanswered blocks remain inert. Sou
 binding and fingerprints are mandatory; appearance does not establish intended semantics.
 
 ```sh
-uv run --no-sync odfa11y remediate original.odt reviewed.odt --plan reviewed.toml --dry-run
-uv run --no-sync odfa11y remediate original.odt reviewed.odt --plan reviewed.toml
+uv run --no-sync odfa11y remediate preview original.odt --plan reviewed.toml
+uv run --no-sync odfa11y remediate publish original.odt --plan reviewed.toml --output reviewed.odt
 ```
 
 Outcomes are `applied`, `unchanged` or `failed`. A candidate with any operation,
@@ -57,8 +57,8 @@ uv run --no-sync odfa11y evidence verify evidence
 
 | Profile | Required assurance |
 | --- | --- |
-| `source` | Source inspection, remediation and candidate audit; warnings allowed. |
-| `pdf` (default) | Source work plus native/PDF/fidelity checks; warnings allowed. |
+| `source` | Source inspection, remediation and candidate audit. |
+| `pdf` (default) | Source work plus native export, PDF audit and fidelity checks. |
 | `production` | All stages plus required veraPDF. |
 
 The warning policy is independent of workflow depth. `review` records warnings for
@@ -75,6 +75,20 @@ Read the recorded `REVIEW.html` offline and perform the [human checks](ACCESSIBI
 Use the [detached workflow](EVIDENCE.md#record-the-review-of-a-publication) to prepare and
 finalize your decision, then verify the exact bundle with that review.
 
+## Inspect workflow settings
+
+Use `odfa11y config show` to see each resolved value, where it came from and whether
+it applies to the selected profile. Command-line values take precedence over supported
+environment values, named TOML and defaults. The application validates every supplied
+channel, including values later overridden. Named file tool paths are relative to that
+file. Native tool overrides on the command line and in Python apply only when the chosen
+profile needs the tool. A named configuration can carry those values into multiple
+profiles, and inspection identifies which are inactive.
+
+The evidence byte budget accepts whole positive byte counts up to 9,007,199,254,740,991,
+the largest safe integer in interoperable JSON. Run records and drafts have separate
+encoded file limits. Native call timeouts and the operation wall time are separate budgets.
+
 ## Resolve a refusal
 
 Create and review a newly bound plan with `odfa11y plan create NEW_SOURCE --output NEW_PLAN`.
@@ -84,8 +98,8 @@ For schema failures, inspect the introduced violations. For fidelity failures, r
 actual differences before changing policy. Use a fresh evidence directory after interruption.
 
 [Generated command reference](CLI.md#exit-statuses) owns exit values and precedence.
-Progress is append-only on interactive text stderr; redirected stderr and JSON/SARIF
-remain quiet. A disconnected progress stream does not stop document work.
+Progress updates use interactive text stderr. Redirected streams, JSON and raw SARIF
+carry no progress. A disconnected progress stream does not stop document work.
 
 ## Open the document at an established location
 

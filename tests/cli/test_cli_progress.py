@@ -3,11 +3,13 @@
 
 import importlib
 import io
+import sys
 from typing import override
 lazy from pathlib import Path
 
 import pytest
 
+from odfa11y.cli import main
 from odfa11y.cli.progress import progress_callback
 from odfa11y.errors import IoFailure, OutputOccupied
 from odfa11y.plans.fidelity import Pagination
@@ -74,9 +76,9 @@ def test_progress_is_append_only_and_safe(monkeypatch: pytest.MonkeyPatch) -> No
     callback = progress_callback("text")
     assert callback is not None
     callback(ProgressEvent(Step.EXPORT_SOURCE, StepState.RUNNING))
-    callback(ProgressEvent(Step.EXPORT_SOURCE, StepState.PASSED))
+    callback(ProgressEvent(Step.EXPORT_SOURCE, StepState.COMPLETED))
     assert terminal.getvalue() == (
-        "Progress: Export source PDF: running\nProgress: Export source PDF: passed\n"
+        "Progress: Source PDF export: running\nProgress: Source PDF export: completed\n"
     )
 
 
@@ -90,7 +92,7 @@ def test_pipeline_progress_precedes_work_and_publication(tmp_path: Path) -> None
         if name == "prepare" and status == "running":
             assert not output.exists()
         if name == "publish-evidence":
-            assert output.exists() == (status == "passed")
+            assert output.exists() == (status == "completed")
         events.append((name, status))
 
     result = execute(
@@ -100,7 +102,7 @@ def test_pipeline_progress_precedes_work_and_publication(tmp_path: Path) -> None
         RunSettings(profile=Profile.parse("source"), on_progress=observe),
     )
     assert events[0] == ("prepare", "running")
-    assert events[-2:] == [("publish-evidence", "running"), ("publish-evidence", "passed")]
+    assert events[-2:] == [("publish-evidence", "running"), ("publish-evidence", "completed")]
     assert events.index(("export-source", "running")) < events.index(("export-source", "skipped"))
     assert ("export-source", "skipped") in events
     assert "on_progress" not in result.as_dict()
@@ -137,7 +139,7 @@ def test_batch_progress_contains_fixed_steps_and_published_status_only(tmp_path:
         on_progress=lambda event: events.append((event.step, event.state)),
     )
     assert events[0] == ("batch-item", "running")
-    assert events[-1] == ("batch-item", "passed")
+    assert events[-1] == ("batch-item", "completed")
     assert ("prepare", "running") in events
     assert record.items[0].status == "recorded"
     assert str(tmp_path) not in str(events)
@@ -165,7 +167,7 @@ def test_publication_failure_never_emits_passed_progress(
             ),
         )
     assert events[-2:] == [("publish-evidence", "running"), ("publish-evidence", "failed")]
-    assert ("publish-evidence", "passed") not in events
+    assert ("publish-evidence", "completed") not in events
 
 
 def test_batch_interruption_emits_no_completion(
@@ -194,8 +196,8 @@ def test_batch_interruption_emits_no_completion(
     assert record.outcome_kind == "execution-failure"
     assert record.remaining_ids == ("one",)
     assert events[0] == ("batch-item", "running")
-    assert events[-1] == ("batch-item", "failed")
-    assert ("batch-item", "passed") not in events
+    assert events[-1] == ("batch-item", "interrupted")
+    assert ("batch-item", "completed") not in events
     assert (tmp_path / "batch" / "batch.json").exists()
 
 
@@ -209,7 +211,7 @@ def test_observer_is_excluded_from_options_identity() -> None:
 
 @pytest.mark.parametrize(
     ("failure", "status"),
-    [(OutputOccupied("Unsafe publication"), "failed"), (KeyboardInterrupt(), "failed")],
+    [(OutputOccupied("Unsafe publication"), "failed"), (KeyboardInterrupt(), "interrupted")],
 )
 def test_publication_observes_domain_failure_and_interruption_without_replacing_exception(
     tmp_path: Path,
@@ -236,7 +238,7 @@ def test_publication_observes_domain_failure_and_interruption_without_replacing_
         )
     assert caught.value is failure
     assert events[-2:] == [("publish-evidence", "running"), ("publish-evidence", status)]
-    assert ("publish-evidence", "passed") not in events
+    assert ("publish-evidence", "completed") not in events
 
 
 def test_interactive_progress_retains_escaped_item_identity(monkeypatch) -> None:
@@ -246,9 +248,48 @@ def test_interactive_progress_retains_escaped_item_identity(monkeypatch) -> None
     callback = progress_callback("text")
     assert callback is not None
     callback(ProgressEvent(Step.BATCH_ITEM, StepState.RUNNING, item="reviewed"))
-    callback(ProgressEvent(Step.AUDIT_SOURCE, StepState.PASSED, item="malformed\x1b[31m\n"))
+    callback(ProgressEvent(Step.AUDIT_SOURCE, StepState.COMPLETED, item="malformed\x1b[31m\n"))
     assert terminal.getvalue() == (
         "Progress: [reviewed] Process batch item: running\n"
-        "Progress: [malformed\\x1b[31m\\x0a] Audit source: passed\n"
+        "Progress: [malformed\\x1b[31m\\x0a] Source audit: completed\n"
     )
     assert "\x1b" not in terminal.getvalue()
+
+
+def test_terminal_progress_describes_completion_separately_from_failed_gates(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    source = make_minimal_odt(tmp_path / "source.odt", title="")
+    assert main(["audit", str(source)]) == 2
+    observed = capsys.readouterr()
+    assert "META001" in observed.out
+    assert "Audit found errors" in observed.out
+    assert "Progress: Audit document: completed" in observed.err
+
+    plan = tmp_path / "plan.toml"
+    plan.write_text(plan_header(source))
+    args = [
+        "--profile",
+        "source",
+        "--output-dir",
+        str(tmp_path / "evidence"),
+    ]
+    assert main(["run", str(source), "--plan", str(plan), *args]) == 2
+    observed = capsys.readouterr()
+    assert "Candidate audit. Completion: Completed. Gate: Blocked." in observed.out
+    assert "Progress: Candidate audit: completed" in observed.err
+    assert "Progress: Candidate PDF export: skipped" in observed.err
+
+
+def test_real_interruption_during_progress_delivery_propagates(monkeypatch) -> None:
+    def interrupt(_value: str) -> int:
+        raise KeyboardInterrupt
+
+    terminal = Terminal()
+    monkeypatch.setattr(terminal, "write", interrupt)
+    monkeypatch.setattr(sys, "stderr", terminal)
+    callback = progress_callback("text")
+    assert callback is not None
+    with pytest.raises(KeyboardInterrupt):
+        callback(ProgressEvent(Step.AUDIT_DOCUMENT, StepState.RUNNING))

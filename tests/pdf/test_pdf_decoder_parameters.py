@@ -22,7 +22,7 @@ from tests.fixtures.pdf import register, tagged_writer
 from tests.fixtures.plans import plan_header
 from tests.fixtures.probes import conclusive_probe
 from tests.fixtures.runs import RunSettings, run_batch
-from tests.fixtures.schema import cli_payload
+from tests.fixtures.schema import assert_cli_schema, cli_payload
 from tests.fixtures.writer import make_minimal_odt
 lazy from odfa11y.native.libreoffice import ExportSettings
 
@@ -61,7 +61,8 @@ def test_invalid_predictor_refuses_and_retains_mixed_audits(
     output = capsys.readouterr()
     assert not output.err
     payload = cli_payload(output.out)
-    assert payload["outcome_kind"] == "errors"
+    assert assert_cli_schema(output.out)["outcome_kind"] == "errors"
+    assert payload["inspection_outcome"] == "errors"
     reports = [report for item in payload["inputs"] for report in item["reports"]]
     assert len(reports) == 3
     assert all(

@@ -5,11 +5,10 @@ import json
 
 from wcwidth import wcswidth
 
-from odfa11y import render_json
 from odfa11y.cli import main
 from odfa11y.cli.text import display_text, render_reports, terminal_text
 from odfa11y.concepts.metadata import DocumentMetadata
-from odfa11y.report import Location, Report
+from odfa11y.report import Location, Report, render_json
 from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules
 from tests.fixtures.writer import make_minimal_odt
@@ -87,8 +86,8 @@ def test_complete_response_wraps_stdout_and_stderr_without_changing_machine_path
     assert main(["audit", name, missing, "--width", "30"]) == 3
     output = capsys.readouterr()
     assert "audits could not complete" in output.out.replace("\n", " ")
-    assert "Next: create a plan" in output.out
-    assert "Cannot audit" in output.err
+    assert "Next: Create a source-bound" in " ".join(output.out.split())
+    assert "FileNotFoundError" in output.err
     assert name in "".join(output.out.splitlines())
     assert missing in "".join(output.err.splitlines())
     assert all(wcswidth(line) <= 30 for line in (output.out + output.err).splitlines())
@@ -102,7 +101,7 @@ def test_compare_and_doctor_report_their_own_scope(tmp_path, capsys, native_tool
     source = make_minimal_odt(tmp_path / "source.odt")
     assert main(["compare", str(source), str(source)], native_tools=native_tools) == 0
     compared = capsys.readouterr().out
-    assert compared.startswith("Fidelity comparison passed (exit 0).")
+    assert compared.startswith("Fidelity comparison accepted (exit 0).")
     assert "Gate:" not in compared
 
     assert main(["doctor"], native_tools=native_tools) == 0

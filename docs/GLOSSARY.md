@@ -81,9 +81,56 @@
 | Value | Meaning |
 | --- | --- |
 | `running` | The operation is in progress. |
-| `passed` | The operation completed successfully. |
-| `failed` | The operation failed or was interrupted. |
+| `completed` | The operation completed. |
+| `failed` | The operation could not complete. |
+| `interrupted` | The operation was interrupted. |
 | `skipped` | The operation did not run. |
+
+## StageCompletion
+
+| Value | Meaning |
+| --- | --- |
+| `completed` | The stage completed and its acceptance can be considered. |
+| `refused` | A prerequisite or workflow guard prevented stage execution. |
+| `crashed` | An execution failure prevented stage completion. |
+| `skipped` | The selected run did not execute this stage. |
+| `not-applicable` | The document has no applicable capability for this stage. |
+
+## StageGate
+
+| Value | Meaning |
+| --- | --- |
+| `accepted` | The stage satisfied its automated acceptance rule. |
+| `blocked` | The stage observations did not satisfy automatic acceptance. |
+| `unmeasured` | The stage makes no acceptance determination. |
+
+## ReadinessReason
+
+| Value | Meaning |
+| --- | --- |
+| `stage-failed` | A required stage did not complete. |
+| `gate-blocked` | A completed stage did not pass its automated gate. |
+| `production-required` | Distribution requires production evidence for the actual PDF. |
+| `production-incomplete` | Distribution requires every production stage to pass. |
+| `review-required` | A detached review of the exact candidate PDF is required. |
+
+## DistributionReason
+
+| Value | Meaning |
+| --- | --- |
+| `evidence-invalid` | Complete verified run evidence is required. |
+| `review-rejected` | The reviewer rejected distribution of the candidate. |
+| `review-invalid` | The selected detached review failed verification. |
+| `attachment-invalid` | The selected validator attachment failed verification. |
+| `approved` | Production gates and the bound review approved distribution of the candidate. |
+
+## QuestionArtifact
+
+| Value | Meaning |
+| --- | --- |
+| `source` | Review the original OpenDocument. |
+| `candidate` | Review the guarded candidate OpenDocument. |
+| `pdf` | Review the exact candidate PDF. |
 
 ## ReviewTopic
 
@@ -127,9 +174,22 @@
 
 | Value | Meaning |
 | --- | --- |
+| `create-plan` | Create a source-bound plan and review its questions. |
 | `regenerate-plan` | Generate a fresh plan for the source and review its answers. |
 | `rebind-plan` | Create a newly bound plan and review answers that no longer match. |
 | `choose-output` | Choose an available output destination. |
+| `choose-distinct-file` | Choose a destination distinct from the input. |
+| `choose-empty-directory` | Choose an absent or empty output directory. |
+| `choose-batch-root` | Choose a new batch output directory. |
+| `replace-regular-file` | Choose a new file or explicitly replace this regular file. |
+| `resolve-run-blocker` | Resolve the recorded blocker and run again into a fresh evidence directory. |
+| `run-production` | Run with the production profile into a fresh evidence directory. |
+| `complete-production` | Complete the missing production stages in a fresh evidence directory. |
+| `prepare-review` | Prepare a detached review for the exact candidate. |
+| `regenerate-evidence` | Verify and regenerate the bundle before creating detached records. |
+| `repair-review` | Prepare and finalize a review for the verified bundle. |
+| `repair-attachment` | Check the attachment declaration and report. Verify again. |
+| `resolve-rejected-review` | Resolve the recorded review blocker before another decision. |
 | `verify-output` | Verify the committed output before retrying. |
 | `resume-batch` | Resume the matching batch using the original inputs and options. |
 | `install-tool` | Install or select the required native tool. |

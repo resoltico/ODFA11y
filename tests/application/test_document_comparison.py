@@ -3,11 +3,14 @@
 
 import os
 import sys
+import tempfile
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from odfa11y import api
 from odfa11y.application.compare import compare_documents, is_pdf
 from odfa11y.application.export import export_document
 from odfa11y.application.native import NativeTools
@@ -63,7 +66,7 @@ def test_core_pdf_comparison_keeps_original_report_identity(tmp_path: Path) -> N
     assert report.error_count == 0
     assert report.sources == (candidate, source)
     assert report.subject == "candidate.pdf vs source.pdf"
-    assert events == [("compare-fidelity", "running"), ("compare-fidelity", "passed")]
+    assert events == [("compare-fidelity", "running"), ("compare-fidelity", "completed")]
     assert (source.read_bytes(), candidate.read_bytes()) == before
 
 
@@ -131,3 +134,36 @@ def test_core_comparison_cleans_private_render_after_candidate_export_failure(
     assert rendered
     assert not rendered[0].parent.exists()
     assert (source.read_bytes(), candidate.read_bytes()) == before
+
+
+def test_comparison_preserves_published_differences_after_private_cleanup_fault(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lines = ["A Writer layout control", "The same text", "An unchanged sequence"]
+    source = text_pdf(tmp_path / "source.pdf", [lines], top=180)
+    candidate = text_pdf(tmp_path / "candidate.pdf", [lines], top=140)
+    target = tmp_path / "difference-images"
+    real = tempfile.TemporaryDirectory
+
+    @contextmanager
+    def fail_cleanup(*args, **kwargs):
+        with real(*args, **kwargs) as temporary:
+            yield temporary
+        if kwargs.get("prefix") == "odfa11y-differences-":
+            message = "Controlled comparison cleanup failure."
+            raise OSError(message)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tempfile, "TemporaryDirectory", fail_cleanup)
+        result = api.compare(source, candidate, diff_dir=target)
+
+    assert result.report is not None
+    assert {finding.rule_id for finding in result.report.findings} == {"FIDELITY005"}
+    assert result.inspection_outcome == "errors"
+    assert result.outcome_kind == "execution-failure"
+    assert result.difference_output is not None
+    assert result.difference_output.published
+    assert result.secondary_failure is not None
+    assert result.secondary_failure.code == "comparison-cleanup-failed"
+    assert (target / "page-001-diff.png").read_bytes().startswith(b"\x89PNG")

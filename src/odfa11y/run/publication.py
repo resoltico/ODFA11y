@@ -12,9 +12,9 @@ from odfa11y.errors import IoFailure, OutputOccupied, PackageError
 from odfa11y.evidence import (
     BinaryArtifact,
     BundleArtifact,
+    HtmlArtifact,
     JsonArtifact,
     Redactor,
-    TextArtifact,
     XmlArtifact,
     write_bundle,
 )
@@ -34,6 +34,7 @@ from odfa11y.run.ledger import (
     InapplicableStage,
     LedgerStage,
     ObservedStage,
+    RecordedStageFailure,
     RemediatedStage,
     ReportObservation,
     RunLedger,
@@ -110,7 +111,7 @@ def publish_evidence(
         _sealed_failed_stage=ledger.failed_stage,
     )
     artifacts["run.json"] = JsonArtifact(ledger.as_dict(), byte_limit=run_record.MAX_RUN_BYTES)
-    artifacts["REVIEW.html"] = TextArtifact(lambda: render_review(review, redactor))
+    artifacts["REVIEW.html"] = HtmlArtifact(lambda: render_review(review, redactor))
     sealed = False
     try:
         with step(state.observer, Step.PUBLISH_EVIDENCE):
@@ -191,13 +192,13 @@ def _ledger(
         if stage.remediation is not None:
             observation = RemediationObservation.from_result(stage.remediation)
             failure = (
-                outcome.failure
+                RecordedStageFailure.observe(outcome.failure)
                 if observation.accepted and isinstance(outcome, Refused | Crashed)
                 else None
             )
             entry = RemediatedStage(observation, failure)
         elif isinstance(outcome, Refused | Crashed):
-            entry = FailedStage(outcome.status, outcome.failure)
+            entry = FailedStage(outcome.status, RecordedStageFailure.observe(outcome.failure))
         elif isinstance(outcome, Skipped):
             entry = SkippedStage(outcome.reason, outcome.stage)
         elif isinstance(outcome, NotApplicable):

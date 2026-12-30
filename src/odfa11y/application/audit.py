@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Capture and inspect each input with tools resolved by the use case."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -9,9 +9,11 @@ from typing import Literal
 from odfa11y.application.compare import is_pdf
 from odfa11y.application.io_errors import translate_io
 from odfa11y.application.native import NativeTools
+from odfa11y.application.report_output import ArtifactRepresentation, SarifRequest, represent_sarif
 from odfa11y.application.tools import Tools
 from odfa11y.audit import plan_blockers
 from odfa11y.audit.engine import audit_document as audit_odf_document
+from odfa11y.audit.package import PackageMeasurements
 from odfa11y.audit.validation import check_pdfua
 from odfa11y.capture import capture_source
 from odfa11y.contracts import JsonObject, JsonProperty, record_dict
@@ -22,16 +24,24 @@ from odfa11y.errors import (
     IoFailure,
     OdfA11yError,
     PackageError,
+    Remedy,
+    RemedyAction,
     ToolFailure,
 )
-from odfa11y.native.tools import ResolvedTools
+from odfa11y.native.tools import NativeLocale, ResolvedTools
 from odfa11y.odf import OdfDocument, Use
 from odfa11y.odf.detect import is_odf_container
 from odfa11y.pdf.audit import inspect_pdf
 from odfa11y.pdf.validation import PdfTarget
 from odfa11y.progress import ProgressObserver, Step, step
-from odfa11y.report import Report, ReportKind, SarifOptions, outcome_kind
-from odfa11y.report.sarif import SarifSource, SarifSources, sarif_log
+from odfa11y.report import Report, ReportKind, outcome_kind
+from odfa11y.report.command import local_failure
+from odfa11y.report.sarif import (
+    SarifSource,
+    SarifSources,
+    approve_sarif_source,
+    preflight_sarif_root,
+)
 from odfa11y.rules import registry as rules
 from odfa11y.status import OutcomeKind, combine_statuses
 
@@ -41,7 +51,7 @@ def audit_document(
     *,
     schema: bool = False,
     pdf_target: PdfTarget | None = None,
-    tools: ResolvedTools,
+    resolve_validator: Callable[[], ResolvedTools] | None = None,
     native_tools: NativeTools,
     on_progress: ProgressObserver | None = None,
     approved_source: SarifSource | None = None,
@@ -57,10 +67,11 @@ def audit_document(
             report.sources = (source,)
             yield report
             if pdf_target is not None:
-                if tools.verapdf is None:
-                    message = "A requested PDF target requires a resolved validator."
-                    raise ToolFailure(message)
                 with step(on_progress, Step.VALIDATE_PDF):
+                    tools = resolve_validator() if resolve_validator is not None else None
+                    if tools is None or tools.verapdf is None:
+                        message = "A requested PDF target requires a resolved validator."
+                        raise ToolFailure(message)
                     report, _ = check_pdfua(
                         captured.path,
                         subject=str(source),
@@ -97,6 +108,69 @@ def audit_document(
         yield audit_odf_document(document, subject=str(source), source=source, schema=schema)
 
 
+type CheckState = Literal["completed", "failed", "inapplicable", "unmeasured"]
+
+
+@dataclass(frozen=True, slots=True)
+class AuditCheck:
+    """Applicability and execution of one requested supplementary check."""
+
+    check: Literal["odf-schema", "pdf-validation"]
+    state: CheckState
+    reason: str | None = None
+
+    @property
+    def label(self) -> str:
+        """Name the requested supplementary check."""
+        return {
+            "odf-schema": "ODF schema validation",
+            "pdf-validation": "PDF conformance validation",
+        }[self.check]
+
+    @property
+    def state_label(self) -> str:
+        """Describe check completion or applicability for display."""
+        return {
+            "completed": "Completed",
+            "failed": "Failed",
+            "inapplicable": "Inapplicable",
+            "unmeasured": "Unmeasured",
+        }[self.state]
+
+
+def _checks(
+    reports: tuple[Report, ...],
+    error: OdfA11yError | None,
+    *,
+    schema: bool,
+    target: PdfTarget | None,
+) -> tuple[AuditCheck, ...]:
+    kind = reports[0].kind if reports else None
+    observations = []
+    if schema:
+        if kind is ReportKind.PDF:
+            observations.append(AuditCheck("odf-schema", "inapplicable", "The input is a PDF."))
+        elif kind is ReportKind.ODF and any(
+            isinstance(fact, PackageMeasurements) and fact.violation_count is not None
+            for fact in reports[0].facts
+        ):
+            observations.append(AuditCheck("odf-schema", "completed"))
+        elif error is not None:
+            observations.append(AuditCheck("odf-schema", "failed"))
+        else:
+            observations.append(AuditCheck("odf-schema", "unmeasured", "No schema was measured."))
+    if target is not None:
+        if kind is ReportKind.ODF:
+            observations.append(
+                AuditCheck("pdf-validation", "inapplicable", "The input is an OpenDocument.")
+            )
+        elif any(report.kind is ReportKind.PDF_VALIDATION for report in reports):
+            observations.append(AuditCheck("pdf-validation", "completed"))
+        else:
+            observations.append(AuditCheck("pdf-validation", "failed"))
+    return tuple(observations)
+
+
 @dataclass(frozen=True, slots=True)
 class AuditInput:
     """Completed checks survive a later failure for the same physical input."""
@@ -104,11 +178,12 @@ class AuditInput:
     _source: Path
     reports: tuple[Report, ...]
     _error: OdfA11yError | None = field(default=None)
+    observations: tuple[AuditCheck, ...] = ()
 
     @JsonProperty
     def failure(self) -> Failure | None:
         """Return the failure derived from the original error, if inspection was incomplete."""
-        return self._error.as_record() if self._error is not None else None
+        return local_failure(self._error.as_record()) if self._error is not None else None
 
     @property
     def source(self) -> Path:
@@ -140,8 +215,8 @@ class AuditResult:
 
     inputs: tuple[AuditInput, ...]
     strict: bool = False
-    schema_version: Literal[2] = field(default=2, init=False)
-    _sarif_sources: SarifSources | None = None
+    schema_version: Literal[3] = field(default=3, init=False)
+    representation: ArtifactRepresentation | None = None
 
     @property
     def reports(self) -> tuple[Report, ...]:
@@ -154,22 +229,46 @@ class AuditResult:
         return tuple(item for item in self.inputs if item.error is not None)
 
     @JsonProperty
-    def outcome_kind(self) -> OutcomeKind:
-        """Aggregate execution, usage and report gates by explicit precedence."""
+    def inspection_outcome(self) -> OutcomeKind:
+        """Aggregate inspection execution and findings independently of output."""
         return combine_statuses([
             outcome_kind(self.reports, strict=self.strict),
             *(item.error.outcome_kind for item in self.failures if item.error is not None),
         ])
 
-    def as_sarif(self) -> JsonObject:
-        """Refuse partial inspection before producing a privacy-preserving SARIF log."""
+    @property
+    def inspection_description(self) -> str:
+        """Describe the observed inspection independently of delivery."""
+        return {
+            OutcomeKind.PASSED: "Audit completed without findings rejected by the selected policy.",
+            OutcomeKind.STRICT_WARNINGS: "Strict audit found warnings.",
+            OutcomeKind.ERRORS: "Audit found errors or refused input.",
+            OutcomeKind.EXECUTION_FAILURE: "One or more requested audits could not complete.",
+            OutcomeKind.USAGE_ERROR: "One or more requested audits were refused.",
+        }[self.inspection_outcome]
+
+    @JsonProperty
+    def outcome_kind(self) -> OutcomeKind:
+        """Include representation preparation and named delivery when requested."""
+        if self.representation is None:
+            return self.inspection_outcome
+        return combine_statuses((self.inspection_outcome, self.representation.outcome_kind))
+
+    @JsonProperty
+    def next_action(self) -> Remedy | None:
+        """Offer a remedy established by the actual inspection or publication."""
+        if self.representation is not None:
+            output = self.representation.output
+            if output is not None and output.failure is not None and output.failure.remedy:
+                return output.failure.remedy
         for item in self.failures:
-            if item.error is not None:
-                raise item.error
-        if self._sarif_sources is None:
-            message = "Select SARIF source identities when invoking audit."
-            raise InvalidOption(message)
-        return sarif_log(self.reports, sources=self._sarif_sources)
+            failure = item.failure
+            if failure is not None and failure.remedy is not None:
+                return failure.remedy
+        for item in self.inputs:
+            if item.plannable and any(report.decisions for report in item.reports):
+                return Remedy(RemedyAction.CREATE_PLAN, str(item.source))
+        return None
 
     def as_dict(self) -> JsonObject:
         """Serialize per-input completion/failure evidence."""
@@ -184,33 +283,89 @@ def audit(
     schema: bool = False,
     pdf_target: PdfTarget | None = None,
     strict: bool = False,
-    sarif: SarifOptions | None = None,
+    sarif: SarifRequest | None = None,
     observer: ProgressObserver | None = None,
     native_tools: NativeTools | None = None,
 ) -> AuditResult:
     """Inspect independent inputs, retaining completed checks through later failures."""
-    selected = (sources,) if isinstance(sources, str | Path) else tuple(sources)
-    approved = sarif.preflight(selected) if sarif is not None else None
-    tools = tools or Tools()
+    selected = tuple(map(Path, (sources,) if isinstance(sources, str | Path) else sources))
+    if not selected:
+        message = "Audit requires at least one source."
+        raise InvalidOption(message)
+    if pdf_target is not None and not isinstance(pdf_target, PdfTarget):
+        message = "Select a supported PDF validation target."
+        raise InvalidOption(message)
+    if sarif is not None and sarif.output is not None:
+        sarif.output.check(selected)
+    root = preflight_sarif_root(sarif.source_root) if sarif is not None else None
     operations = native_tools or NativeTools()
-    resolved = tools.resolve(verapdf=pdf_target is not None, native_tools=operations)
-    inputs = []
-    for source in selected:
-        reports = []
-        error = None
-        try:
-            reports.extend(
-                audit_document(
-                    source,
-                    schema=schema,
-                    pdf_target=pdf_target,
-                    tools=resolved,
-                    on_progress=observer,
-                    native_tools=operations,
-                    approved_source=approved.source(Path(source)) if approved else None,
-                )
-            )
-        except (OdfA11yError, OSError) as exc:
-            error = IoFailure.from_oserror(exc) if isinstance(exc, OSError) else exc
-        inputs.append(AuditInput(Path(source), tuple(reports), error))
-    return AuditResult(tuple(inputs), strict, _sarif_sources=approved)
+    inspect = _audit_inspector(schema, pdf_target, tools or Tools(), operations, observer)
+    observed = tuple(_audit_input(source, root, inspect, schema, pdf_target) for source in selected)
+    inputs, entries = zip(*observed, strict=True)
+    result = AuditResult(inputs, strict)
+    if sarif is None:
+        return result
+    representation = represent_sarif(
+        sarif,
+        result.reports,
+        SarifSources(tuple(entry for entry in entries if entry is not None)),
+        selected,
+        result.inspection_outcome,
+        inspection_failure=next((item.error for item in result.failures), None),
+    )
+    return AuditResult(result.inputs, strict, representation=representation)
+
+
+def _audit_inspector(
+    schema: bool,
+    target: PdfTarget | None,
+    tools: Tools,
+    native_tools: NativeTools,
+    observer: ProgressObserver | None,
+) -> Callable[[Path, SarifSource | None], Iterator[Report]]:
+    locale = NativeLocale.capture()
+    resolved: ResolvedTools | OdfA11yError | None = None
+
+    def resolve_validator() -> ResolvedTools:
+        nonlocal resolved
+        if resolved is None:
+            try:
+                resolved = tools.resolve(verapdf=True, native_tools=native_tools, locale=locale)
+            except (OdfA11yError, OSError) as exc:
+                resolved = IoFailure.from_oserror(exc) if isinstance(exc, OSError) else exc
+        if isinstance(resolved, OdfA11yError):
+            raise resolved.with_traceback(None)
+        return resolved
+
+    def inspect(source: Path, approved: SarifSource | None) -> Iterator[Report]:
+        return audit_document(
+            source,
+            schema=schema,
+            pdf_target=target,
+            resolve_validator=resolve_validator,
+            on_progress=observer,
+            native_tools=native_tools,
+            approved_source=approved,
+        )
+
+    return inspect
+
+
+def _audit_input(
+    source: Path,
+    root: Path | None,
+    inspect: Callable[[Path, SarifSource | None], Iterator[Report]],
+    schema: bool,
+    target: PdfTarget | None,
+) -> tuple[AuditInput, SarifSource | None]:
+    reports = []
+    error = None
+    approved = None
+    try:
+        approved = approve_sarif_source(source, root) if root is not None else None
+        reports.extend(inspect(source, approved))
+    except (OdfA11yError, OSError) as exc:
+        error = IoFailure.from_oserror(exc) if isinstance(exc, OSError) else exc
+    kept = tuple(reports)
+    observations = _checks(kept, error, schema=schema, target=target)
+    return AuditInput(source, kept, error, observations), approved

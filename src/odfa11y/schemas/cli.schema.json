@@ -1,4 +1,979 @@
 {
+  "$defs": {
+    "result-audit": {
+      "additionalProperties": false,
+      "properties": {
+        "inputs": {
+          "$ref": "urn:odfa11y:schema:audit#/properties/inputs"
+        },
+        "inspection_outcome": {
+          "$ref": "urn:odfa11y:schema:audit#/properties/inspection_outcome"
+        },
+        "next_action": {
+          "$ref": "urn:odfa11y:schema:audit#/properties/next_action"
+        },
+        "representation": {
+          "$ref": "urn:odfa11y:schema:audit#/properties/representation"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:audit#/properties/schema_version"
+        },
+        "strict": {
+          "$ref": "urn:odfa11y:schema:audit#/properties/strict"
+        }
+      },
+      "required": [
+        "inputs",
+        "strict",
+        "schema_version",
+        "representation",
+        "inspection_outcome",
+        "next_action"
+      ],
+      "type": "object"
+    },
+    "result-batch-generate-plans": {
+      "additionalProperties": false,
+      "properties": {
+        "failure": {
+          "$ref": "urn:odfa11y:schema:bulk-plan#/properties/failure"
+        },
+        "refused": {
+          "$ref": "urn:odfa11y:schema:bulk-plan#/properties/refused"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:bulk-plan#/properties/schema_version"
+        },
+        "written": {
+          "$ref": "urn:odfa11y:schema:bulk-plan#/properties/written"
+        }
+      },
+      "required": [
+        "written",
+        "refused",
+        "failure",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    "result-batch-preview": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "$ref": "urn:odfa11y:schema:batch-preview#/properties/items"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:batch-preview#/properties/schema_version"
+        }
+      },
+      "required": [
+        "items",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    "result-batch-run": {
+      "additionalProperties": false,
+      "properties": {
+        "failure": {
+          "$ref": "urn:odfa11y:schema:batch#/properties/failure"
+        },
+        "items": {
+          "$ref": "urn:odfa11y:schema:batch#/properties/items"
+        },
+        "pending_ids": {
+          "$ref": "urn:odfa11y:schema:batch#/properties/pending_ids"
+        },
+        "profile": {
+          "$ref": "urn:odfa11y:schema:batch#/properties/profile"
+        },
+        "recovery": {
+          "$ref": "urn:odfa11y:schema:batch#/properties/recovery"
+        },
+        "remaining_ids": {
+          "$ref": "urn:odfa11y:schema:batch#/properties/remaining_ids"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:batch#/properties/schema_version"
+        },
+        "status": {
+          "$ref": "urn:odfa11y:schema:batch#/properties/status"
+        },
+        "summary_failure": {
+          "$ref": "urn:odfa11y:schema:batch#/properties/summary_failure"
+        },
+        "warning_policy": {
+          "$ref": "urn:odfa11y:schema:batch#/properties/warning_policy"
+        }
+      },
+      "required": [
+        "profile",
+        "items",
+        "warning_policy",
+        "failure",
+        "summary_failure",
+        "status",
+        "schema_version",
+        "pending_ids",
+        "remaining_ids",
+        "recovery"
+      ],
+      "type": "object"
+    },
+    "result-compare": {
+      "additionalProperties": false,
+      "properties": {
+        "difference_output": {
+          "$ref": "urn:odfa11y:schema:comparison#/properties/difference_output"
+        },
+        "failure": {
+          "$ref": "urn:odfa11y:schema:comparison#/properties/failure"
+        },
+        "inspection_outcome": {
+          "$ref": "urn:odfa11y:schema:comparison#/properties/inspection_outcome"
+        },
+        "next_action": {
+          "$ref": "urn:odfa11y:schema:comparison#/properties/next_action"
+        },
+        "report": {
+          "$ref": "urn:odfa11y:schema:comparison#/properties/report"
+        },
+        "representation": {
+          "$ref": "urn:odfa11y:schema:comparison#/properties/representation"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:comparison#/properties/schema_version"
+        },
+        "secondary_failure": {
+          "$ref": "urn:odfa11y:schema:comparison#/properties/secondary_failure"
+        },
+        "strict": {
+          "$ref": "urn:odfa11y:schema:comparison#/properties/strict"
+        }
+      },
+      "required": [
+        "schema_version",
+        "report",
+        "strict",
+        "representation",
+        "difference_output",
+        "secondary_failure",
+        "failure",
+        "inspection_outcome",
+        "next_action"
+      ],
+      "type": "object"
+    },
+    "result-config-show": {
+      "additionalProperties": false,
+      "properties": {
+        "applicability": {
+          "$ref": "urn:odfa11y:schema:workflow-settings#/properties/applicability"
+        },
+        "evidence_bytes": {
+          "$ref": "urn:odfa11y:schema:workflow-settings#/properties/evidence_bytes"
+        },
+        "origins": {
+          "$ref": "urn:odfa11y:schema:workflow-settings#/properties/origins"
+        },
+        "pdf_target": {
+          "$ref": "urn:odfa11y:schema:workflow-settings#/properties/pdf_target"
+        },
+        "profile": {
+          "$ref": "urn:odfa11y:schema:workflow-settings#/properties/profile"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:workflow-settings#/properties/schema_version"
+        },
+        "soffice": {
+          "$ref": "urn:odfa11y:schema:workflow-settings#/properties/soffice"
+        },
+        "timeout": {
+          "$ref": "urn:odfa11y:schema:workflow-settings#/properties/timeout"
+        },
+        "verapdf": {
+          "$ref": "urn:odfa11y:schema:workflow-settings#/properties/verapdf"
+        },
+        "wall_time": {
+          "$ref": "urn:odfa11y:schema:workflow-settings#/properties/wall_time"
+        },
+        "warning_policy": {
+          "$ref": "urn:odfa11y:schema:workflow-settings#/properties/warning_policy"
+        }
+      },
+      "required": [
+        "profile",
+        "pdf_target",
+        "warning_policy",
+        "timeout",
+        "soffice",
+        "verapdf",
+        "wall_time",
+        "evidence_bytes",
+        "origins",
+        "schema_version",
+        "applicability"
+      ],
+      "type": "object"
+    },
+    "result-doctor": {
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/capabilities"
+        },
+        "executables": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/executables"
+        },
+        "failure": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/failure"
+        },
+        "java": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/java"
+        },
+        "libraries": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/libraries"
+        },
+        "odfa11y": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/odfa11y"
+        },
+        "package_version": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/package_version"
+        },
+        "platform": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/platform"
+        },
+        "python": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/python"
+        },
+        "schema_provenance": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/schema_provenance"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/schema_version"
+        },
+        "schema_versions": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/schema_versions"
+        },
+        "toolchain": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/toolchain"
+        },
+        "unavailable": {
+          "$ref": "urn:odfa11y:schema:doctor#/properties/unavailable"
+        }
+      },
+      "required": [
+        "odfa11y",
+        "python",
+        "platform",
+        "libraries",
+        "schema_versions",
+        "toolchain",
+        "capabilities",
+        "package_version",
+        "schema_provenance",
+        "executables",
+        "java",
+        "schema_version",
+        "unavailable",
+        "failure"
+      ],
+      "type": "object"
+    },
+    "result-evidence-finalize-review": {
+      "additionalProperties": false,
+      "properties": {
+        "destination": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/destination"
+        },
+        "failure": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/failure"
+        },
+        "media_type": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/media_type"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/schema_version"
+        },
+        "state": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/state"
+        }
+      },
+      "required": [
+        "destination",
+        "media_type",
+        "state",
+        "failure",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    "result-evidence-prepare-attachment": {
+      "additionalProperties": false,
+      "properties": {
+        "destination": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/destination"
+        },
+        "failure": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/failure"
+        },
+        "media_type": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/media_type"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/schema_version"
+        },
+        "state": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/state"
+        }
+      },
+      "required": [
+        "destination",
+        "media_type",
+        "state",
+        "failure",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    "result-evidence-prepare-review": {
+      "additionalProperties": false,
+      "properties": {
+        "destination": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/destination"
+        },
+        "failure": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/failure"
+        },
+        "media_type": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/media_type"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/schema_version"
+        },
+        "state": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/state"
+        }
+      },
+      "required": [
+        "destination",
+        "media_type",
+        "state",
+        "failure",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    "result-evidence-verify": {
+      "additionalProperties": false,
+      "properties": {
+        "advisories": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/advisories"
+        },
+        "artifact_sha256": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/artifact_sha256"
+        },
+        "attachment_binding": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/attachment_binding"
+        },
+        "completeness": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/completeness"
+        },
+        "detached_problems": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/detached_problems"
+        },
+        "disposition": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/disposition"
+        },
+        "external_validator": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/external_validator"
+        },
+        "integrity": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/integrity"
+        },
+        "manifest_sha256": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/manifest_sha256"
+        },
+        "problems": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/problems"
+        },
+        "questions": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/questions"
+        },
+        "reason": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/reason"
+        },
+        "reason_code": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/reason_code"
+        },
+        "recorded_readiness": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/recorded_readiness"
+        },
+        "remedy": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/remedy"
+        },
+        "required_advisories": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/required_advisories"
+        },
+        "review_assessment": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/review_assessment"
+        },
+        "review_binding": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/review_binding"
+        },
+        "review_groups": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/review_groups"
+        },
+        "review_policy": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/review_policy"
+        },
+        "review_questions": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/review_questions"
+        },
+        "reviewer_identity": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/reviewer_identity"
+        },
+        "run_format": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/run_format"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:evidence-verification#/properties/schema_version"
+        }
+      },
+      "required": [
+        "schema_version",
+        "problems",
+        "integrity",
+        "run_format",
+        "completeness",
+        "review_binding",
+        "review_assessment",
+        "attachment_binding",
+        "detached_problems",
+        "reviewer_identity",
+        "disposition",
+        "reason_code",
+        "reason",
+        "remedy",
+        "recorded_readiness",
+        "manifest_sha256",
+        "artifact_sha256",
+        "review_policy",
+        "questions",
+        "review_questions",
+        "review_groups",
+        "advisories",
+        "required_advisories",
+        "external_validator"
+      ],
+      "type": "object"
+    },
+    "result-example-copy": {
+      "additionalProperties": false,
+      "properties": {
+        "destination": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/destination"
+        },
+        "failure": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/failure"
+        },
+        "media_type": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/media_type"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/schema_version"
+        },
+        "state": {
+          "$ref": "urn:odfa11y:schema:output-receipt#/properties/state"
+        }
+      },
+      "required": [
+        "destination",
+        "media_type",
+        "state",
+        "failure",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    "result-explain": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "$ref": "urn:odfa11y:schema:rule-explanation#/properties/category"
+        },
+        "coverage": {
+          "$ref": "urn:odfa11y:schema:rule-explanation#/properties/coverage"
+        },
+        "id": {
+          "$ref": "urn:odfa11y:schema:rule-explanation#/properties/id"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:rule-explanation#/properties/schema_version"
+        },
+        "severity": {
+          "$ref": "urn:odfa11y:schema:rule-explanation#/properties/severity"
+        },
+        "title": {
+          "$ref": "urn:odfa11y:schema:rule-explanation#/properties/title"
+        }
+      },
+      "required": [
+        "schema_version",
+        "id",
+        "title",
+        "severity",
+        "category",
+        "coverage"
+      ],
+      "type": "object"
+    },
+    "result-export": {
+      "additionalProperties": false,
+      "properties": {
+        "failure": {
+          "$ref": "urn:odfa11y:schema:export#/properties/failure"
+        },
+        "output_name": {
+          "$ref": "urn:odfa11y:schema:export#/properties/output_name"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:export#/properties/schema_version"
+        }
+      },
+      "required": [
+        "schema_version",
+        "failure",
+        "output_name"
+      ],
+      "type": "object"
+    },
+    "result-plan-check": {
+      "additionalProperties": false,
+      "properties": {
+        "answered": {
+          "$ref": "urn:odfa11y:schema:plan-check#/properties/answered"
+        },
+        "declined": {
+          "$ref": "urn:odfa11y:schema:plan-check#/properties/declined"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:plan-check#/properties/schema_version"
+        },
+        "unanswered": {
+          "$ref": "urn:odfa11y:schema:plan-check#/properties/unanswered"
+        }
+      },
+      "required": [
+        "schema_version",
+        "answered",
+        "unanswered",
+        "declined"
+      ],
+      "type": "object"
+    },
+    "result-plan-create": {
+      "additionalProperties": false,
+      "properties": {
+        "report": {
+          "$ref": "urn:odfa11y:schema:plan#/properties/report"
+        },
+        "representation": {
+          "$ref": "urn:odfa11y:schema:plan#/properties/representation"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:plan#/properties/schema_version"
+        }
+      },
+      "required": [
+        "schema_version",
+        "report",
+        "representation"
+      ],
+      "type": "object"
+    },
+    "result-plan-diff": {
+      "additionalProperties": false,
+      "properties": {
+        "after_sha256": {
+          "$ref": "urn:odfa11y:schema:plan-diff#/properties/after_sha256"
+        },
+        "answer_diff": {
+          "$ref": "urn:odfa11y:schema:plan-diff#/properties/answer_diff"
+        },
+        "before_sha256": {
+          "$ref": "urn:odfa11y:schema:plan-diff#/properties/before_sha256"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:plan-diff#/properties/schema_version"
+        }
+      },
+      "required": [
+        "schema_version",
+        "before_sha256",
+        "after_sha256",
+        "answer_diff"
+      ],
+      "type": "object"
+    },
+    "result-plan-format": {
+      "additionalProperties": false,
+      "properties": {
+        "representation": {
+          "$ref": "urn:odfa11y:schema:plan-format#/properties/representation"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:plan-format#/properties/schema_version"
+        }
+      },
+      "required": [
+        "representation",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    "result-remediate-preview": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/candidate"
+        },
+        "changed": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/changed"
+        },
+        "decisions": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/decisions"
+        },
+        "destination_name": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/destination_name"
+        },
+        "intent": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/intent"
+        },
+        "outcomes": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/outcomes"
+        },
+        "output_failure": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/output_failure"
+        },
+        "predictions": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/predictions"
+        },
+        "publication": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/publication"
+        },
+        "schema": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/schema"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/schema_version"
+        },
+        "source_name": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/source_name"
+        },
+        "unanswered": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/unanswered"
+        },
+        "violations": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/violations"
+        }
+      },
+      "required": [
+        "outcomes",
+        "schema_version",
+        "intent",
+        "publication",
+        "output_failure",
+        "violations",
+        "decisions",
+        "predictions",
+        "candidate",
+        "unanswered",
+        "schema",
+        "changed",
+        "source_name",
+        "destination_name"
+      ],
+      "type": "object"
+    },
+    "result-remediate-publish": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/candidate"
+        },
+        "changed": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/changed"
+        },
+        "decisions": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/decisions"
+        },
+        "destination_name": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/destination_name"
+        },
+        "intent": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/intent"
+        },
+        "outcomes": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/outcomes"
+        },
+        "output_failure": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/output_failure"
+        },
+        "predictions": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/predictions"
+        },
+        "publication": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/publication"
+        },
+        "schema": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/schema"
+        },
+        "schema_version": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/schema_version"
+        },
+        "source_name": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/source_name"
+        },
+        "unanswered": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/unanswered"
+        },
+        "violations": {
+          "$ref": "urn:odfa11y:schema:remediation#/properties/violations"
+        }
+      },
+      "required": [
+        "outcomes",
+        "schema_version",
+        "intent",
+        "publication",
+        "output_failure",
+        "violations",
+        "decisions",
+        "predictions",
+        "candidate",
+        "unanswered",
+        "schema",
+        "changed",
+        "source_name",
+        "destination_name"
+      ],
+      "type": "object"
+    },
+    "result-run": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "evidence_directory": {
+              "type": "string"
+            },
+            "record": {
+              "additionalProperties": false,
+              "properties": {
+                "batch_binding": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/batch_binding"
+                },
+                "contract": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/contract"
+                },
+                "decisions": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/decisions"
+                },
+                "document": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/document"
+                },
+                "environment": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/environment"
+                },
+                "evidence_bytes": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/evidence_bytes"
+                },
+                "export_options": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/export_options"
+                },
+                "failed_stage": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/failed_stage"
+                },
+                "fidelity_policy": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/fidelity_policy"
+                },
+                "fonts": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/fonts"
+                },
+                "human_review": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/human_review"
+                },
+                "libraries": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/libraries"
+                },
+                "odfa11y": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/odfa11y"
+                },
+                "pdf_target": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/pdf_target"
+                },
+                "plan": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/plan"
+                },
+                "plan_sha256": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/plan_sha256"
+                },
+                "platform": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/platform"
+                },
+                "profile": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/profile"
+                },
+                "python": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/python"
+                },
+                "recorded_gate": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/recorded_gate"
+                },
+                "schema_version": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/schema_version"
+                },
+                "schemas": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/schemas"
+                },
+                "semantic_trace": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/semantic_trace"
+                },
+                "source_name": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/source_name"
+                },
+                "source_sha256": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/source_sha256"
+                },
+                "stages": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/stages"
+                },
+                "tool_timeout": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/tool_timeout"
+                },
+                "toolchain": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/toolchain"
+                },
+                "validation_evidence": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/validation_evidence"
+                },
+                "wall_time": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/wall_time"
+                },
+                "warning_policy": {
+                  "$ref": "urn:odfa11y:schema:run-result#/properties/warning_policy"
+                }
+              },
+              "required": [
+                "document",
+                "source_name",
+                "source_sha256",
+                "fidelity_policy",
+                "profile",
+                "stages",
+                "toolchain",
+                "fonts",
+                "human_review",
+                "plan",
+                "decisions",
+                "warning_policy",
+                "pdf_target",
+                "tool_timeout",
+                "batch_binding",
+                "semantic_trace",
+                "wall_time",
+                "evidence_bytes",
+                "validation_evidence",
+                "contract",
+                "failed_stage",
+                "plan_sha256",
+                "schema_version",
+                "odfa11y",
+                "python",
+                "platform",
+                "environment",
+                "libraries",
+                "schemas",
+                "export_options",
+                "recorded_gate"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "record",
+            "evidence_directory"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "evidence_directory": {
+              "$ref": "urn:odfa11y:schema:run-interrupted#/properties/evidence_directory"
+            },
+            "evidence_outcome": {
+              "$ref": "urn:odfa11y:schema:run-interrupted#/properties/evidence_outcome"
+            },
+            "evidence_status": {
+              "$ref": "urn:odfa11y:schema:run-interrupted#/properties/evidence_status"
+            },
+            "kind": {
+              "$ref": "urn:odfa11y:schema:run-interrupted#/properties/kind"
+            },
+            "schema_version": {
+              "$ref": "urn:odfa11y:schema:run-interrupted#/properties/schema_version"
+            }
+          },
+          "required": [
+            "evidence_directory",
+            "evidence_outcome",
+            "evidence_status",
+            "kind",
+            "schema_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "evidence_directory": {
+              "$ref": "urn:odfa11y:schema:run-output-failure#/properties/evidence_directory"
+            },
+            "evidence_outcome": {
+              "$ref": "urn:odfa11y:schema:run-output-failure#/properties/evidence_outcome"
+            },
+            "evidence_status": {
+              "$ref": "urn:odfa11y:schema:run-output-failure#/properties/evidence_status"
+            },
+            "failure": {
+              "$ref": "urn:odfa11y:schema:run-output-failure#/properties/failure"
+            },
+            "kind": {
+              "$ref": "urn:odfa11y:schema:run-output-failure#/properties/kind"
+            },
+            "output_phase": {
+              "$ref": "urn:odfa11y:schema:run-output-failure#/properties/output_phase"
+            },
+            "schema_version": {
+              "$ref": "urn:odfa11y:schema:run-output-failure#/properties/schema_version"
+            }
+          },
+          "required": [
+            "evidence_directory",
+            "evidence_outcome",
+            "failure",
+            "output_phase",
+            "evidence_status",
+            "kind",
+            "schema_version"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
   "$id": "urn:odfa11y:schema:cli",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "oneOf": [
@@ -21,120 +996,10 @@
           ]
         },
         "payload": {
-          "oneOf": [
-            {
-              "$ref": "urn:odfa11y:schema:audit"
-            },
-            {
-              "additionalProperties": false,
-              "properties": {
-                "failure": {
-                  "oneOf": [
-                    {
-                      "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "output": {
-                  "$ref": "urn:odfa11y:schema:output-receipt"
-                },
-                "report": {
-                  "oneOf": [
-                    {
-                      "$ref": "urn:odfa11y:schema:audit"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "report",
-                "output",
-                "failure"
-              ],
-              "type": "object"
-            }
-          ]
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-audit"
         },
         "schema_version": {
-          "const": 1
-        }
-      },
-      "required": [
-        "schema_version",
-        "kind",
-        "command",
-        "outcome_kind",
-        "payload"
-      ],
-      "type": "object"
-    },
-    {
-      "additionalProperties": false,
-      "properties": {
-        "command": {
-          "const": "compare"
-        },
-        "kind": {
-          "const": "result"
-        },
-        "outcome_kind": {
-          "enum": [
-            "passed",
-            "strict-warnings",
-            "errors",
-            "execution-failure",
-            "usage-error"
-          ]
-        },
-        "payload": {
-          "oneOf": [
-            {
-              "$ref": "urn:odfa11y:schema:comparison"
-            },
-            {
-              "additionalProperties": false,
-              "properties": {
-                "failure": {
-                  "oneOf": [
-                    {
-                      "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "output": {
-                  "$ref": "urn:odfa11y:schema:output-receipt"
-                },
-                "report": {
-                  "oneOf": [
-                    {
-                      "$ref": "urn:odfa11y:schema:comparison"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "report",
-                "output",
-                "failure"
-              ],
-              "type": "object"
-            }
-          ]
-        },
-        "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -165,64 +1030,10 @@
           ]
         },
         "payload": {
-          "additionalProperties": false,
-          "properties": {
-            "output": {
-              "oneOf": [
-                {
-                  "$ref": "urn:odfa11y:schema:output-receipt"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "plan": {
-              "$ref": "urn:odfa11y:schema:plan"
-            }
-          },
-          "required": [
-            "plan",
-            "output"
-          ],
-          "type": "object"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-plan-create"
         },
         "schema_version": {
-          "const": 1
-        }
-      },
-      "required": [
-        "schema_version",
-        "kind",
-        "command",
-        "outcome_kind",
-        "payload"
-      ],
-      "type": "object"
-    },
-    {
-      "additionalProperties": false,
-      "properties": {
-        "command": {
-          "const": "plan format"
-        },
-        "kind": {
-          "const": "result"
-        },
-        "outcome_kind": {
-          "enum": [
-            "passed",
-            "strict-warnings",
-            "errors",
-            "execution-failure",
-            "usage-error"
-          ]
-        },
-        "payload": {
-          "$ref": "urn:odfa11y:schema:output-receipt"
-        },
-        "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -253,10 +1064,10 @@
           ]
         },
         "payload": {
-          "$ref": "urn:odfa11y:schema:plan-check"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-plan-check"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -287,10 +1098,10 @@
           ]
         },
         "payload": {
-          "$ref": "urn:odfa11y:schema:plan-diff"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-plan-diff"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -306,7 +1117,7 @@
       "additionalProperties": false,
       "properties": {
         "command": {
-          "const": "remediate"
+          "const": "plan format"
         },
         "kind": {
           "const": "result"
@@ -321,10 +1132,78 @@
           ]
         },
         "payload": {
-          "$ref": "urn:odfa11y:schema:remediation"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-plan-format"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "remediate preview"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-remediate-preview"
+        },
+        "schema_version": {
+          "const": 2
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "remediate publish"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-remediate-publish"
+        },
+        "schema_version": {
+          "const": 2
         }
       },
       "required": [
@@ -355,10 +1234,44 @@
           ]
         },
         "payload": {
-          "$ref": "urn:odfa11y:schema:export"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-export"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "compare"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-compare"
+        },
+        "schema_version": {
+          "const": 2
         }
       },
       "required": [
@@ -389,33 +1302,10 @@
           ]
         },
         "payload": {
-          "oneOf": [
-            {
-              "additionalProperties": false,
-              "properties": {
-                "evidence_directory": {
-                  "type": "string"
-                },
-                "record": {
-                  "$ref": "urn:odfa11y:schema:run-result"
-                }
-              },
-              "required": [
-                "record",
-                "evidence_directory"
-              ],
-              "type": "object"
-            },
-            {
-              "$ref": "urn:odfa11y:schema:run-interrupted"
-            },
-            {
-              "$ref": "urn:odfa11y:schema:run-output-failure"
-            }
-          ]
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-run"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -431,7 +1321,7 @@
       "additionalProperties": false,
       "properties": {
         "command": {
-          "const": "batch"
+          "const": "batch run"
         },
         "kind": {
           "const": "result"
@@ -446,10 +1336,10 @@
           ]
         },
         "payload": {
-          "$ref": "urn:odfa11y:schema:batch"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-batch-run"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -480,10 +1370,10 @@
           ]
         },
         "payload": {
-          "$ref": "urn:odfa11y:schema:batch-preview"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-batch-preview"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -514,10 +1404,10 @@
           ]
         },
         "payload": {
-          "$ref": "urn:odfa11y:schema:bulk-plan"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-batch-generate-plans"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -548,10 +1438,10 @@
           ]
         },
         "payload": {
-          "$ref": "urn:odfa11y:schema:evidence-verification"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-evidence-verify"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -582,10 +1472,10 @@
           ]
         },
         "payload": {
-          "$ref": "urn:odfa11y:schema:output-receipt"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-evidence-prepare-review"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -616,10 +1506,10 @@
           ]
         },
         "payload": {
-          "$ref": "urn:odfa11y:schema:output-receipt"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-evidence-finalize-review"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -650,112 +1540,10 @@
           ]
         },
         "payload": {
-          "$ref": "urn:odfa11y:schema:output-receipt"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-evidence-prepare-attachment"
         },
         "schema_version": {
-          "const": 1
-        }
-      },
-      "required": [
-        "schema_version",
-        "kind",
-        "command",
-        "outcome_kind",
-        "payload"
-      ],
-      "type": "object"
-    },
-    {
-      "additionalProperties": false,
-      "properties": {
-        "command": {
-          "const": "doctor"
-        },
-        "kind": {
-          "const": "result"
-        },
-        "outcome_kind": {
-          "enum": [
-            "passed",
-            "strict-warnings",
-            "errors",
-            "execution-failure",
-            "usage-error"
-          ]
-        },
-        "payload": {
-          "$ref": "urn:odfa11y:schema:doctor"
-        },
-        "schema_version": {
-          "const": 1
-        }
-      },
-      "required": [
-        "schema_version",
-        "kind",
-        "command",
-        "outcome_kind",
-        "payload"
-      ],
-      "type": "object"
-    },
-    {
-      "additionalProperties": false,
-      "properties": {
-        "command": {
-          "const": "config show"
-        },
-        "kind": {
-          "const": "result"
-        },
-        "outcome_kind": {
-          "enum": [
-            "passed",
-            "strict-warnings",
-            "errors",
-            "execution-failure",
-            "usage-error"
-          ]
-        },
-        "payload": {
-          "$ref": "urn:odfa11y:schema:workflow-settings"
-        },
-        "schema_version": {
-          "const": 1
-        }
-      },
-      "required": [
-        "schema_version",
-        "kind",
-        "command",
-        "outcome_kind",
-        "payload"
-      ],
-      "type": "object"
-    },
-    {
-      "additionalProperties": false,
-      "properties": {
-        "command": {
-          "const": "explain"
-        },
-        "kind": {
-          "const": "result"
-        },
-        "outcome_kind": {
-          "enum": [
-            "passed",
-            "strict-warnings",
-            "errors",
-            "execution-failure",
-            "usage-error"
-          ]
-        },
-        "payload": {
-          "$ref": "urn:odfa11y:schema:rule-explanation"
-        },
-        "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -786,10 +1574,112 @@
           ]
         },
         "payload": {
-          "$ref": "urn:odfa11y:schema:output-receipt"
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-example-copy"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "doctor"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-doctor"
+        },
+        "schema_version": {
+          "const": 2
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "config show"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-config-show"
+        },
+        "schema_version": {
+          "const": 2
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "explain"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:cli#/$defs/result-explain"
+        },
+        "schema_version": {
+          "const": 2
         }
       },
       "required": [
@@ -811,7 +1701,76 @@
           ]
         },
         "failure": {
-          "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error"
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/0/properties/action"
+                },
+                "assessment": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/0/properties/assessment"
+                },
+                "code": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/0/properties/code"
+                },
+                "details": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/0/properties/details"
+                },
+                "field_problems": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/0/properties/field_problems"
+                },
+                "message": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/0/properties/message"
+                },
+                "problems": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/0/properties/problems"
+                },
+                "remedy": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/0/properties/remedy"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "remedy",
+                "problems",
+                "details",
+                "assessment",
+                "field_problems",
+                "action"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/1/properties/code"
+                },
+                "details": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/1/properties/details"
+                },
+                "message": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/1/properties/message"
+                },
+                "problems": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/1/properties/problems"
+                },
+                "remedy": {
+                  "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error/anyOf/1/properties/remedy"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "remedy",
+                "problems",
+                "details"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "kind": {
           "const": "invocation-error"
@@ -826,7 +1785,7 @@
           ]
         },
         "schema_version": {
-          "const": 1
+          "const": 2
         }
       },
       "required": [
@@ -848,10 +1807,136 @@
           ]
         },
         "kind": {
+          "const": "internal-failure"
+        },
+        "outcome_kind": {
+          "const": "execution-failure"
+        },
+        "primary_output": {
+          "enum": [
+            "committed",
+            "unpublished",
+            "unknown"
+          ]
+        },
+        "schema_version": {
+          "const": 2
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "primary_output"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "descriptor": {
+          "additionalProperties": false,
+          "properties": {
+            "arguments": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "arity": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ]
+                  },
+                  "choices": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "default": {
+                    "type": [
+                      "number",
+                      "string",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "flags": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "required": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "flags",
+                  "arity",
+                  "required",
+                  "choices",
+                  "default"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "commands": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "outputs": {
+              "items": {
+                "enum": [
+                  "text",
+                  "json",
+                  "raw-toml",
+                  "raw-sarif"
+                ]
+              },
+              "type": "array"
+            },
+            "path": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "result_schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "path",
+            "commands",
+            "arguments",
+            "outputs",
+            "result_schema"
+          ],
+          "type": "object"
+        },
+        "kind": {
           "const": "help"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
         },
         "text": {
           "type": "string"
@@ -861,7 +1946,8 @@
         "schema_version",
         "kind",
         "command",
-        "text"
+        "text",
+        "descriptor"
       ],
       "type": "object"
     },
@@ -875,10 +1961,10 @@
               "const": "batch-summary/3"
             },
             "evidence": {
-              "const": "detached-evidence/3"
+              "const": "detached-evidence/4"
             },
             "sarif": {
-              "const": "sarif-stdout/1"
+              "const": "sarif-stdout/2"
             }
           },
           "required": [
@@ -889,13 +1975,13 @@
           "type": "object"
         },
         "cli_contract": {
-          "const": "odfa11y-cli/1"
+          "const": "odfa11y-cli/2"
         },
         "kind": {
           "const": "version"
         },
         "schema_version": {
-          "const": 1
+          "const": 2
         },
         "version": {
           "type": "string"

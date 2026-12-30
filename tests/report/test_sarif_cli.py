@@ -226,9 +226,9 @@ def test_missing_source_fails_without_fake_findings_or_traceback(
 @pytest.mark.parametrize(
     "arguments",
     [
-        ["remediate", "source", "destination", "--plan", "plan"],
+        ["remediate", "publish", "source", "--output", "destination", "--plan", "plan"],
         ["run", "source", "--plan", "plan", "--output-dir", "output"],
-        ["batch", "manifest", "--output-dir", "output"],
+        ["batch", "run", "manifest", "--output-dir", "output"],
         ["styles", "source"],
         ["doctor"],
     ],
@@ -253,7 +253,10 @@ def test_sarif_preserves_strict_warning_exit_status(
     assert main(arguments) == 0
     baseline = _run_log(capsys.readouterr().out)
     assert main([*arguments, "--strict"]) == 1
-    assert _run_log(capsys.readouterr().out) == baseline
+    strict = _run_log(capsys.readouterr().out)
+    assert strict["results"] == baseline["results"]
+    assert strict["invocations"] == [{"executionSuccessful": True, "exitCode": 1}]
+    assert baseline["invocations"] == [{"executionSuccessful": True, "exitCode": 0}]
 
 
 @pytest.mark.parametrize("outside", [False, True])
@@ -306,7 +309,7 @@ def test_invalid_sarif_root_is_rejected_before_export_or_diff_output(
         assert "Select --source-root" in output.err
 
 
-def test_sarif_tool_failure_omits_private_diagnostics_but_text_keeps_them(
+def test_sarif_tool_failure_omits_private_diagnostics_and_details_requires_human_opt_in(
     native_tools: NativeTools,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -336,6 +339,8 @@ def test_sarif_tool_failure_omits_private_diagnostics_but_text_keeps_them(
     assert "unpublishable" not in sarif_output.err
     assert str(tmp_path) not in sarif_output.err
     assert main(arguments, native_tools=native_tools) == 3
+    assert "unpublishable" not in capsys.readouterr().err
+    assert main([*arguments, "--details"], native_tools=native_tools) == 3
     assert diagnostic in capsys.readouterr().err.replace("\n", "")
 
 
@@ -354,15 +359,18 @@ def test_named_sarif_is_a_receipt_and_keeps_findings_on_a_gate_failure(tmp_path,
     ]
     assert main(args) == 1
     response = assert_cli_schema(capsys.readouterr().out)
-    assert response["payload"]["output"]["state"] == "published"
-    assert response["payload"]["failure"] is None
+    payload = response["payload"]
+    assert payload["representation"]["output"]["state"] == "published"
+    assert payload["representation"]["failure"] is None
+    assert payload["inspection_outcome"] == "strict-warnings"
     original = report.read_bytes()
     assert _run_log(original.decode("utf-8"))["results"]
 
     assert main(args) == 4
     response = assert_cli_schema(capsys.readouterr().out)
-    assert response["payload"]["output"]["state"] == "refused"
-    assert response["payload"]["report"] is None
+    assert response["kind"] == "invocation-error"
+    assert response["failure"]["code"] == "output-occupied"
+    assert response["failure"]["remedy"]["action"] == "replace-regular-file"
     assert report.read_bytes() == original
 
 
@@ -389,8 +397,10 @@ def test_sarif_write_failure_keeps_available_audit_result(tmp_path, capsys, monk
     )
     captured = capsys.readouterr()
     response = assert_cli_schema(captured.out)
-    assert response["payload"]["report"]["inputs"][0]["source_name"] == source.name
-    assert response["payload"]["output"]["state"] == "failed"
+    assert response["payload"]["inputs"][0]["source_name"] == source.name
+    assert response["payload"]["representation"]["output"]["state"] == "failed"
+    assert response["payload"]["inspection_outcome"] == "passed"
+    assert response["outcome_kind"] == "execution-failure"
     assert not captured.err
     assert not report.exists()
 
@@ -417,3 +427,42 @@ def test_partial_raw_sarif_contains_only_aggregate_failure(tmp_path, capsys) -> 
     assert run["results"] == []
     assert run["invocations"][0]["exitCode"] == 2
     assert not captured.err
+
+
+def test_named_sarif_view_options_change_display_without_changing_report(tmp_path, capsys) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt", title="")
+    baseline, filtered = (tmp_path / f"{name}.sarif" for name in ("baseline", "filtered"))
+    args = ["audit", str(source), "--source-root", str(tmp_path), "--sarif"]
+    assert main([*args, str(baseline)]) == 2
+    captured = capsys.readouterr()
+    assert "META001" in captured.out
+    assert "Audit found errors" in captured.out
+    assert "Wrote SARIF report" in captured.out
+    assert not captured.err
+    assert main([*args, str(filtered), "--width", "35", "--limit", "0"]) == 2
+    captured = capsys.readouterr()
+    assert "Showing 0 of" in captured.out
+    assert "META001" not in captured.out
+    assert max(map(len, captured.out.splitlines())) <= 35
+    assert baseline.read_bytes() == filtered.read_bytes()
+    assert main([*args, "-", "--width", "35"]) == 4
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "require human text" in " ".join(captured.err.split())
+
+
+def test_named_missing_source_has_own_failure_and_diagnostic_only_publication(
+    tmp_path, capsys
+) -> None:
+    source = tmp_path / "missing.odt"
+    output = tmp_path / "missing.sarif"
+    args = ["audit", str(source), "--source-root", str(tmp_path), "--sarif", str(output)]
+    assert main(args) == 3
+    captured = capsys.readouterr()
+    assert "could not complete" in captured.out
+    assert "Wrote SARIF report" in captured.out
+    assert "missing.odt" in captured.err
+    run = _run_log(output.read_text(encoding="utf-8"))
+    assert not run["results"]
+    assert run["invocations"][0]["exitCode"] == 3
+    assert not run["invocations"][0]["executionSuccessful"]

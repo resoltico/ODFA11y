@@ -30,14 +30,16 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 version = json.loads((root / "version.json").read_bytes())
-assert version["schema_version"] == 1 and version["kind"] == "version"
-assert version["cli_contract"] == "odfa11y-cli/1"
+assert version["schema_version"] == 2 and version["kind"] == "version"
+assert version["cli_contract"] == "odfa11y-cli/2"
+assert version["capabilities"]["sarif"] == "sarif-stdout/2"
 audit = json.loads((root / "audit.json").read_bytes())
-assert audit["schema_version"] == 1 and audit["kind"] == "result"
+assert audit["schema_version"] == 2 and audit["kind"] == "result"
 assert audit["command"] == "audit" and audit["outcome_kind"] == "errors"
 report = json.loads((root / "audit.sarif").read_bytes())
 assert report["version"] == "2.1.0"
 assert [finding["ruleId"] for finding in report["runs"][0]["results"]] == ["META001"]
+assert report["runs"][0]["invocations"] == [{"executionSuccessful": True, "exitCode": 2}]
 assert report["runs"][0]["artifacts"][0]["location"]["uri"] == "first-run.fodt"
 print("Offline OCI entrypoint and raw SARIF gate controls passed.")
 PY

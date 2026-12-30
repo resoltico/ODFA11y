@@ -2,7 +2,7 @@
 """Explicit authoring of detached review and report binding records."""
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -14,11 +14,12 @@ from odfa11y.application.verify_evidence import (
 )
 from odfa11y.capture import capture_source
 from odfa11y.contracts import JsonObject, Length, Pattern, decode, record_dict
-from odfa11y.errors import OutputOccupied, PackageError
+from odfa11y.errors import OutputOccupied, PackageError, Remedy, RemedyAction
 from odfa11y.evidence.manifest import DuplicateEvidenceKey, read_evidence_json
 from odfa11y.plans import SOURCE_SHA256_PATTERN
 from odfa11y.publish import require_distinct, require_file_destination
 from odfa11y.run.ledger import ArtifactRole
+from odfa11y.run.record import QuestionArtifact
 from odfa11y.run.review_plan import Advisory
 from odfa11y.run.verification import (
     MAX_EXTERNAL_REPORT_BYTES,
@@ -41,7 +42,7 @@ class ReviewContext:
     """A stable reference into the evidence report and verified question inventory."""
 
     id: str
-    artifact: Literal["source", "candidate", "pdf"]
+    artifact: QuestionArtifact
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,38 +69,46 @@ def _require_snapshot(directory: Path, *, ready: bool) -> tuple[VerifiedEvidence
     snapshot = inspect_evidence(directory)
     if isinstance(snapshot, VerificationResult):
         raise DetachedRecordProblem(
-            "evidence-invalid", "Verify and regenerate the bundle before creating detached records."
+            "evidence-invalid",
+            "The evidence bundle failed verification.",
+            remedy=Remedy(RemedyAction.REGENERATE_EVIDENCE),
         )
+    readiness = snapshot.review.readiness
+    if ready and readiness.state != "ready":
+        raise DetachedRecordProblem("evidence-not-ready", readiness.reason, remedy=readiness.remedy)
     artifact = snapshot.result.artifact_sha256
     if artifact is None:
-        raise DetachedRecordProblem("candidate-required", "A verified candidate PDF is required.")
-    if ready and snapshot.review.readiness.state != "ready":
-        raise DetachedRecordProblem("evidence-not-ready", snapshot.review.readiness.reason)
+        raise DetachedRecordProblem(
+            "candidate-required", "A verified candidate PDF is required.", remedy=readiness.remedy
+        )
     return snapshot, artifact
 
 
 def _destination(root: Path, destination: Path, *inputs: Path) -> None:
     if destination.resolve().is_relative_to(root.resolve()):
         message = "Choose a detached output outside the verified evidence bundle."
-        raise OutputOccupied(message)
+        raise OutputOccupied(message, remedy=Remedy(RemedyAction.CHOOSE_DISTINCT_FILE, root.name))
     for source in inputs:
         require_distinct(source, destination)
     require_file_destination(destination)
 
 
-def _encode(record: JsonObject) -> bytes:
+def _bound(record: JsonObject, limit: int, *, editable: bool = False) -> bytes:
     try:
-        return (
-            json.dumps(record, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n"
+        payload = (
+            json.dumps(
+                record,
+                ensure_ascii=False,
+                indent=2 if editable else None,
+                separators=None if editable else (",", ":"),
+                sort_keys=True,
+            )
+            + "\n"
         ).encode("utf-8")
     except UnicodeEncodeError as error:
         raise DetachedRecordProblem(
             "review-unicode", "Detached records require Unicode scalar text."
         ) from error
-
-
-def _bound(record: JsonObject, limit: int) -> bytes:
-    payload = _encode(record)
     if len(payload) > limit:
         raise DetachedRecordProblem(
             "review-size",
@@ -149,18 +158,24 @@ def prepare_review(directory: str | Path, destination: str | Path) -> OutputRece
     _destination(root, output)
     snapshot, artifact = _require_snapshot(root, ready=True)
     draft = _blueprint(snapshot, artifact)
-    minimal = _final(draft)
-    minimal.update({
-        "reviewer": "x",
-        "reviewed_at": "20000101T00Z",
-        "decision": "approve",
-        "rationale": "x",
-        "answers": dict.fromkeys(draft.answers, "accept"),
-        "exceptions": dict.fromkeys(draft.exceptions, "x"),
-    })
-    _bound(minimal, MAX_REVIEW_BYTES)
+    initial = _bound(record_dict(draft), MAX_DRAFT_BYTES, editable=True)
+    minimum = replace(
+        draft,
+        reviewer="x",
+        reviewed_at="20000101T00Z",
+        decision="approve",
+        rationale="x",
+        answers=dict.fromkeys(draft.answers, "accept"),
+        exceptions=dict.fromkeys(draft.exceptions, "x"),
+    )
+    _bound(record_dict(minimum), MAX_DRAFT_BYTES, editable=True)
+    _bound(_final(minimum), MAX_REVIEW_BYTES)
     return publish_output(
-        output, _bound(record_dict(draft), MAX_DRAFT_BYTES), "application/json", private=True
+        output,
+        initial,
+        "application/json",
+        private=True,
+        recheck=lambda: _destination(root, output),
     )
 
 
@@ -206,7 +221,13 @@ def finalize_review(
         snapshot.review,
         entries=ReviewEntryIds(supplied.answers.keys(), supplied.exceptions.keys()),
     )
-    return publish_output(output, _bound(final, MAX_REVIEW_BYTES), "application/json", private=True)
+    return publish_output(
+        output,
+        _bound(final, MAX_REVIEW_BYTES),
+        "application/json",
+        private=True,
+        recheck=lambda: _destination(root, output, selected),
+    )
 
 
 @translate_io
@@ -234,4 +255,10 @@ def prepare_attachment(
             )
         )
     decode(ExternalValidatorAttachment, value, label="validator attachment", error=PackageError)
-    return publish_output(output, _bound(value, MAX_REVIEW_BYTES), "application/json", private=True)
+    return publish_output(
+        output,
+        _bound(value, MAX_REVIEW_BYTES),
+        "application/json",
+        private=True,
+        recheck=lambda: _destination(root, output, selected),
+    )

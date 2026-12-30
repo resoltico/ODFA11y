@@ -16822,6 +16822,68 @@
           "key": {
             "type": "string"
           },
+          "producer": {
+            "enum": [
+              "audit-source",
+              "remediate",
+              "audit-remediated",
+              "export-source",
+              "export-remediated",
+              "audit-pdf",
+              "validate-pdf",
+              "fidelity",
+              "publish-evidence"
+            ]
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "position": {
+                    "type": "integer"
+                  },
+                  "rule_id": {
+                    "type": "string"
+                  },
+                  "stage": {
+                    "enum": [
+                      "audit-source",
+                      "remediate",
+                      "audit-remediated",
+                      "export-source",
+                      "export-remediated",
+                      "audit-pdf",
+                      "validate-pdf",
+                      "fidelity",
+                      "publish-evidence"
+                    ]
+                  }
+                },
+                "required": [
+                  "stage",
+                  "position",
+                  "rule_id"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "position": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "position"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "text": {
             "type": "string"
           }
@@ -16830,7 +16892,9 @@
           "key",
           "text",
           "artifact",
-          "id"
+          "reference",
+          "id",
+          "producer"
         ],
         "type": "object"
       },
@@ -16920,9 +16984,16 @@
     "python": {
       "type": "string"
     },
+    "recorded_gate": {
+      "enum": [
+        "accepted",
+        "blocked",
+        "unmeasured"
+      ]
+    },
     "schema_version": {
       "enum": [
-        2
+        3
       ]
     },
     "schemas": {
@@ -17053,6 +17124,22 @@
       "items": {
         "additionalProperties": false,
         "properties": {
+          "completion": {
+            "enum": [
+              "completed",
+              "refused",
+              "crashed",
+              "skipped",
+              "not-applicable"
+            ]
+          },
+          "gate": {
+            "enum": [
+              "accepted",
+              "blocked",
+              "unmeasured"
+            ]
+          },
           "name": {
             "enum": [
               "audit-source",
@@ -17146,9 +17233,22 @@
                             "properties": {
                               "action": {
                                 "enum": [
+                                  "create-plan",
                                   "regenerate-plan",
                                   "rebind-plan",
                                   "choose-output",
+                                  "choose-distinct-file",
+                                  "choose-empty-directory",
+                                  "choose-batch-root",
+                                  "replace-regular-file",
+                                  "resolve-run-blocker",
+                                  "run-production",
+                                  "complete-production",
+                                  "prepare-review",
+                                  "regenerate-evidence",
+                                  "repair-review",
+                                  "repair-attachment",
+                                  "resolve-rejected-review",
                                   "verify-output",
                                   "resume-batch",
                                   "install-tool",
@@ -17247,9 +17347,22 @@
                             "properties": {
                               "action": {
                                 "enum": [
+                                  "create-plan",
                                   "regenerate-plan",
                                   "rebind-plan",
                                   "choose-output",
+                                  "choose-distinct-file",
+                                  "choose-empty-directory",
+                                  "choose-batch-root",
+                                  "replace-regular-file",
+                                  "resolve-run-blocker",
+                                  "run-production",
+                                  "complete-production",
+                                  "prepare-review",
+                                  "regenerate-evidence",
+                                  "repair-review",
+                                  "repair-attachment",
+                                  "resolve-rejected-review",
                                   "verify-output",
                                   "resume-batch",
                                   "install-tool",
@@ -18414,6 +18527,13 @@
                       }
                     ]
                   },
+                  "intent": {
+                    "enum": [
+                      "preview",
+                      "publish",
+                      "evidence"
+                    ]
+                  },
                   "outcome_kind": {
                     "enum": [
                       "passed",
@@ -18464,9 +18584,22 @@
                                       "properties": {
                                         "action": {
                                           "enum": [
+                                            "create-plan",
                                             "regenerate-plan",
                                             "rebind-plan",
                                             "choose-output",
+                                            "choose-distinct-file",
+                                            "choose-empty-directory",
+                                            "choose-batch-root",
+                                            "replace-regular-file",
+                                            "resolve-run-blocker",
+                                            "run-production",
+                                            "complete-production",
+                                            "prepare-review",
+                                            "regenerate-evidence",
+                                            "repair-review",
+                                            "repair-attachment",
+                                            "resolve-rejected-review",
                                             "verify-output",
                                             "resume-batch",
                                             "install-tool",
@@ -18593,9 +18726,22 @@
                                 "properties": {
                                   "action": {
                                     "enum": [
+                                      "create-plan",
                                       "regenerate-plan",
                                       "rebind-plan",
                                       "choose-output",
+                                      "choose-distinct-file",
+                                      "choose-empty-directory",
+                                      "choose-batch-root",
+                                      "replace-regular-file",
+                                      "resolve-run-blocker",
+                                      "run-production",
+                                      "complete-production",
+                                      "prepare-review",
+                                      "regenerate-evidence",
+                                      "repair-review",
+                                      "repair-attachment",
+                                      "resolve-rejected-review",
                                       "verify-output",
                                       "resume-batch",
                                       "install-tool",
@@ -18696,6 +18842,9 @@
                   "publication": {
                     "enum": [
                       "published",
+                      "not-published",
+                      "durability-unconfirmed",
+                      "committed-secondary-failure",
                       "sealed-candidate",
                       "preview",
                       "refused"
@@ -18774,7 +18923,7 @@
                   },
                   "schema_version": {
                     "enum": [
-                      3
+                      4
                     ]
                   },
                   "source_name": {
@@ -18878,6 +19027,7 @@
                 "required": [
                   "outcomes",
                   "schema_version",
+                  "intent",
                   "publication",
                   "output_failure",
                   "violations",
@@ -18902,17 +19052,13 @@
         "required": [
           "name",
           "outcome",
-          "remediation"
+          "remediation",
+          "completion",
+          "gate"
         ],
         "type": "object"
       },
       "type": "array"
-    },
-    "status": {
-      "enum": [
-        "passed",
-        "failed"
-      ]
     },
     "tool_timeout": {
       "type": "number"
@@ -19054,7 +19200,7 @@
     "libraries",
     "schemas",
     "export_options",
-    "status"
+    "recorded_gate"
   ],
   "type": "object"
 }

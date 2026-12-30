@@ -16553,6 +16553,13 @@
         }
       ]
     },
+    "intent": {
+      "enum": [
+        "preview",
+        "publish",
+        "evidence"
+      ]
+    },
     "outcome_kind": {
       "enum": [
         "passed",
@@ -16603,9 +16610,22 @@
                         "properties": {
                           "action": {
                             "enum": [
+                              "create-plan",
                               "regenerate-plan",
                               "rebind-plan",
                               "choose-output",
+                              "choose-distinct-file",
+                              "choose-empty-directory",
+                              "choose-batch-root",
+                              "replace-regular-file",
+                              "resolve-run-blocker",
+                              "run-production",
+                              "complete-production",
+                              "prepare-review",
+                              "regenerate-evidence",
+                              "repair-review",
+                              "repair-attachment",
+                              "resolve-rejected-review",
                               "verify-output",
                               "resume-batch",
                               "install-tool",
@@ -16732,9 +16752,22 @@
                   "properties": {
                     "action": {
                       "enum": [
+                        "create-plan",
                         "regenerate-plan",
                         "rebind-plan",
                         "choose-output",
+                        "choose-distinct-file",
+                        "choose-empty-directory",
+                        "choose-batch-root",
+                        "replace-regular-file",
+                        "resolve-run-blocker",
+                        "run-production",
+                        "complete-production",
+                        "prepare-review",
+                        "regenerate-evidence",
+                        "repair-review",
+                        "repair-attachment",
+                        "resolve-rejected-review",
                         "verify-output",
                         "resume-batch",
                         "install-tool",
@@ -41065,6 +41098,9 @@
     "publication": {
       "enum": [
         "published",
+        "not-published",
+        "durability-unconfirmed",
+        "committed-secondary-failure",
         "sealed-candidate",
         "preview",
         "refused"
@@ -41143,7 +41179,7 @@
     },
     "schema_version": {
       "enum": [
-        3
+        4
       ]
     },
     "source_name": {
@@ -41247,6 +41283,7 @@
   "required": [
     "outcomes",
     "schema_version",
+    "intent",
     "publication",
     "output_failure",
     "violations",

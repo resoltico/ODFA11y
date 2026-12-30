@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from lxml import html
 
-from odfa11y import Plan, Profile, audit, run, verify_evidence
+from odfa11y.api import Plan, Profile, audit, run, verify_evidence
 from odfa11y.families.text import wording
 from tests.fixtures.documents import Variant, make_flat
 
@@ -161,7 +161,7 @@ def test_context_overflow_covers_each_rule_and_report_position(tmp_path: Path, l
         ][63:]
         (group,) = overflow
         assert group.key == f"context.remaining.LINK004.{positions[0]}.{positions[-1]}.{links - 63}"
-        assert f"positions {positions[0]} through {positions[-1]}" in group.text
+        assert f"positions run from {positions[0]} to {positions[-1]}" in group.text
         assert "every occurrence" in group.text
         assert group.id in verify_evidence(bundle).questions
         tree = html.parse(str(bundle / "REVIEW.html"))
@@ -173,6 +173,9 @@ def test_context_overflow_covers_each_rule_and_report_position(tmp_path: Path, l
         assert "Last map <img src=secret>" in wording
         assert "<path>/map.txt" in wording
         assert "/private/review-canary/" not in wording
-        assert not question.xpath(".//img | .//a | .//script")
+        assert not question.xpath(".//img | .//script")
+        assert question.xpath(".//a/@href") == [
+            f"#finding-audit-source.{position}.LINK004" for position in positions
+        ]
     else:
         assert overflow == []

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from pypdf import PdfWriter
 
-import odfa11y as api
+from odfa11y import api
 from odfa11y.errors import ToolFailure
 from odfa11y.native import libreoffice
 from odfa11y.native.process import ToolRun
@@ -67,8 +67,10 @@ def test_run_and_compare_attribute_bad_output_to_the_export(
     assert not (bundle / "source.pdf").exists()
     assert not (bundle / "remediated.pdf").exists()
     events = []
-    with pytest.raises(ToolFailure, match="contains no pages" if page_less else "unreadable PDF"):
-        api.compare(source, source, native_tools=_operations(), observer=events.append)
+    compared = api.compare(source, source, native_tools=_operations(), observer=events.append)
+    assert compared.failure is not None
+    assert ("contains no pages" if page_less else "unreadable PDF") in compared.failure.message
+    assert compared.report is None
     assert (events[-1].step, events[-1].state) == (Step.EXPORT_SOURCE, StepState.FAILED)
     assert all(event.step != Step.COMPARE_FIDELITY for event in events)
 

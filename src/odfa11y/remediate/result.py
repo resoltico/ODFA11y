@@ -74,6 +74,9 @@ class DecisionPrediction:
 
 class PublicationState(StrEnum):
     PUBLISHED = "published"
+    NOT_PUBLISHED = "not-published"
+    DURABILITY_UNCONFIRMED = "durability-unconfirmed"
+    COMMITTED_SECONDARY_FAILURE = "committed-secondary-failure"
     SEALED_CANDIDATE = "sealed-candidate"
     PREVIEW = "preview"
     REFUSED = "refused"
@@ -82,6 +85,13 @@ class PublicationState(StrEnum):
     def meaning(self) -> str:
         return {
             self.PUBLISHED: "The verified candidate was written to the selected output.",
+            self.NOT_PUBLISHED: "The guarded edits were available, but output was not committed.",
+            self.DURABILITY_UNCONFIRMED: (
+                "The candidate was committed, but its durability could not be confirmed."
+            ),
+            self.COMMITTED_SECONDARY_FAILURE: (
+                "The candidate was committed before a secondary failure."
+            ),
             self.SEALED_CANDIDATE: "The verified candidate was included in sealed run evidence.",
             self.PREVIEW: "The verified candidate is a preview and was not published.",
             self.REFUSED: "A required guard refused the candidate before publication.",
@@ -90,13 +100,14 @@ class PublicationState(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class RemediationResult:
-    """The outcome of a remediation run; ``destination`` is None for a dry run."""
+    """The observed edits, guards and publication for this remediation request."""
 
     _source: Path
     _destination: Path | None
     outcomes: tuple[Outcome, ...]
     _schema: SchemaTransition
-    schema_version: Literal[3] = field(default=3, init=False)
+    schema_version: Literal[4] = field(default=4, init=False)
+    intent: Literal["preview", "publish", "evidence"] = "preview"
     publication: PublicationState = PublicationState.REFUSED
     output_failure: Failure | None = None
     violations: tuple[Violation, ...] = ()
@@ -120,11 +131,11 @@ class RemediationResult:
 
     @property
     def published(self) -> bool:
-        return self.publication is PublicationState.PUBLISHED
-
-    @property
-    def dry_run(self) -> bool:
-        return self.publication is PublicationState.PREVIEW
+        return self.publication in {
+            PublicationState.PUBLISHED,
+            PublicationState.DURABILITY_UNCONFIRMED,
+            PublicationState.COMMITTED_SECONDARY_FAILURE,
+        }
 
     @JsonProperty
     def changed(self) -> bool:

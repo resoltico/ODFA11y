@@ -2,27 +2,39 @@
 """Compare original ODF/PDF documents through temporary native renders when needed."""
 
 import os
+import shutil
 import stat
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
-from odfa11y.application.io_errors import translate_io
+from odfa11y.application.io_errors import OutputReceipt, observe_publication, translate_io
 from odfa11y.application.native import NativeTools
+from odfa11y.application.report_output import ArtifactRepresentation, SarifRequest, represent_sarif
 from odfa11y.application.tools import Tools
 from odfa11y.audit.export import acquire_export, native_export_settings
 from odfa11y.capture import capture_source
 from odfa11y.contracts import JsonObject, JsonProperty, record_dict
-from odfa11y.errors import InvalidOption, PackageError
+from odfa11y.errors import (
+    Failure,
+    InvalidOption,
+    IoFailure,
+    OdfA11yError,
+    PackageError,
+    Remedy,
+    RemedyAction,
+)
 from odfa11y.odf import OdfDocument
 from odfa11y.pdf.fidelity import compare_pdfs
 from odfa11y.plans import Pagination, Plan
 from odfa11y.progress import ProgressObserver, Step, step
+from odfa11y.publish import publish_directory, require_empty_directory, staging_sibling
 from odfa11y.remediate.catalogue import load_plan
-from odfa11y.report import Report, SarifOptions, outcome_kind
-from odfa11y.report.sarif import SarifSources, sarif_log
-from odfa11y.status import OutcomeKind
+from odfa11y.report import Report, outcome_kind
+from odfa11y.report.command import local_failure
+from odfa11y.report.sarif import SarifSources, preflight_sarif
+from odfa11y.status import OutcomeKind, combine_statuses
 lazy from odfa11y.plans import FidelityPolicy
 
 PDF_MAGIC = b"%PDF"
@@ -116,27 +128,93 @@ def compare_documents(
 class ComparisonResult:
     """A fidelity report under an explicit acceptance policy."""
 
-    schema_version: Literal[2] = field(default=2, init=False)
+    schema_version: Literal[3] = field(default=3, init=False)
 
-    report: Report
+    report: Report | None
     strict: bool = False
-    _sarif_sources: SarifSources | None = None
+    representation: ArtifactRepresentation | None = None
+    difference_output: OutputReceipt | None = None
+    secondary_failure: Failure | None = None
+    _error: OdfA11yError | None = None
+
+    @JsonProperty
+    def failure(self) -> Failure | None:
+        """Return the cause of an incomplete comparison."""
+        observed = self.diagnostic
+        return local_failure(observed) if observed is not None else None
+
+    @property
+    def diagnostic(self) -> Failure | None:
+        """Return bounded native diagnostic data for explicit local display."""
+        return self._error.as_record() if self._error is not None else None
+
+    @JsonProperty
+    def inspection_outcome(self) -> OutcomeKind:
+        """Report execution or findings independently of publication."""
+        if self._error is not None:
+            return self._error.outcome_kind
+        return (
+            outcome_kind([self.report], strict=self.strict) if self.report else OutcomeKind.PASSED
+        )
+
+    @property
+    def inspection_description(self) -> str:
+        """Describe comparison acceptance or failure."""
+        return {
+            OutcomeKind.PASSED: "Fidelity comparison accepted.",
+            OutcomeKind.STRICT_WARNINGS: "Strict fidelity comparison found warnings.",
+            OutcomeKind.ERRORS: "Fidelity comparison found errors.",
+            OutcomeKind.EXECUTION_FAILURE: "Fidelity comparison could not complete.",
+            OutcomeKind.USAGE_ERROR: "Fidelity comparison was refused.",
+        }[self.inspection_outcome]
 
     @JsonProperty
     def outcome_kind(self) -> OutcomeKind:
-        """Return the comparison's effective acceptance status."""
-        return outcome_kind([self.report], strict=self.strict)
+        """Combine inspection and requested difference or SARIF output phases."""
+        phases = (self.representation, self.difference_output, self.secondary_failure)
+        return combine_statuses((
+            self.inspection_outcome,
+            *(phase.outcome_kind for phase in phases if phase is not None),
+        ))
 
-    def as_sarif(self) -> JsonObject:
-        """Render fidelity findings against their original input identities."""
-        if self._sarif_sources is None:
-            message = "Select SARIF source identities when invoking compare."
-            raise InvalidOption(message)
-        return sarif_log((self.report,), sources=self._sarif_sources)
+    @JsonProperty
+    def next_action(self) -> Remedy | None:
+        """Return only actions allowed by the actual operation."""
+        failures = (
+            self.representation.output.failure
+            if self.representation is not None and self.representation.output is not None
+            else None,
+            self.difference_output.failure if self.difference_output is not None else None,
+            self.secondary_failure,
+            self.failure,
+        )
+        return next(
+            (failure.remedy for failure in failures if failure is not None and failure.remedy), None
+        )
 
     def as_dict(self) -> JsonObject:
         """Serialize the use case's result contract."""
         return record_dict(self)
+
+
+def _check_difference_directory(destination: Path, inputs: tuple[Path, ...]) -> None:
+    if any(path.resolve().is_relative_to(destination.resolve()) for path in inputs):
+        message = "A difference directory must not contain a comparison input."
+        raise InvalidOption(message)
+    require_empty_directory(destination)
+
+
+def _publish_differences(staged: Path, destination: Path, inputs: tuple[Path, ...]) -> None:
+    _check_difference_directory(destination, inputs)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    sibling = staging_sibling(destination)
+    try:
+        shutil.copytree(staged, sibling)
+        _check_difference_directory(destination, inputs)
+        publish_directory(sibling, destination)
+    finally:
+        if sibling.exists():
+            shutil.rmtree(sibling)
 
 
 @translate_io
@@ -148,28 +226,87 @@ def compare(
     plan: Plan | str | Path | None = None,
     diff_dir: str | Path | None = None,
     strict: bool = False,
-    sarif: SarifOptions | None = None,
+    sarif: SarifRequest | None = None,
     observer: ProgressObserver | None = None,
     native_tools: NativeTools | None = None,
 ) -> ComparisonResult:
-    """Compare original ODF/PDF inputs under the selected fidelity policy."""
-    approved = sarif.preflight((candidate, source)) if sarif is not None else None
-    policy = (
-        (plan if isinstance(plan, Plan) else load_plan(plan)).fidelity
-        if plan is not None
-        else Pagination.SAME()
+    """Compare captured inputs and publish complete requested outputs independently."""
+    source, candidate = Path(source), Path(candidate)
+    inputs = (
+        (candidate, source, Path(plan)) if isinstance(plan, str | Path) else (candidate, source)
     )
-    return ComparisonResult(
-        compare_documents(
-            source,
-            candidate,
-            policy,
-            diff_dir,
-            tools or Tools(),
-            on_progress=observer,
-            native_tools=native_tools,
-            approved=approved,
-        ),
-        strict,
-        _sarif_sources=approved,
+    destination = Path(diff_dir) if diff_dir is not None else None
+    if destination is not None:
+        _check_difference_directory(destination, inputs)
+    if sarif is not None and sarif.output is not None:
+        sarif.output.check(inputs, excluded_directory=destination)
+    approved = None
+    result = None
+    try:
+        if sarif is not None:
+            approved = preflight_sarif((candidate, source), sarif.source_root)
+        policy = (
+            (plan if isinstance(plan, Plan) else load_plan(plan)).fidelity
+            if plan is not None
+            else Pagination.SAME()
+        )
+        with tempfile.TemporaryDirectory(prefix="odfa11y-differences-") as work:
+            differences = Path(work) / "differences" if destination is not None else None
+            report = compare_documents(
+                source,
+                candidate,
+                policy,
+                differences,
+                tools,
+                on_progress=observer,
+                native_tools=native_tools,
+                approved=approved,
+            )
+            receipt = (
+                observe_publication(
+                    destination,
+                    "inode/directory",
+                    lambda: _publish_differences(differences, destination, inputs),
+                )
+                if destination is not None and differences is not None and differences.is_dir()
+                else None
+            )
+            result = ComparisonResult(report, strict, difference_output=receipt)
+    except (OdfA11yError, OSError, KeyboardInterrupt) as exc:
+        if result is None:
+            if isinstance(exc, KeyboardInterrupt):
+                raise
+            error = IoFailure.from_oserror(exc) if isinstance(exc, OSError) else exc
+            result = ComparisonResult(None, strict, _error=error)
+        else:
+            result = replace(result, secondary_failure=_comparison_cleanup_failure(result, exc))
+    if sarif is None:
+        return result
+    representation = represent_sarif(
+        sarif,
+        (result.report,) if result.report is not None else (),
+        approved,
+        inputs,
+        result.inspection_outcome,
+        inspection_failure=result._error,
+        excluded_directory=destination,
+    )
+    return replace(result, representation=representation)
+
+
+def _comparison_cleanup_failure(result: ComparisonResult, error: BaseException) -> Failure:
+    published = result.difference_output is not None and result.difference_output.published
+    remedy = Remedy(RemedyAction.VERIFY_OUTPUT) if published else None
+    if isinstance(error, KeyboardInterrupt):
+        return Failure(
+            "comparison-cleanup-interrupted",
+            "The command was interrupted while cleaning up the comparison.",
+            OutcomeKind.EXECUTION_FAILURE,
+            remedy,
+        )
+    return Failure(
+        "comparison-cleanup-failed",
+        "Private comparison staging could not be cleaned up.",
+        OutcomeKind.EXECUTION_FAILURE,
+        remedy,
     )

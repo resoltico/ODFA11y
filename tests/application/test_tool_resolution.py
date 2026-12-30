@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from odfa11y import Plan, batch, run
+from odfa11y.api import Plan, batch, run
 from odfa11y.application.tools import Tools
 from odfa11y.errors import RemedyAction, ToolUnavailable
 from odfa11y.native.process import identify

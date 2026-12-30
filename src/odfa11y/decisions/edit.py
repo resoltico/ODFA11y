@@ -18,6 +18,14 @@ class Status(StrEnum):
     FAILED = "failed"
 
     @property
+    def label(self) -> str:
+        return {
+            self.APPLIED: "Applied",
+            self.UNCHANGED: "Unchanged",
+            self.FAILED: "Failed",
+        }[self]
+
+    @property
     def meaning(self) -> str:
         """Return the core-owned meaning of this value."""
         return {

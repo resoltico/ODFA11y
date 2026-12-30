@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from odfa11y import verify_evidence
+from odfa11y.api import verify_evidence
 from odfa11y.cli import main
 from tests.fixtures.plans import plan_header
 from tests.fixtures.schema import cli_payload
@@ -44,7 +44,6 @@ def test_real_cli_native_launcher_selection(
         str(tmp_path / "bundle"),
         "--profile",
         "production",
-        "--quiet",
     ]
     directory = _select_launchers(tmp_path, cwd, selection, args, monkeypatch)
     for name, executable in binaries.items():

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from odfa11y.application import batch, run
+from odfa11y.api import batch, run
 from odfa11y.application.native import NativeTools
 from odfa11y.families import probes
 from tests.batch.test_batch import write_batch_file

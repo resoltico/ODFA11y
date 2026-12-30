@@ -118,7 +118,7 @@ def test_dry_run_reports_outcomes_and_writes_nothing(tmp_path: Path) -> None:
     source = make_minimal_odt(tmp_path / "source.odt")
     destination = tmp_path / "out.odt"
     result = apply_answers(source, destination, [metadata_input(title="Dry")], dry_run=True)
-    assert result.dry_run
+    assert result.intent == "preview"
     assert result.destination is None
     assert result.changed
     assert not destination.exists()

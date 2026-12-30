@@ -147,3 +147,11 @@ class Redactor:
         if isinstance(value, (list, tuple)):
             return [self._walk(item) for item in value]
         return value
+
+
+def redacted_diagnostic(value: str) -> str:
+    """Reduce untrusted diagnostic paths and user-info to safe text."""
+    message = re.sub(
+        r"([a-z][a-z0-9+.-]*://)[^/\s]*@", r"\1<credentials>@", value, flags=re.IGNORECASE
+    )
+    return Redactor(()).text(message)

@@ -298,7 +298,7 @@ def _native_command(
     try:
         if mode == "standalone":
             sys.exit(main(["export", source, output, "--soffice", tool]))
-        sys.exit(main(["batch", source, "--output-dir", output, "--soffice", tool]))
+        sys.exit(main(["batch", "run", source, "--output-dir", output, "--soffice", tool]))
     finally:
         patch.undo()
 

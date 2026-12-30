@@ -95,7 +95,16 @@ def _resume_native_batch(source: Path, output: Path, tool: str) -> None:
     first = output / "first"
     manifest = (first / "manifest.json").read_bytes()
     assert (
-        main(["batch", str(source), "--output-dir", str(output), "--soffice", tool, "--resume"])
+        main([
+            "batch",
+            "run",
+            str(source),
+            "--output-dir",
+            str(output),
+            "--soffice",
+            tool,
+            "--resume",
+        ])
         == 0
     )
     assert check_bundle(first) == check_bundle(output / "second") == []

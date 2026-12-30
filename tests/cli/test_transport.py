@@ -1,16 +1,21 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Exercise transport selection, literal operands and exact stdout from real processes."""
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from jsonschema import ValidationError
 from wcwidth import wcswidth
 
-from odfa11y.cli import main
+from odfa11y.api import OutputReceipt
+from odfa11y.cli import main, transport
 from tests.fixtures.schema import assert_cli_schema
 from tests.fixtures.writer import make_minimal_odt
 
@@ -70,7 +75,8 @@ def test_literal_selector_named_hyphen_and_raw_output(tmp_path, monkeypatch, cap
 
     assert main(["--json", "plan", "create", "--output", "./-", "--", "--json"]) == 0
     captured = capsys.readouterr()
-    assert assert_cli_schema(captured.out)["payload"]["output"]["state"] == "published"
+    named = assert_cli_schema(captured.out)["payload"]["representation"]["output"]
+    assert named["state"] == "published"
     assert tomllib.loads(Path("-").read_text(encoding="utf-8"))["plan"]["schema_version"] == 2
 
 
@@ -172,3 +178,190 @@ def test_option_like_path_after_leaf_terminator_reaches_audit(
     payload = assert_cli_schema(captured.out)["payload"]
     assert payload["inputs"][0]["source_name"] == "--bad-option"
     assert not captured.err
+
+
+@pytest.mark.parametrize("phase", ["projection", "encode"])
+def test_failed_machine_encoding_after_commit_delivers_one_minimal_frame(
+    phase, monkeypatch, tmp_path, capsys
+) -> None:
+    def fail(*_args, **_kwargs):
+        message = "Synthetic private implementation detail"
+        raise ValueError(message)
+
+    if phase == "projection":
+        monkeypatch.setattr(OutputReceipt, "as_dict", fail)
+    else:
+        monkeypatch.setattr(transport, "_encode", fail)
+    output = tmp_path / "first-run.fodt"
+    assert main(["--json", "example", "copy", str(output)]) == 3
+    assert output.read_bytes().startswith(b"<?xml")
+    observed = capsys.readouterr()
+    assert not observed.err
+    assert assert_cli_schema(observed.out) == {
+        "schema_version": 2,
+        "kind": "internal-failure",
+        "command": "example copy",
+        "outcome_kind": "execution-failure",
+        "primary_output": "committed",
+    }
+
+
+@pytest.mark.parametrize("fault", ["short", "interrupt", "flush"])
+def test_interrupted_or_partial_machine_delivery_makes_no_second_write(
+    fault, monkeypatch, capsys
+) -> None:
+    writes = []
+
+    class BrokenOutput:
+        def write(self, data: bytes) -> int:
+            if len(writes):
+                pytest.fail("A machine frame was attempted twice.")
+            writes.append(data)
+            if fault == "interrupt":
+                raise KeyboardInterrupt
+            return len(data) - 1 if fault == "short" else len(data)
+
+        def flush(self) -> None:
+            message = "Synthetic stream close"
+            raise OSError(message)
+
+    with monkeypatch.context() as environment:
+        environment.setattr(sys, "stdout", SimpleNamespace(buffer=BrokenOutput()))
+        assert main(["--json", "--version"]) == 3
+    assert len(writes) == 1
+    assert json.loads(writes[0])["kind"] == "version"
+    assert not capsys.readouterr().err
+
+
+LEAVES = (
+    "audit",
+    "compare",
+    "doctor",
+    "run",
+    "export",
+    "explain",
+    "config show",
+    "example copy",
+    "batch run",
+    "batch preview",
+    "batch generate-plans",
+    "remediate preview",
+    "remediate publish",
+    "plan create",
+    "plan diff",
+    "plan check",
+    "plan format",
+    "evidence verify",
+    "evidence prepare-review",
+    "evidence finalize-review",
+    "evidence prepare-attachment",
+)
+
+
+def test_machine_help_leaves_and_reference_exist(capsys) -> None:
+    schema_path = Path(__file__).parents[2] / "src/odfa11y/schemas/cli.schema.json"
+    schema = json.loads(schema_path.read_bytes())
+    for name in LEAVES:
+        path = name.split()
+        assert main(["--json", "--", *path, "--help"]) == 0
+        captured = capsys.readouterr()
+        descriptor = assert_cli_schema(captured.out)["descriptor"]
+        assert not captured.err
+        assert descriptor["path"] == path
+        assert descriptor["commands"] == []
+        reference = f"result-{name.replace(' ', '-')}"
+        assert descriptor["result_schema"] == f"urn:odfa11y:schema:cli#/$defs/{reference}"
+        assert reference in schema["$defs"]
+    assert len(schema["$defs"]) == len(LEAVES)
+
+
+def test_machine_help_describes_operand_arity_and_restricted_modes(capsys) -> None:
+    assert main(["--json", "evidence", "finalize-review", "--help"]) == 0
+    descriptor = assert_cli_schema(capsys.readouterr().out)["descriptor"]
+    operands = [arg for arg in descriptor["arguments"] if not arg["flags"]]
+    assert [(arg["id"], arg["arity"], arg["required"]) for arg in operands] == [
+        ("directory", 1, True),
+        ("draft", 1, True),
+    ]
+    assert descriptor["outputs"] == ["text", "json"]
+    assert main(["--json", "audit", "--help"]) == 0
+    descriptor = assert_cli_schema(capsys.readouterr().out)["descriptor"]
+    assert descriptor["outputs"] == ["text", "json", "raw-sarif"]
+    by_id = {argument["id"]: argument for argument in descriptor["arguments"]}
+    assert by_id["sources"]["arity"] == "+"
+    assert by_id["pdf_target"]["choices"] == ["ua1", "ua2", "wt1a", "wt1r"]
+
+
+def test_config_help_exposes_inherited_defaults_without_turning_them_into_flags(capsys) -> None:
+    assert main(["--json", "config", "show", "--help"]) == 0
+    help_result = assert_cli_schema(capsys.readouterr().out)
+    args = {item["id"]: item for item in help_result["descriptor"]["arguments"]}
+    assert args["profile"]["default"] == "pdf"
+    assert args["timeout"]["default"] == 120
+    assert "quiet" not in args
+    assert main(["--json", "config", "show", "--profile", "source"]) == 0
+    settings = assert_cli_schema(capsys.readouterr().out)["payload"]
+    assert settings["origins"]["timeout"] == "default"
+    assert not settings["applicability"]["timeout"]["active"]
+
+
+@pytest.mark.parametrize(
+    ("words", "choice"),
+    [
+        (["--", "au"], "audit"),
+        (["--json", "--", "batch", "pr"], "preview"),
+        (["--", "batch", "run", "--res"], "--resume"),
+        (["--", "audit", "--", "--det"], ""),
+        (["audit", "--source-root", "--det"], ""),
+    ],
+)
+def test_bash_completion_understands_root_and_leaf_terminators(words, choice) -> None:
+    if (bash := shutil.which("bash")) is None:
+        pytest.skip("Bash is unavailable on this host")
+    completion = Path(__file__).parents[2] / "docs/odfa11y.bash"
+    script = """
+        source "$1"
+        shift
+        COMP_WORDS=(odfa11y "$@")
+        COMP_CWORD=$(("${#COMP_WORDS[@]}" - 1))
+        _odfa11y_complete
+        printf '%s\n' "${COMPREPLY[@]}"
+    """
+    result = subprocess.run(  # noqa: S603 Fixed local Bash script and synthetic operands.
+        [bash, "--noprofile", "--norc", "-c", script, "_", str(completion), *words],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == choice
+    assert not result.stderr
+
+
+def test_machine_result_rejects_retired_envelope_and_a_redundant_outcome(tmp_path, capsys) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt", title="")
+    assert main(["--json", "audit", str(source)]) == 2
+    result = assert_cli_schema(capsys.readouterr().out)
+    assert result["outcome_kind"] == "errors"
+    assert result["payload"]["inspection_outcome"] == "errors"
+    with pytest.raises(ValidationError):
+        assert_cli_schema(json.dumps({**result, "schema_version": 1}) + "\n")
+    result["payload"]["outcome_kind"] = "passed"
+    with pytest.raises(ValidationError):
+        assert_cli_schema(json.dumps(result) + "\n")
+
+
+def test_named_plan_reports_distinct_target_before_opening_missing_source(tmp_path, capsys) -> None:
+    source = tmp_path / "missing.fodt"
+    output = tmp_path / "occupied.toml"
+    before = b"existing output"
+    output.write_bytes(before)
+    assert main(["--json", "plan", "create", str(source), "--output", str(output)]) == 4
+    first = assert_cli_schema(capsys.readouterr().out)
+    assert first["failure"]["code"] == "output-occupied"
+    assert first["failure"]["remedy"]["action"] == "replace-regular-file"
+    assert output.read_bytes() == before
+
+    assert main(["--json", "plan", "format", str(output), "--output", str(output)]) == 4
+    collision = assert_cli_schema(capsys.readouterr().out)
+    assert collision["failure"]["remedy"]["action"] == "choose-distinct-file"
+    assert output.read_bytes() == before

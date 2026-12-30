@@ -7,7 +7,7 @@ lazy from pathlib import Path
 
 import pytest
 
-from odfa11y import audit
+from odfa11y.api import audit
 from odfa11y.application.doctor import DoctorResult, Toolchain
 from odfa11y.application.tools import Tools
 from odfa11y.errors import ToolFailure

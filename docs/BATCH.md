@@ -14,13 +14,13 @@ plan = "plans/report.toml"
 ```
 
 ```sh
-odfa11y batch batch.toml --output-dir batch-evidence --profile pdf
+odfa11y batch run batch.toml --output-dir batch-evidence --profile pdf
 ```
 
 The nonempty list requires `id`, `source` and `plan` in each item. IDs are unique
 ignoring case, 1–64 ASCII letters/digits/underscores/hyphens and start with a letter/digit.
 Windows device names and unsafe/absolute paths refuse on every platform. See the generated
-[batch command](CLI.md#batch).
+[batch run command](CLI.md#batch-run).
 
 The output root must not exist, even empty or linked. Linked ancestors and inputs inside
 the proposed output refuse before creation. Repeated read-only sources and hard-linked
@@ -43,7 +43,7 @@ published, the active result includes the summary failure. The durable journal i
 authoritative after forced termination.
 
 Progress events carry each item ID and fixed inner steps. Progress is interactive text
-stderr only. The `--json` result envelope carries `BatchRecord.as_dict()` as its payload. Verify
+stderr only. The `--json` envelope carries the batch result and owns the effective outcome. Verify
 existing item bundles with `odfa11y evidence verify batch-evidence/report`, then perform their human reviews.
 
 Required native tools and identities resolve once for the selected batch options.
@@ -58,18 +58,18 @@ Set `schema_version = 2` and `contract = "serial-journal-1"` before the document
 Each entry may specify `options = { warning_policy = "strict", timeout = 30 }`.
 Those are the only per-item overrides.
 
-`odfa11y batch manifest.toml --output-dir plans --generate-plans` creates fresh source-bound
+`odfa11y batch generate-plans manifest.toml --output-dir plans` creates fresh source-bound
 question files under their item IDs. It does not apply answers or require an existing plan file
 for each entry.
 
-Use `odfa11y --json batch manifest.toml --dry-run` to check each plan against its
+Use `odfa11y --json batch preview manifest.toml` to check each plan against its
 source and show explicit answer deltas from an empty answer set. Use the separate
-`remediate --dry-run` command to predict guarded edits. Batch answer previews do not
+`remediate preview` command to predict guarded edits. Batch answer previews do not
 write evidence directories or call native tools. Plan generation also runs without native tools.
 
-Use either `--dry-run` or `--generate-plans` for these operations. Workflow settings,
-native-tool options, budgets, `--quiet` and `--resume` apply to execution only. Preview
-accepts no output directory. Plan generation requires a new `--output-dir`.
+Execution owns workflow settings, native-tool options, budgets and `--resume`.
+Preview has no output directory. Plan generation requires a new `--output-dir`.
+Use `--quiet` on human execution output to suppress interactive updates.
 
 For execution, use a fresh output directory. Resume with `--resume` and the same manifest,
 source and plan bytes, effective settings, tool launcher identities and invocation provenance.

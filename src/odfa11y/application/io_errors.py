@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Translate filesystem exceptions at application boundaries."""
+"""Guard named output and preserve commit facts across filesystem failures."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -18,6 +18,7 @@ from odfa11y.publish import (
     require_distinct,
     require_file_destination,
 )
+from odfa11y.report.command import local_failure
 from odfa11y.status import OutcomeKind
 
 
@@ -34,32 +35,33 @@ def translate_io[**P, R](operation: Callable[P, R]) -> Callable[P, R]:
     return invoke
 
 
-def check_report_destination(
-    path: Path | None,
-    inputs: tuple[Path, ...],
-    *,
-    replace: bool,
-    diff_dir: Path | None = None,
-) -> None:
-    """Check that the requested report destination cannot overwrite an input."""
-    if path is None:
-        if replace:
-            message = "Report replacement requires a named output."
+@dataclass(frozen=True, slots=True)
+class FileTarget:
+    """A named regular file with explicit permission for replacement."""
+
+    destination: Path
+    replace: bool = False
+
+    def __init__(self, destination: str | Path, replace: bool = False) -> None:
+        """Validate the request and normalize its path."""
+        if type(replace) is not bool:
+            message = "Select whether an existing regular file may be replaced."
             raise InvalidOption(message)
-        return
-    for source in inputs:
-        require_distinct(source, path)
-    if diff_dir is not None and path.resolve().is_relative_to(diff_dir.resolve()):
-        message = "A report output must be separate from the difference directory."
-        raise InvalidOption(message)
-    require_file_destination(path, replace=replace)
+        object.__setattr__(self, "destination", Path(destination))
+        object.__setattr__(self, "replace", replace)
 
-
-def write_report(path: Path, text: str, inputs: tuple[Path, ...], *, replace: bool = False) -> None:
-    """Atomically publish a finished report after rechecking input identity."""
-    check_report_destination(path, inputs, replace=replace)
-    payload = (text + "\n").encode("utf-8")
-    publish_bytes(path, payload, replace=replace)
+    def check(
+        self, inputs: tuple[Path, ...] = (), *, excluded_directory: Path | None = None
+    ) -> None:
+        """Check source identity and occupancy before work and just before publication."""
+        for source in inputs:
+            require_distinct(source, self.destination)
+        if excluded_directory is not None and self.destination.resolve().is_relative_to(
+            excluded_directory.resolve()
+        ):
+            message = "A report output must be separate from the difference directory."
+            raise InvalidOption(message)
+        require_file_destination(self.destination, replace=self.replace, allow_replacement=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +81,22 @@ class OutputReceipt:
         """Return the observed outcome of the output request."""
         return self.failure.outcome_kind if self.failure else OutcomeKind.PASSED
 
+    @property
+    def media_label(self) -> str:
+        """Name the delivered artifact independently of its MIME spelling."""
+        return {
+            "application/sarif+json": "SARIF report",
+            "application/toml": "Plan",
+            "application/json": "JSON record",
+            "application/vnd.oasis.opendocument.text-flat-xml": "OpenDocument text",
+            "inode/directory": "Difference images",
+        }.get(self.media_type, "Output")
+
+    @property
+    def published(self) -> bool:
+        """Whether the destination became visible before the operation returned."""
+        return self.state in {"published", "durability-unconfirmed", "committed-secondary-failure"}
+
     def as_dict(self) -> JsonObject:
         """Serialize the named output and its commit facts."""
         return record_dict(self)
@@ -91,25 +109,46 @@ def publish_output(
     *,
     replace: bool = False,
     private: bool = False,
+    recheck: Callable[[], None] | None = None,
 ) -> OutputReceipt:
     """Publish a bounded payload and retain the commit fact across later failures."""
+    return observe_publication(
+        destination,
+        media_type,
+        lambda: publish_bytes(
+            destination, payload, replace=replace, private=private, recheck=recheck
+        ),
+    )
+
+
+def observe_publication(
+    destination: Path, media_type: str, operation: Callable[[], object]
+) -> OutputReceipt:
+    """Derive a publication receipt across expected file or directory failures."""
     try:
-        publish_bytes(destination, payload, replace=replace, private=private)
+        operation()
     except PublicationSyncFailure as error:
         return OutputReceipt(
-            str(destination), media_type, "durability-unconfirmed", error.as_record()
+            str(destination), media_type, "durability-unconfirmed", local_failure(error.as_record())
         )
     except CommittedOutputFailure as error:
         return OutputReceipt(
-            str(destination), media_type, "committed-secondary-failure", error.as_record()
+            str(destination),
+            media_type,
+            "committed-secondary-failure",
+            local_failure(error.as_record()),
         )
     except PublicationInterruption:
         error = IoFailure("Output was committed before interruption. Verify it before retrying.")
         return OutputReceipt(
-            str(destination), media_type, "committed-secondary-failure", error.as_record()
+            str(destination),
+            media_type,
+            "committed-secondary-failure",
+            local_failure(error.as_record()),
         )
-    except OdfA11yError as error:
-        failure = error.as_record()
+    except (OdfA11yError, OSError) as exc:
+        error = IoFailure.from_oserror(exc) if isinstance(exc, OSError) else exc
+        failure = local_failure(error.as_record())
         state = "refused" if failure.outcome_kind == OutcomeKind.USAGE_ERROR else "failed"
         return OutputReceipt(str(destination), media_type, state, failure)
     return OutputReceipt(str(destination), media_type, "published")

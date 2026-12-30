@@ -55,9 +55,9 @@ jobs:
             --volume "$GITHUB_WORKSPACE:/source:ro" "$AUDIT_IMAGE")
           if ! protocol="$("${container[@]}" --json --version)" ||
              ! jq -es 'length == 1 and (.[0] | .kind == "version" and
-               .schema_version == 1 and .cli_contract == "odfa11y-cli/1" and
-               .capabilities.sarif == "sarif-stdout/1")' >/dev/null <<< "$protocol"; then
-            echo "ODFA11y CLI protocol mismatch. Pin this workflow to an image that advertises odfa11y-cli/1 and sarif-stdout/1." >&2
+               .schema_version == 2 and .cli_contract == "odfa11y-cli/2" and
+               .capabilities.sarif == "sarif-stdout/2")' >/dev/null <<< "$protocol"; then
+            echo "ODFA11y CLI protocol mismatch. Pin this workflow to an image that advertises odfa11y-cli/2 and sarif-stdout/2." >&2
             exit 4
           fi
 
@@ -74,9 +74,10 @@ jobs:
             json)
               # shellcheck disable=SC2016 # jq owns the bound variable.
               filter='length == 1 and (.[0] |
-                .schema_version == 1 and
+                .schema_version == 2 and
                 ((.kind == "result" and .command == "audit" and (.payload | type == "object")) or
-                 (.kind == "invocation-error" and .command == "audit" and (.failure | type == "object"))) and
+                 (.kind == "invocation-error" and .command == "audit" and (.failure | type == "object")) or
+                 (.kind == "internal-failure" and .command == "audit" and $code == 3)) and
                 .outcome_kind == (["passed", "strict-warnings", "errors", "execution-failure", "usage-error"][$code]))'
               ;;
             sarif)
@@ -84,10 +85,12 @@ jobs:
               filter='length == 1 and (.[0] | .version == "2.1.0" and
                 (.runs | type == "array" and length == 1) and
                 (.runs[0] | .tool.driver.name == "ODFA11y" and (.results | type == "array") and
-                  (if .invocations then
-                    (.results | length == 0) and (.invocations | length == 1) and
-                    (.invocations[0] | .executionSuccessful == false and .exitCode == $code and $code > 0)
-                   else $code >= 0 and $code <= 2 end)))'
+                  (.invocations | type == "array" and length == 1) and
+                  .invocations[0].exitCode == $code and
+                  (if .invocations[0].executionSuccessful == true then
+                    $code >= 0 and $code <= 2
+                   else .invocations[0].executionSuccessful == false and
+                    (.results | length == 0) and $code > 0 and $code <= 4 end)))'
               ;;
           esac
           if ! jq -es --argjson code "$audit_exit" "$filter" "$staged" >/dev/null; then

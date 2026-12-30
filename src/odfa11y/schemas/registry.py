@@ -4,20 +4,16 @@
 from dataclasses import dataclass
 from typing import Literal, get_args
 
-from odfa11y.application import (
-    AuditResult,
-    ComparisonResult,
-    ExportResult,
-    PlanCheck,
-    PlanDiff,
-    PlanResult,
-    VerificationResult,
-)
+from odfa11y.application.audit import AuditResult
 from odfa11y.application.batch import BatchPreview, BulkPlan
+from odfa11y.application.compare import ComparisonResult
 from odfa11y.application.detached import ReviewDraft
 from odfa11y.application.doctor import DoctorResult
+from odfa11y.application.export import ExportResult
 from odfa11y.application.io_errors import OutputReceipt
+from odfa11y.application.plan import FormattedPlan, PlanCheck, PlanDiff, PlanResult
 from odfa11y.application.settings import WorkflowSettings
+from odfa11y.application.verify_evidence import VerificationResult
 from odfa11y.batch.record import BatchRecord
 from odfa11y.contracts import JsonObject, mapping_contract, schema_for
 from odfa11y.contracts.types import computed_hints, record_hints, runtime_union, split
@@ -63,6 +59,7 @@ def registered_contracts() -> tuple[RecordContract, ...]:
         RecordContract("invocation-failure", InvocationFailure),
         RecordContract("plan", PlanResult),
         RecordContract("plan-check", PlanCheck),
+        RecordContract("plan-format", FormattedPlan),
         RecordContract("plan-diff", PlanDiff),
         RecordContract("remediation", RemediationResult),
         RecordContract("export", ExportResult),

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from odfa11y.application import run
+from odfa11y.api import run
 from odfa11y.application.tools import Tools
 from odfa11y.errors import (
     DocumentRefusal,

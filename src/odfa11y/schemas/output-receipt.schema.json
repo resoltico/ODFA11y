@@ -40,9 +40,22 @@
                   "properties": {
                     "action": {
                       "enum": [
+                        "create-plan",
                         "regenerate-plan",
                         "rebind-plan",
                         "choose-output",
+                        "choose-distinct-file",
+                        "choose-empty-directory",
+                        "choose-batch-root",
+                        "replace-regular-file",
+                        "resolve-run-blocker",
+                        "run-production",
+                        "complete-production",
+                        "prepare-review",
+                        "regenerate-evidence",
+                        "repair-review",
+                        "repair-attachment",
+                        "resolve-rejected-review",
                         "verify-output",
                         "resume-batch",
                         "install-tool",

@@ -7,7 +7,7 @@ from importlib.resources import files
 from pathlib import Path
 from threading import Barrier
 
-import odfa11y as api
+from odfa11y import api
 from odfa11y.odf import PackageStorage
 from tests.fixtures.plans import plan_header
 from tests.fixtures.writer import make_minimal_odt

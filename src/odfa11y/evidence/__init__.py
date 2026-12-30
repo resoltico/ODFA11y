@@ -5,6 +5,7 @@ from odfa11y.evidence.redact import Redactor
 lazy from odfa11y.evidence.bundle import (
     BinaryArtifact,
     BundleArtifact,
+    HtmlArtifact,
     JsonArtifact,
     TextArtifact,
     XmlArtifact,
@@ -16,6 +17,7 @@ lazy from odfa11y.evidence.manifest import check_bundle
 __all__ = [
     "BinaryArtifact",
     "BundleArtifact",
+    "HtmlArtifact",
     "JsonArtifact",
     "Redactor",
     "TextArtifact",

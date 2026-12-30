@@ -24,13 +24,14 @@ def check_source(root: Path) -> Path:
     """Check scope, public declarations and statically visible presentation imports."""
     config = tomllib.loads((root / "tach.toml").read_text(encoding="utf-8"))
     facade = _check_minimum_policy(config)
+    package_name, _, _ = facade.rpartition(".")
     owners = _owners(config["modules"])
-    presentation = _check_presentation_policy(config["modules"], facade)
-    _check_review_sheet_policy(config["modules"], facade)
+    presentation = _check_presentation_policy(config["modules"], package_name)
+    _check_review_sheet_policy(config["modules"], package_name)
     source_root = root / config["source_roots"][0]
-    package = source_root / facade
-    exports = _check_interfaces(source_root, config, facade)
-    for path, owner in _checked_sources(source_root, package, owners, facade):
+    package = source_root / package_name
+    exports = _check_interfaces(source_root, config, facade, package_name)
+    for path, owner in _checked_sources(source_root, package, owners, package_name):
         if owner in presentation:
             module = ".".join(path.parent.relative_to(source_root).parts)
             _check_presentation(path, module, facade, exports)
@@ -76,8 +77,8 @@ def _check_minimum_policy(config: dict) -> str:
         raise BoundaryError(message)
     layers = {item["path"]: item["layer"] for item in config["modules"]}
     facades = [name for name, layer in layers.items() if layer == "facade"]
-    if len(facades) != 1 or "." in facades[0]:
-        message = "Only the package root may own the closed facade."
+    if len(facades) != 1 or facades[0].split(".")[1:] != ["api"]:
+        message = "Only the explicit package API may own the closed facade."
         raise BoundaryError(message)
     external = config.get("external", {})
     if external.get("exclude") or external.get("rename"):
@@ -86,10 +87,13 @@ def _check_minimum_policy(config: dict) -> str:
     return facades[0]
 
 
-def _check_presentation_policy(modules: list[dict], facade: str) -> set[str]:
-    cli = f"{facade}.cli"
-    roles = {cli: ([facade], ["wcwidth"]), f"{facade}.__main__": ([cli], [])}
+def _check_presentation_policy(modules: list[dict], package: str) -> set[str]:
+    cli = f"{package}.cli"
+    roles = {cli: ([f"{package}.api"], ["wcwidth"]), f"{package}.__main__": ([cli], [])}
     declared = {item["path"]: item for item in modules}
+    if declared.get(package, {}).get("depends_on") != [f"{package}.version"]:
+        message = "The package initializer may depend only on package metadata."
+        raise BoundaryError(message)
     if {name for name, item in declared.items() if item["layer"] == "presentation"} != roles.keys():
         message = "Presentation must consist of the CLI package and the standalone entry point."
         raise BoundaryError(message)
@@ -140,7 +144,7 @@ def _check_review_sheet_policy(modules: list[dict], facade: str) -> None:
 
 
 def _checked_sources(
-    source_root: Path, package: Path, owners: set[str], facade: str
+    source_root: Path, package: Path, owners: set[str], package_name: str
 ) -> Iterator[tuple[Path, str]]:
     for path in sorted(source_root.rglob("*")):
         relative = path.relative_to(source_root)
@@ -163,8 +167,10 @@ def _checked_sources(
             (name for i in range(len(parts), 0, -1) if (name := ".".join(parts[:i])) in owners),
             None,
         )
-        if owner is None or (owner == facade and path != package / "__init__.py"):
-            message = f"Production source {relative} requires an owner outside the root facade."
+        if owner is None or (owner == package_name and path != package / "__init__.py"):
+            message = (
+                f"Production source {relative} requires an owner outside the package initializer."
+            )
             raise BoundaryError(message)
         _check_suppressions(path, relative)
         yield path, owner
@@ -201,7 +207,7 @@ def _declared_exports(path: Path) -> set[str]:
     return set(names)
 
 
-def _check_interfaces(source_root: Path, config: dict, facade: str) -> set[str]:
+def _check_interfaces(source_root: Path, config: dict, facade: str, package: str) -> set[str]:
     interfaces = {}
     for entry in config["interfaces"]:
         [pattern] = entry["from"]
@@ -220,7 +226,7 @@ def _check_interfaces(source_root: Path, config: dict, facade: str) -> set[str]:
             message = f"Tach interface for {owner} differs from its __all__."
             raise BoundaryError(message)
         interfaces[owner] = exports
-    expected = {facade, f"{facade}.plans", f"{facade}.evidence.review_sheet"} | {
+    expected = {facade, f"{package}.plans", f"{package}.evidence.review_sheet"} | {
         item["path"]
         for item in config["modules"]
         if item["layer"] == "families"
@@ -255,23 +261,17 @@ def _checked_imports(
     watched = {}
     local_names = []
     top_level = set(tree.body)
+
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for name in node.names:
-                root = name.name.partition(".")[0]
-                local = name.asname or root
-                local_names.append(local)
-                owner = name.name if name.asname else root
-                if owner in {facade, "importlib", "builtins"}:
-                    if node not in top_level or local in watched:
-                        message = (
-                            f"{path}:{node.lineno} requires one module-level binding for {owner}."
-                        )
-                        raise BoundaryError(message)
-                    watched[local] = owner
-        elif isinstance(node, ast.ImportFrom):
-            _check_named_import(node, path, module, facade, exports)
-            local_names.extend(name.asname or name.name for name in node.names)
+        if not isinstance(node, ast.Import | ast.ImportFrom):
+            continue
+        for local, owner in _import_bindings(node, path, module, facade, exports):
+            local_names.append(local)
+            if owner in {facade, "importlib", "builtins"}:
+                if node not in top_level or local in watched:
+                    message = f"{path}:{node.lineno} requires one module-level binding for {owner}."
+                    raise BoundaryError(message)
+                watched[local] = owner
     if sum(owner == facade for owner in watched.values()) > 1 or any(
         local_names.count(name) != 1 for name in watched
     ):
@@ -280,9 +280,17 @@ def _checked_imports(
     return watched
 
 
-def _check_named_import(
-    node: ast.ImportFrom, path: Path, module: str, facade: str, exports: set[str]
-) -> None:
+def _import_bindings(
+    node: ast.Import | ast.ImportFrom, path: Path, module: str, facade: str, exports: set[str]
+) -> Iterator[tuple[str, str]]:
+    if isinstance(node, ast.Import):
+        for name in node.names:
+            if name.name == facade and name.asname is None:
+                message = f"{path}:{node.lineno} must bind the qualified facade explicitly."
+                raise BoundaryError(message)
+            root = name.name.partition(".")[0]
+            yield (name.asname, name.name) if name.asname else (root, root)
+        return
     owner = resolve_name("." * node.level + (node.module or ""), module)
     for name in node.names:
         if owner == facade and name.name not in exports:
@@ -291,6 +299,7 @@ def _check_named_import(
         if (owner, name.name) in DYNAMIC_IMPORTS:
             message = f"{path}:{node.lineno} imports a dynamic import entry point."
             raise BoundaryError(message)
+        yield name.asname or name.name, f"{owner}.{name.name}"
 
 
 def _check_binding_scope(

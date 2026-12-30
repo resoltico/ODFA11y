@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from odfa11y import Profile, Tools, run
+from odfa11y.api import Profile, Tools, run
 from odfa11y.cli import main
 from odfa11y.errors import ToolUnavailable
 from odfa11y.native.verapdf import find_verapdf
@@ -74,6 +74,7 @@ def test_cli_and_batch_keep_preparation_failure_status(tmp_path: Path, capsys) -
         main(
             [
                 "batch",
+                "run",
                 str(manifest),
                 "--output-dir",
                 str(tmp_path / "batch"),

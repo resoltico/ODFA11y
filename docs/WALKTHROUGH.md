@@ -53,8 +53,8 @@ Leave the unanswered marker in every other block. Unanswered blocks change nothi
 is not an accepted way to express a decorative role.
 
 ```sh
-uv run --no-sync odfa11y --json remediate "$odfa11y_work/report-source.odt" \
-  "$odfa11y_work/reviewed.odt" --plan "$odfa11y_work/reviewed.toml" --dry-run
+uv run --no-sync odfa11y --json remediate preview "$odfa11y_work/report-source.odt" \
+  --plan "$odfa11y_work/reviewed.toml"
 ```
 
 The preview publishes nothing. Changing only the first heading to level 2 leaves this finding:
@@ -71,8 +71,8 @@ source findings. The [plan reference](PLAN.md) explains bindings and unanswered/
 ## Publish the guarded candidate and retain evidence
 
 ```sh
-uv run --no-sync odfa11y --json remediate "$odfa11y_work/report-source.odt" \
-  "$odfa11y_work/reviewed.odt" --plan "$odfa11y_work/reviewed.toml"
+uv run --no-sync odfa11y --json remediate publish "$odfa11y_work/report-source.odt" \
+  --output "$odfa11y_work/reviewed.odt" --plan "$odfa11y_work/reviewed.toml"
 uv run --no-sync odfa11y --json run "$odfa11y_work/report-source.odt" \
   --plan "$odfa11y_work/reviewed.toml" --output-dir "$odfa11y_work/evidence-pdf" \
   --profile pdf
@@ -148,7 +148,7 @@ title = "Garden volunteer orientation"
 
 ```sh
 odfa11y plan check first-run.fodt reviewed.toml
-odfa11y remediate first-run.fodt reviewed.fodt --plan reviewed.toml --dry-run
+odfa11y remediate preview first-run.fodt --plan reviewed.toml
 odfa11y run first-run.fodt --plan reviewed.toml --output-dir evidence --profile source
 odfa11y evidence verify evidence
 ```

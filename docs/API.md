@@ -1,12 +1,12 @@
 # Application API
 
-Import `odfa11y` for in-process document and evidence operations. Use-case results have `as_dict()` and a typed
+Import `odfa11y.api` for in-process document and evidence operations. Use-case results have `as_dict()` and a typed
 `outcome_kind`. The CLI owns its numeric process exit mapping. Core calls produce
-no terminal output, and importing the root does not import the CLI. Preparation and
+no terminal output. The API does not import the CLI. Preparation and
 execution can raise the documented [outcome kinds](GLOSSARY.md#outcomekind).
 
 ```python
-import odfa11y as api
+from odfa11y import api
 
 checks = api.audit(["original.odt"], schema=True)
 questions = api.plan("original.odt")
@@ -17,11 +17,11 @@ integrity = api.verify_evidence("evidence")
 
 | Use case | Result |
 | --- | --- |
-| `audit` | `AuditResult`: input reports, failures, plannability and combined acceptance. |
+| `audit` | `AuditResult`: input reports, check applicability, failures and plannability. |
 | `plan` | `PlanResult`: source report and an optional bound unanswered template. |
-| `remediate` | `RemediationResult`: outcomes, predictions, violations, schema and publication state. |
+| `preview_remediation`, `publish_remediation` | `RemediationResult`: edit outcomes, findings, preservation guards and publication state. |
 | `export` | `ExportResult`: published PDF; validation remains a separate request. |
-| `compare` | `ComparisonResult`: fidelity report, strict flag and effective acceptance. |
+| `compare` | `ComparisonResult`: fidelity report, inspection outcome, and requested representation state. |
 | `run` | `RunRecord`: profile, typed stage outcomes, decisions and established facts. |
 | `batch` | `BatchRecord`: recorded profile, item outcomes, pending and remaining IDs, and evidence references. |
 | `verify_evidence` | `VerificationResult`: bundle integrity, record format, completeness, review binding and disposition. |
@@ -39,21 +39,22 @@ Recognizable ODF containers with unsupported media types retain package/structur
 planning and edits remain unavailable. Unrelated inputs are refused.
 
 `AuditResult.as_dict()` contains an `inputs` array, for one or several sources.
-The CLI places this record inside the [CLI envelope](CLI.md). Each input retains completed
+The [CLI envelope](CLI.md) owns the single invocation outcome and carries the distinct
+inspection facts in its payload. Each input retains completed
 reports through later failures and exposes core-owned `plannable`. Progress observers receive
 fixed steps and terminal states, with batch item IDs. Run and batch expose bounded
 `progress_failures` for ordinary callback exceptions. Delivery faults leave assurance
 and committed evidence intact. `SealedRunInterruption` identifies an actual interruption
 after a primary run committed.
 
-For SARIF, pass `SarifOptions(source_root)` to `audit(..., sarif=options)` or
-`compare(..., sarif=options)`, then render `result.as_sarif()`. This preflights identities
-before work and refuses partial logs. `render_json` and `render_sarif` are machine renderers;
-text and terminal escaping belong to the CLI. See [SARIF](SARIF.md).
+For SARIF, give `audit` or `compare` a `SarifRequest` with the source root. Add a
+`FileTarget` for a named output, or read the prepared `representation.payload` bytes
+for in-memory delivery. The result retains the inspection, representation failure and
+any publication receipt separately. See [SARIF](SARIF.md).
 
 `registered_kinds()` provides typed answer constructors. Build `Decision(kind, target, answer)`
 and a source-bound `Plan.for_source`; target decisions require the current domain binding.
-`plan(source, destination=path)` writes a new source-bound plan.
-`check_plan(source, reviewed)` compiles the reviewed answers without applying them. [Executable examples](../tools/core_examples.py) use this root surface and qualify
+`plan(source, output=FileTarget(path))` writes a new source-bound plan.
+`check_plan(source, reviewed)` compiles the reviewed answers without applying them. [Executable examples](../tools/core_examples.py) use this facade and qualify
 an installed wheel outside the checkout. Low-level model/native calls leave guard policy,
 publication and native isolation to their caller.

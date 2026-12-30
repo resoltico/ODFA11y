@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
 
-from odfa11y.application.remediate import remediate
+from odfa11y.api import FileTarget, publish_remediation
 from odfa11y.concepts import (
     SHAPE_TAGS,
     GraphicIdentity,
@@ -203,7 +203,9 @@ def observation(
     if not answers:
         return "no-targets"
     try:
-        result = remediate(source, destination, materialize(source, kind, answers))
+        result = publish_remediation(
+            source, materialize(source, kind, answers), output=FileTarget(destination)
+        )
     except OdfA11yError:
         return "refused"
     return "published" if result.published else "refused"

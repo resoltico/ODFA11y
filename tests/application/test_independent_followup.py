@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-import odfa11y as api
+from odfa11y import api
 from odfa11y.cli import main
 from tests.fixtures.documents import Variant, make_flat
 from tests.fixtures.plans import plan_header
@@ -31,11 +31,12 @@ def test_reordered_plan_tables_format_to_one_replayable_representation(tmp_path:
     after = tmp_path / "after.toml"
     before.write_text(plan_header(source) + metadata + addresses, encoding="utf-8")
     after.write_text(plan_header(source) + addresses + metadata, encoding="utf-8")
-    text = api.format_plan(before)
-    assert text == api.format_plan(after)
+    text = api.format_plan(before).representation.payload
+    assert text is not None
+    assert text == api.format_plan(after).representation.payload
     assert api.diff_plans(before, after).answer_diff == ""
-    before.write_text(text, encoding="utf-8")
-    assert api.format_plan(before) == text
+    before.write_bytes(text)
+    assert api.format_plan(before).representation.payload == text
 
 
 def test_regeneration_advice_names_the_available_command(tmp_path: Path, capsys) -> None:
@@ -45,7 +46,7 @@ def test_regeneration_advice_names_the_available_command(tmp_path: Path, capsys)
     source.write_bytes(source.read_bytes() + b"\n")
     assert main(["plan", "check", str(source), str(plan)]) == 4
     err = capsys.readouterr().err
-    assert "create a fresh plan with a named output" in err
+    assert "Create a newly bound plan and review answers that no longer match." in err
     assert "--from" not in err
     assert main(["plan", "create", str(source), "--output", "-"]) == 0
     assert "schema_version = 2" in capsys.readouterr().out
@@ -56,7 +57,7 @@ def test_selected_mode_survives_parser_error(capsys) -> None:
     response = capsys.readouterr()
     payload = assert_cli_schema(response.out)
     assert payload["kind"] == "invocation-error"
-    assert payload["failure"]["outcome_kind"] == "usage-error"
+    assert payload["outcome_kind"] == "usage-error"
     assert not response.err
 
     assert main(["audit", "--sarif", "-", "--width", "BAD", "source.odt"]) == 4

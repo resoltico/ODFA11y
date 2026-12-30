@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from odfa11y import AuditInput, AuditResult
+from odfa11y.api import AuditInput, AuditResult
 from odfa11y.audit import audit_odf
 from odfa11y.cli import main
 from odfa11y.cli.parser import build_parser
-from odfa11y.cli.text import audit_next_step, remedy_hint
+from odfa11y.cli.text import remedy_hint
 from odfa11y.decisions import OpenDecision
 from odfa11y.errors import OutputOccupied, PlanError, Remedy, RemedyAction
 from odfa11y.plans import PlanHeader, SourceBinding, render_plan
@@ -82,29 +82,31 @@ def test_next_command_handles_shell_names_and_leading_dash() -> None:
     source = Path("-a document; $(touch unwanted).odt")
     report = Report(kind=ReportKind.ODF, subject=source.name, _sources=(source,))
     report.raise_(rules.META001, decision=OpenDecision(COMMON_KINDS[1], None, {}))
-    hint = audit_next_step(AuditResult((AuditInput(report.sources[0], (report,)),)))
+    action = AuditResult((AuditInput(report.sources[0], (report,)),)).next_action
+    hint = remedy_hint(action) if action else None
     assert hint is not None
-    assert "with a named output" in hint
-    assert hint.splitlines()[1] == f"Plan source: {source}"
+    assert "plan" in hint
+    assert hint.splitlines()[1] == f"Target: {source}"
 
 
 @pytest.mark.parametrize(("kind", "source"), [("pdf", "a.pdf"), ("odf", "a\n.odt")])
 def test_guidance_preserves_paths_as_inert_text(kind: str, source: str) -> None:
     report = Report(kind=ReportKind(kind), subject=source, _sources=(Path(source),))
     report.raise_(rules.META001, decision=OpenDecision(COMMON_KINDS[1], None, {}))
-    hint = audit_next_step(AuditResult((AuditInput(report.sources[0], (report,)),)))
+    action = AuditResult((AuditInput(report.sources[0], (report,)),)).next_action
+    hint = remedy_hint(action) if action else None
     if kind == "pdf":
         assert hint is None
     else:
         assert hint is not None
-        assert hint.splitlines()[1] == r"Plan source: a\x0a.odt"
+        assert hint.splitlines()[1] == r"Target: a\x0a.odt"
 
 
 def test_unreadable_document_does_not_offer_template() -> None:
     report = Report(kind=ReportKind.ODF, subject="bad.odt", _sources=(Path("bad.odt"),))
     report.raise_(rules.META001, decision=OpenDecision(COMMON_KINDS[1], None, {}))
     report.raise_(rules.PKG001)
-    assert audit_next_step(AuditResult((AuditInput(report.sources[0], (report,)),))) is None
+    assert AuditResult((AuditInput(report.sources[0], (report,)),)).next_action is None
 
 
 def test_template_header_escapes_untrusted_subject_without_active_toml(tmp_path: Path) -> None:
@@ -124,13 +126,13 @@ def test_recovery_renders_core_remedies() -> None:
     occupied = OutputOccupied("occupied")
     assert plan.remedy is not None
     assert occupied.remedy is not None
-    assert "generate a fresh plan" in remedy_hint(plan.remedy)
-    assert "available destination" in remedy_hint(occupied.remedy)
+    assert "fresh plan" in remedy_hint(plan.remedy)
+    assert "available output destination" in remedy_hint(occupied.remedy)
 
 
 def test_tool_recovery_renders_the_producer_owned_remedy() -> None:
     remedy = Remedy(RemedyAction.INSTALL_TOOL, "veraPDF")
-    assert remedy_hint(remedy) == "Next: install or select veraPDF."
+    assert remedy_hint(remedy).splitlines()[-1] == "Target: veraPDF"
 
 
 @pytest.mark.parametrize(

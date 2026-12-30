@@ -3,15 +3,16 @@
 
 import json
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
 lazy from collections.abc import Iterable
 
 from odfa11y.capture import SourceIdentity
-from odfa11y.errors import Failure, InvalidOption, IoFailure, OdfA11yError
-from odfa11y.evidence.redact import Redactor
+from odfa11y.contracts import JsonObject
+from odfa11y.errors import InvalidOption, IoFailure, OdfA11yError
+from odfa11y.evidence.redact import redacted_diagnostic
 from odfa11y.rules.registry import RULES, Severity
 lazy from odfa11y.report.model import Finding, Report
 
@@ -58,6 +59,15 @@ class SarifSources:
 
 def preflight_sarif(sources: Iterable[str | Path], source_root: str | Path | None) -> SarifSources:
     """Approve confined physical identities and their portable names before work."""
+    root = preflight_sarif_root(source_root)
+    entries = tuple(
+        approve_sarif_source(source, root) for source in dict.fromkeys(map(Path, sources))
+    )
+    return SarifSources(entries)
+
+
+def preflight_sarif_root(source_root: str | Path | None) -> Path:
+    """Resolve the required source root once before document acquisition."""
     if source_root is None:
         message = "SARIF requires an explicit source root."
         raise InvalidOption(message)
@@ -65,23 +75,23 @@ def preflight_sarif(sources: Iterable[str | Path], source_root: str | Path | Non
     if not root.is_dir():
         message = "SARIF source root must be an existing directory."
         raise InvalidOption(message)
-    entries = []
-    for source in dict.fromkeys(map(Path, sources)):
-        selected = _resolved(source)
-        if not selected.is_file() or not selected.is_relative_to(root):
-            message = "SARIF source must be a file within the source root."
-            raise InvalidOption(message)
-        info = selected.stat()
-        entries.append(
-            SarifSource(
-                source,
-                selected,
-                info.st_dev,
-                info.st_ino,
-                quote(selected.relative_to(root).as_posix(), safe="/"),
-            )
-        )
-    return SarifSources(tuple(entries))
+    return root
+
+
+def approve_sarif_source(source: Path, root: Path) -> SarifSource:
+    """Approve a single source without deciding applicability for other inputs."""
+    selected = _resolved(source)
+    if not selected.is_file() or not selected.is_relative_to(root):
+        message = "SARIF source must be a file within the source root."
+        raise InvalidOption(message)
+    info = selected.stat()
+    return SarifSource(
+        source,
+        selected,
+        info.st_dev,
+        info.st_ino,
+        quote(selected.relative_to(root).as_posix(), safe="/"),
+    )
 
 
 def sarif_log(reports: Iterable[Report], *, sources: SarifSources) -> dict[str, Any]:
@@ -187,23 +197,6 @@ def _resolved(source: Path) -> Path:
         raise IoFailure(msg) from None
 
 
-@dataclass(frozen=True, slots=True, init=False)
-class SarifOptions:
-    """An explicit source-root selection for a SARIF-producing use case."""
-
-    source_root: Path
-
-    def __init__(self, source_root: str | Path | None) -> None:
-        if source_root is None:
-            message = "SARIF requires an explicit source root."
-            raise InvalidOption(message)
-        object.__setattr__(self, "source_root", Path(source_root))
-
-    def preflight(self, sources: Iterable[str | Path]) -> SarifSources:
-        """Validate source identities before the use case performs work."""
-        return preflight_sarif(sources, self.source_root)
-
-
 def render_sarif(reports: Iterable[Report], *, source_root: Path) -> str:
     """Approve supplied reports' source paths and render their portable identities."""
     selected = tuple(reports)
@@ -213,19 +206,28 @@ def render_sarif(reports: Iterable[Report], *, source_root: Path) -> str:
     return json.dumps(sarif_log(selected, sources=sources), indent=2, ensure_ascii=False)
 
 
-def sarif_failure(error: OdfA11yError) -> Failure:
-    """Keep the specific core reason without local directories, credentials or raw diagnostics."""
-    return replace(
-        error.as_record(),
-        message=redacted_failure_message(error.message),
-        problems=(),
-        details="",
-        remedy=None,
-    )
-
-
-def redacted_failure_message(value: str) -> str:
-    message = re.sub(
-        r"([a-z][a-z0-9+.-]*://)[^/\s]*@", r"\1<credentials>@", value, flags=re.IGNORECASE
-    )
-    return Redactor(()).text(message)
+def sarif_diagnostic(error: OdfA11yError, *, exit_code: int | None) -> JsonObject:
+    """Render a failure-only log without local recovery, paths or tool diagnostics."""
+    return {
+        "$schema": SCHEMA_URI,
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {"driver": {"name": "ODFA11y"}},
+                "results": [],
+                "invocations": [
+                    {
+                        "executionSuccessful": False,
+                        **({"exitCode": exit_code} if exit_code is not None else {}),
+                        "toolExecutionNotifications": [
+                            {
+                                "level": "error",
+                                "descriptor": {"id": error.code},
+                                "message": {"text": redacted_diagnostic(error.message)},
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }

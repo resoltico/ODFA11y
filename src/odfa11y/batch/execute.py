@@ -224,7 +224,7 @@ def _execute_items(
                     run, item, digest_of({"batch": identity, "id": id_}), observer
                 )
                 completed.append(BatchItemResult(id_, result, _started=True))
-                if result.outcome_kind:
+                if isinstance(result, Failure):
                     progress.state = StepState.FAILED
     except (KeyboardInterrupt, BudgetExceeded, IoFailure, OSError) as error:
         remaining = _project_remaining(run, identity, prepared[len(completed) :])

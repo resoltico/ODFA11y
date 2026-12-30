@@ -4,12 +4,14 @@
 import hashlib
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 import pytest
 from lxml import etree
 
-import odfa11y as api
+from odfa11y import api
 from odfa11y.budget import Budget, BudgetExceeded
 from odfa11y.cli import main
 from odfa11y.contrast import measure
@@ -139,3 +141,72 @@ def test_named_report_never_overwrites_its_source(tmp_path: Path, capsys) -> Non
     assert main(["audit", str(source), "--output", str(source), "--replace"]) == 4
     assert source.read_bytes() == expected
     assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize("channel", ["config", "environment", "flags", "overrides"])
+@pytest.mark.parametrize("value", [9_007_199_254_740_991, 9_007_199_254_740_992, 10**16])
+def test_workflow_evidence_bytes_use_one_exact_exchange_range(
+    tmp_path: Path, channel: str, value: int
+) -> None:
+    config = tmp_path / "workflow.toml"
+    config.write_text(f"[workflow]\nevidence_bytes = {value}\n", encoding="utf-8")
+    resolve = {
+        "config": lambda: api.workflow_settings(config=config),
+        "environment": lambda: api.workflow_settings(
+            environment={"ODFA11Y_EVIDENCE_BYTES": str(value)}
+        ),
+        "flags": lambda: api.workflow_settings(flags={"evidence_bytes": str(value)}),
+        "overrides": lambda: api.workflow_settings(overrides={"evidence_bytes": value}),
+    }[channel]
+    if value == 9_007_199_254_740_991:
+        settings = resolve()
+        assert settings.evidence_bytes == value
+        assert settings.as_dict()["evidence_bytes"] == value
+    else:
+        with pytest.raises(api.InvalidOption, match="1 to 9007199254740991"):
+            resolve()
+
+
+def test_inherited_settings_remain_visible_and_explicit_inactive_requests_refuse(
+    tmp_path: Path,
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    plan = api.Plan.for_source(source)
+    bundle = tmp_path / "evidence"
+    config = tmp_path / "workflow.toml"
+    config.write_text('[workflow]\npdf_target="ua2"\nverapdf="missing"\n', encoding="utf-8")
+    settings = api.workflow_settings(
+        config=config, environment={"ODFA11Y_TIMEOUT": "13"}, flags={"profile": "source"}
+    )
+    assert settings.pdf_target is api.PdfTarget.UA2
+    assert settings.origins["pdf_target"] == "config"
+    assert settings.origins["timeout"] == "environment"
+    assert not settings.applicability["pdf_target"].active
+    assert not settings.applicability["verapdf"].active
+    assert not settings.applicability["timeout"].active
+    for target, tools in (
+        (api.PdfTarget.UA1, None),
+        (None, api.Tools(timeout=120)),
+        (None, api.Tools(soffice="absent")),
+    ):
+        with pytest.raises(api.InvalidOption, match="inactive for the source profile"):
+            api.run(
+                source, plan, bundle, profile=api.Profile.SOURCE, pdf_target=target, tools=tools
+            )
+        assert not bundle.exists()
+    with pytest.raises(api.InvalidOption, match="verapdf is inactive"):
+        api.batch(tmp_path / "missing-batch", bundle, tools=api.Tools(verapdf="missing"))
+    assert not bundle.exists()
+    result = api.run(source, plan, bundle, settings=settings)
+    assert result.outcome_kind is api.OutcomeKind.PASSED
+    assert result.toolchain.verapdf is None
+
+
+def test_direct_settings_construction_cannot_bypass_execution_constraints() -> None:
+    settings = api.workflow_settings()
+    with pytest.raises(api.InvalidOption, match="origins must cover exactly"):
+        replace(settings, origins={})
+    with pytest.raises(api.InvalidOption, match="1 to 9007199254740991"):
+        replace(settings, evidence_bytes=10**16)
+    with pytest.raises(api.InvalidOption, match="supported workflow profile"):
+        replace(settings, profile=cast("api.Profile", object()))

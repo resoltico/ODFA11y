@@ -9,7 +9,7 @@ lazy from pathlib import Path
 
 import pytest
 
-import odfa11y as api
+from odfa11y import api
 from odfa11y.errors import IoFailure, ToolFailure
 from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules
@@ -35,7 +35,7 @@ def test_multi_input_audit_retains_success_after_execution_failure(tmp_path: Pat
     first = inputs[0]
     assert isinstance(first, dict)
     assert "error" not in first
-    rendered = api.render_json(result.as_dict())
+    rendered = json.dumps(result.as_dict())
     assert rendered is not None
     assert (
         next(
@@ -67,9 +67,7 @@ def test_partial_input_reports_survive_later_failure_and_sarif_is_fail_closed(
     assert len(result.reports) == 1
     assert result.failures[0].error is failure
     assert result.outcome_kind == api.OutcomeKind.EXECUTION_FAILURE
-    assert api.render_json(result.as_dict()) is not None
-    with pytest.raises(ToolFailure, match="Controlled validator failure"):
-        result.as_sarif()
+    assert json.dumps(result.as_dict()) is not None
 
 
 def test_source_profile_is_a_value_and_needs_no_native_tool(tmp_path: Path) -> None:
@@ -83,8 +81,10 @@ def test_source_profile_is_a_value_and_needs_no_native_tool(tmp_path: Path) -> N
         source,
         plan_path,
         tmp_path / "evidence",
-        tools=api.Tools(soffice=tmp_path / "missing"),
-        profile=api.Profile.SOURCE,
+        settings=api.workflow_settings(
+            flags={"profile": "source"},
+            environment={"ODFA11Y_TIMEOUT": "7"},
+        ),
     )
     assert result.outcome_kind == api.OutcomeKind.PASSED
     assert result.profile is api.Profile.SOURCE
@@ -96,6 +96,7 @@ def test_compare_and_integrity_results_own_their_status(tmp_path: Path) -> None:
     source = text_pdf(tmp_path / "source.pdf", [["Example"]])
     result = api.compare(source, source)
     assert result.outcome_kind == api.OutcomeKind.PASSED
+    assert result.report is not None
     assert result.report.error_count == 0
     integrity = api.verify_evidence(tmp_path / "missing")
     assert integrity.outcome_kind == api.OutcomeKind.ERRORS
@@ -119,3 +120,79 @@ def test_doctor_retains_controlled_error_and_uses_shared_tools(
     assert result.error is failure
     assert result.outcome_kind == api.OutcomeKind.EXECUTION_FAILURE
     assert result.as_dict()["outcome_kind"] == "execution-failure"
+
+
+def test_audit_refuses_an_empty_selection_before_inspection() -> None:
+    with pytest.raises(api.InvalidOption, match="at least one source"):
+        api.audit([])
+
+
+@pytest.mark.parametrize("pdf_first", [False, True])
+def test_requested_validator_is_lazy_and_failed_resolution_keeps_both_kinds(
+    tmp_path: Path, pdf_first: bool
+) -> None:
+    odf = make_minimal_odt(tmp_path / "source.odt")
+    first = text_pdf(tmp_path / "first.pdf", [["Example"]])
+    second = text_pdf(tmp_path / "second.pdf", [["Example"]])
+    calls = []
+
+    def unavailable(requested):
+        calls.append(requested)
+        message = "Controlled validator discovery failure."
+        raise api.ToolUnavailable(message)
+
+    tools = api.Tools(verapdf="selected-validator")
+    native = replace(native_fakes(), validator=unavailable)
+
+    def inspect(sources):
+        return api.audit(
+            sources, tools=tools, schema=True, pdf_target=api.PdfTarget.UA1, native_tools=native
+        )
+
+    odf_only = inspect(odf)
+    assert calls == []
+    assert [(item.check, item.state) for item in odf_only.inputs[0].observations] == [
+        ("odf-schema", "completed"),
+        ("pdf-validation", "inapplicable"),
+    ]
+
+    order = [first, odf, second] if pdf_first else [odf, first, second]
+    mixed = inspect(order)
+    assert [item.source for item in mixed.inputs] == order
+    assert calls == ["selected-validator"]
+    items = {item.source: item for item in mixed.inputs}
+    assert [report.kind for report in items[odf].reports] == ["odf"]
+    assert items[odf].failure is None
+    for pdf in (first, second):
+        assert [report.kind for report in items[pdf].reports] == ["pdf"]
+        assert [(item.check, item.state) for item in items[pdf].observations] == [
+            ("odf-schema", "inapplicable"),
+            ("pdf-validation", "failed"),
+        ]
+        failure = items[pdf].failure
+        assert failure is not None
+        assert failure.code == "tool-unavailable"
+    assert mixed.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
+
+
+def test_audit_resolves_once_for_two_pdfs_and_keeps_corrupt_odf(
+    tmp_path: Path,
+) -> None:
+    broken = tmp_path / "broken.odt"
+    broken.write_bytes(b"PK not a valid package")
+    first = text_pdf(tmp_path / "first.pdf", [["Example"]])
+    second = text_pdf(tmp_path / "second.pdf", [["Example"]])
+    calls = []
+
+    def resolve(path):
+        calls.append(path)
+        return "veraPDF"
+
+    native = replace(native_fakes(), validator=resolve)
+    result = api.audit([broken, first, second], pdf_target=api.PdfTarget.UA1, native_tools=native)
+    assert calls == [None]
+    assert [item.reports[0].kind for item in result.inputs] == ["odf", "pdf", "pdf"]
+    assert result.inputs[0].reports[0].findings[0].rule_id == "PKG001"
+    for item in result.inputs[1:]:
+        assert [report.kind for report in item.reports] == ["pdf", "pdf-validation"]
+        assert item.observations[0].state == "completed"

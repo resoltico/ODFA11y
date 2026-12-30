@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from odfa11y import Crashed, PdfTarget, Plan, Profile, Tools, audit, run, verify_evidence
+from odfa11y.api import Crashed, PdfTarget, Plan, Profile, Tools, audit, run, verify_evidence
 from odfa11y.progress import Stage
 from odfa11y.report.model import ReportKind
 from tests.fixtures.writer import make_minimal_odt

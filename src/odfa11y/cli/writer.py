@@ -3,6 +3,7 @@
 
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
@@ -19,17 +20,23 @@ def _discard_stdout() -> None:
         pass
 
 
+def _complete_write[T: (str, bytes)](write: Callable[[T], int], value: T) -> None:
+    if write(value) != len(value):
+        raise OutputUnavailable
+
+
 def _write(target: TextIO, text: str, *, flush: bool) -> None:
     if target is None:
         raise OutputUnavailable
     try:
-        encoding = target.encoding
-        if encoding:
-            text = text.encode(encoding, errors="backslashreplace").decode(encoding)
-        target.write(text)
+        _complete_write(target.write, text)
         if flush:
             target.flush()
-    except (OSError, ValueError) as error:
+    except KeyboardInterrupt:
+        if target is sys.stdout:
+            _discard_stdout()
+        raise
+    except (OSError, ValueError, OutputUnavailable) as error:
         if target is sys.stdout:
             _discard_stdout()
         raise OutputUnavailable from error
@@ -43,18 +50,19 @@ def err(text: str, *, end: str = "\n", stream: TextIO | None = None, flush: bool
     _write(stream if stream is not None else sys.stderr, text + end, flush=flush)
 
 
-def utf8(text: str) -> None:
+def utf8(data: bytes) -> None:
     target = sys.stdout
     if target is None:
         raise OutputUnavailable
     try:
         if buffer := getattr(target, "buffer", None):
-            buffer.write(text.encode("utf-8"))
+            _complete_write(buffer.write, data)
             buffer.flush()
         else:
             # In-process redirection can supply a Unicode-only stream.
-            target.write(text)
+            text = data.decode("utf-8")
+            _complete_write(target.write, text)
             target.flush()
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, KeyboardInterrupt, OutputUnavailable) as error:
         _discard_stdout()
         raise OutputUnavailable from error

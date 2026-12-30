@@ -7,10 +7,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
-from odfa11y.application.io_errors import translate_io
+from odfa11y.application.io_errors import FileTarget, translate_io
 from odfa11y.application.native import NativeTools
 from odfa11y.application.plan import PlanDiff, answer_delta, check_plan, plan
 from odfa11y.application.run import _run_with_tools
+from odfa11y.application.settings import WorkflowSettings, execution_settings
 from odfa11y.application.tools import Tools, executable_digest
 from odfa11y.batch.batch_file import MAX_BATCH_BYTES, load_batch_file, preflight
 from odfa11y.batch.execute import execute as execute_batch
@@ -19,7 +20,7 @@ from odfa11y.batch.record import BatchRecord
 from odfa11y.budget import Budget, BudgetExceeded
 from odfa11y.capture import capture_source
 from odfa11y.contracts import JsonObject, JsonProperty, record_dict
-from odfa11y.errors import Failure, InvalidOption, IoFailure, OdfA11yError
+from odfa11y.errors import Failure, IoFailure, OdfA11yError
 from odfa11y.native.tools import ResolvedTools
 from odfa11y.pdf.validation import PdfTarget
 from odfa11y.plans import Plan
@@ -42,10 +43,11 @@ def batch(
     batch_file: str | Path,
     output_dir: str | Path,
     *,
+    settings: WorkflowSettings | None = None,
     tools: Tools | None = None,
-    profile: Profile = Profile.PDF,
-    warning_policy: WarningPolicy = WarningPolicy.REVIEW,
-    pdf_target: PdfTarget = PdfTarget.UA1,
+    profile: Profile | None = None,
+    warning_policy: WarningPolicy | None = None,
+    pdf_target: PdfTarget | None = None,
     resume: bool = False,
     wall_time: float | None = None,
     evidence_bytes: int | None = None,
@@ -53,14 +55,22 @@ def batch(
     native_tools: NativeTools | None = None,
 ) -> BatchRecord:
     """Execute independent batch-file items and retain their actual outcomes."""
-    if not isinstance(profile, Profile):
-        message = "A batch requires a Profile value."
-        raise InvalidOption(message)
-    budget = Budget(wall_time, evidence_bytes)
+    selected = execution_settings(
+        settings,
+        profile=profile,
+        warning_policy=warning_policy,
+        pdf_target=pdf_target,
+        tools=tools,
+        wall_time=wall_time,
+        evidence_bytes=evidence_bytes,
+    )
+    profile, warning_policy = selected.profile, selected.warning_policy
+    pdf_target = selected.execution_pdf_target
+    budget = Budget(selected.wall_time, selected.evidence_bytes)
     budget.check_time()
     provenance = RunProvenance.capture()
     operations = native_tools or NativeTools()
-    selection = tools or Tools()
+    selection = selected.tools
     resolution: ResolvedTools | OdfA11yError | None = None
 
     def resolve_tools() -> ResolvedTools:
@@ -110,7 +120,7 @@ def batch(
             target,
             resolve_tools=lambda: (
                 replace(resolve_tools(), timeout=Timeout(item.timeout))
-                if item.timeout is not None
+                if item.timeout is not None and profile >= Profile.PDF
                 else resolve_tools()
             ),
             profile=profile,
@@ -181,8 +191,17 @@ def bulk_plan(batch_file: Path, destination: Path) -> BulkPlan:
     try:
         for item in items:
             output = stage / f"{item.id}.toml"
-            result = plan(item.source, destination=output)
-            (written if result.template is not None else refused).append(item.id)
+            result = plan(item.source, output=FileTarget(output))
+            if result.representation is None:
+                refused.append(item.id)
+            elif result.representation.outcome_kind is OutcomeKind.PASSED:
+                written.append(item.id)
+            else:
+                representation = result.representation
+                failure = representation.failure or (
+                    representation.output.failure if representation.output is not None else None
+                )
+                return BulkPlan((), tuple(refused), failure)
         try:
             publish_directory(stage, destination)
         except CommittedOutputFailure as error:

@@ -33,7 +33,7 @@ uv run --no-sync odfa11y audit original.odt --schema
 uv run --no-sync odfa11y plan create original.odt --output reviewed.toml
 # Replace unanswered markers only where you have a reviewed answer.
 uv run --no-sync odfa11y plan check original.odt reviewed.toml
-uv run --no-sync odfa11y remediate original.odt reviewed.odt --plan reviewed.toml --dry-run
+uv run --no-sync odfa11y remediate preview original.odt --plan reviewed.toml
 uv run --no-sync odfa11y run original.odt --plan reviewed.toml \
   --output-dir evidence --profile pdf
 uv run --no-sync odfa11y evidence verify evidence
@@ -47,8 +47,8 @@ LibreOffice 26.8 or newer; PDF validation needs [veraPDF](https://verapdf.org/) 
 Run `uv run --no-sync odfa11y doctor` to identify tools and measure exporter capabilities.
 
 Plans bind to the exact reviewed source. Remediation preserves protected content and
-publishes candidates passing preservation/schema guards to a separate destination. A successful dry run writes
-no destination. Production runs require veraPDF. Select strict warning enforcement with `--warning-policy strict`; review the retained
+publishes candidates passing preservation and schema guards to a separate destination.
+A preview leaves the candidate in memory. Production runs require veraPDF. Select strict warning enforcement with `--warning-policy strict`; review the retained
 `REVIEW.html` and actual publication before distribution. Machine checks do not certify accessibility.
 
 ## Compare responsibilities

@@ -9,7 +9,7 @@ from typing import cast
 import pytest
 from lxml import etree
 
-from odfa11y.application.remediate import remediate
+from odfa11y.api import FileTarget, publish_remediation
 from odfa11y.decisions import DecisionScope
 from odfa11y.odf import OdfDocument, Part, qn, regressions, select_elements, validate
 from odfa11y.remediate.catalogue import registered_kinds
@@ -55,7 +55,9 @@ def test_preservation_characterisation(case: dict[str, object], tmp_path: Path) 
 
 def _assert_schema_metadata_repair(source: Path, destination: Path, case) -> None:
     kind = registered_kinds()["link.description"]
-    result = remediate(source, destination, materialize(source, kind, case["answers"]))
+    result = publish_remediation(
+        source, materialize(source, kind, case["answers"]), output=FileTarget(destination)
+    )
     assert result.published
     assert result.schema.before_count == result.schema.after_count == 1
     assert result.schema.new_count == 0

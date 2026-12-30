@@ -6,7 +6,7 @@ A failed run can produce a valid bundle; integrity does not imply passing gates.
 ```text
 manifest.json        SHA-256 of every other declared published file
 run.json             immutable run record (schema_version = 2)
-REVIEW.html          outstanding human work, observed checklist topics and facts
+REVIEW.html          recorded run evidence, exact checklist obligations and next action
 remediated.<ext>     when remediation guards produced a candidate
 source.pdf           when source export completed
 remediated.pdf       when candidate export completed
@@ -26,6 +26,8 @@ and plan identities, answered decisions, fidelity policy, profile, tool identiti
 fixed stage observations and declared artifact roles. Unknown measurements remain null.
 The `run-result` schema describes the command and library projection. Run outcome, the
 first failing stage, review questions and advisory identities derive from ledger facts.
+Completed stages can have an accepted, blocked or unmeasured gate. In particular,
+a source audit can complete with findings without evaluating the candidate acceptance gate.
 Only doctor records contain capability experiments.
 
 The remediation stage records which reviewed decisions ran, each edit's observed outcome,
@@ -162,7 +164,8 @@ structured kind/family. Captured identity is recorded separately as `source_name
 
 Open the candidate PDF using the reader and assistive technology combination you
 are evaluating. The offline `REVIEW.html` shows the recorded readiness, inventory and
-work for reviewers. It is sealed for that run. Use `evidence verify` for current file
+work for reviewers. A blocked run shows its blocker before the reference checklist.
+The page is sealed for that run. Use `evidence verify` for current file
 integrity, review binding and distribution disposition.
 
 Prepare an unanswered draft from a review-ready production bundle, then review the
@@ -176,16 +179,23 @@ odfa11y evidence verify evidence --review review.json
 ```
 
 Approval requires explicit acceptance of every current question and a nonblank
-rationale for every admissible warning occurrence. For a rejection, record the
+rationale for every admissible warning occurrence. The checklist displays one exception
+for each required occurrence, linked to that exact finding. For a rejection, record the
 decisive blocker and any answers actually assessed. Unanswered entries are excluded
 from a final rejection. The draft's displayed context helps reviewers find the
-occurrences. Finalization checks the decision against the bundle's current facts
-and digests. The [draft](../src/odfa11y/schemas/review-draft.schema.json) and
+occurrences. The UTF-8 draft is indented with each answer and exception on its own line.
+Preparation checks that the initial and minimally completed drafts each fit 8 MiB
+and that the minimally completed final decision fits 512 KiB. Finalization measures
+the actual edited UTF-8 file, including its line endings, before checking the
+decision against the bundle's current facts and digests. The
+[draft](../src/odfa11y/schemas/review-draft.schema.json) and
 [final review](../src/odfa11y/schemas/review.schema.json) have separate contracts.
 
 `odfa11y --json evidence verify evidence` carries a verification payload with exact
 manifest and PDF digests, the review policy, stable question and advisory references,
-and grouped occurrence context. No approval file is selected implicitly. Both of the
+required exception IDs, and grouped occurrence context. It separates recorded readiness
+from current disposition and provides a reason code and permitted recovery action.
+No approval file is selected implicitly. Both of the
 detached writing steps refuse an occupied destination.
 
 Regenerate evidence from the original source if verification refuses the run
@@ -205,7 +215,9 @@ group for further below-minimum and unmeasured observations. Observations that m
 their minimum do not require a contrast answer.
 
 Read every numbered occurrence before accepting its group answer. Mandatory review
-questions and grouped observations appear in the report's main flow and in print.
+questions, required warning exceptions and grouped observations appear in the report's
+main flow and in print. Each required exception links to the exact finding occurrence
+and requires a written rationale.
 For machine readers, positions are one-based in the stage report's `findings` list
 or the `text-contrast` fact's `contrast` list, including any measured contrast passes.
 The source, candidate and PDF reports are in the `audit-source`, `audit-remediated`

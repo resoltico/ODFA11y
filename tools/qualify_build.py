@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 import odfa11y
 import odfa11y.odf as odf
+from odfa11y import api
 
 os.environ["PATH"] = ""
 expected = json.loads(Path(sys.argv[1]).read_text())
@@ -49,25 +50,28 @@ assert len(reports) == 2
 assert all([finding.rule_id for finding in report.findings] == ["META001"] for report in reports)
 work = Path("work")
 work.mkdir()
-prepared = odfa11y.plan(source, destination=work / "plan.toml")
-assert prepared.template.count("unanswered = true") == 1
+plan_path = work / "plan.toml"
+prepared = api.plan(source, output=api.FileTarget(plan_path))
+assert prepared.representation.output.published
+template = plan_path.read_text(encoding="utf-8")
+assert template.count("unanswered = true") == 1
 reviewed = work / "reviewed.toml"
 reviewed.write_text(
-    prepared.template.replace("unanswered = true", 'title = "Garden volunteer orientation"'),
+    template.replace("unanswered = true", 'title = "Garden volunteer orientation"'),
     encoding="utf-8",
 )
-checked = odfa11y.check_plan(source, reviewed)
+checked = api.check_plan(source, reviewed)
 assert checked.answered == 1 and checked.unanswered == 0
 destination = work / "reviewed.fodt"
-preview = odfa11y.remediate(source, destination, reviewed, dry_run=True)
-assert preview.outcome_kind == odfa11y.OutcomeKind.PASSED and not destination.exists()
-edited = odfa11y.remediate(source, destination, reviewed)
+preview = api.preview_remediation(source, reviewed)
+assert preview.outcome_kind == api.OutcomeKind.PASSED and not destination.exists()
+edited = api.publish_remediation(source, reviewed, output=api.FileTarget(destination))
 assert edited.published
 assert source.read_bytes() == original
 before = odf.OdfDocument.open(source)
 after = odf.OdfDocument.open("work/reviewed.fodt")
 assert odf.validate(before).count == odf.validate(after).count == 0
-assert not odfa11y.audit("work/reviewed.fodt").reports[0].findings
+assert not api.audit("work/reviewed.fodt").reports[0].findings
 import base64
 import io
 from PIL import Image
@@ -86,12 +90,12 @@ with Image.open(io.BytesIO(base64.b64decode(asset))) as image:
 title, = after_xml.xpath("//dc:title/text()", namespaces=odf.NS)
 assert title == "Garden volunteer orientation"
 assert not before_xml.xpath("//dc:title", namespaces=odf.NS)
-bundle = odfa11y.run(
-    source, Path("work/reviewed.toml"), Path("evidence"), profile=odfa11y.Profile.SOURCE
+bundle = api.run(
+    source, Path("work/reviewed.toml"), Path("evidence"), profile=api.Profile.SOURCE
 )
-assert bundle.outcome_kind == odfa11y.OutcomeKind.PASSED
-integrity = odfa11y.verify_evidence("evidence")
-assert integrity.outcome_kind == odfa11y.OutcomeKind.PASSED, integrity
+assert bundle.outcome_kind == api.OutcomeKind.PASSED
+integrity = api.verify_evidence("evidence")
+assert integrity.outcome_kind == api.OutcomeKind.PASSED, integrity
 assert not any(name == "odfa11y.cli" or name.startswith("odfa11y.cli.") for name in sys.modules)
 print("Installed-wheel provenance and public examples passed.")
 """
