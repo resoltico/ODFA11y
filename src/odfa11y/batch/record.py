@@ -245,10 +245,21 @@ class BatchRecord:
             return RecordedRemedy(RemedyAction.RESUME_BATCH, detail=detail)
         if self.failure is not None and self.remaining_ids:
             return RecordedRemedy(RemedyAction.RESUME_BATCH)
-        if self._summary_pending or self.summary_failure is not None:
-            detail = "Refresh the final batch summary." if not self.remaining_ids else None
-            return RecordedRemedy(RemedyAction.RESUME_BATCH, detail=detail)
-        return None
+        return self._summary_recovery()
+
+    def _summary_recovery(self) -> RecordedRemedy | None:
+        if not self._summary_pending and self.summary_failure is None:
+            return None
+        if self.remaining_ids:
+            return RecordedRemedy(RemedyAction.RESUME_BATCH)
+        if self._summary_commit is CommitObservation.COMMITTED and not self._summary_pending:
+            return RecordedRemedy(RemedyAction.VERIFY_OUTPUT)
+        if self._summary_commit is CommitObservation.UNKNOWN:
+            return RecordedRemedy(
+                RemedyAction.RESUME_BATCH,
+                detail="Check whether the final batch summary committed.",
+            )
+        return RecordedRemedy(RemedyAction.RESUME_BATCH, detail="Refresh the final batch summary.")
 
     def as_dict(self) -> JsonObject:
         """Serialize this live result."""

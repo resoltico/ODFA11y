@@ -120,7 +120,9 @@ Follow the reported recovery action after a recoverable stop. A batch whose
 items are all recorded can still need `--resume` to write the terminal
 checkpoint, retire its staging receipt, or refresh a missing or stale summary.
 An interrupted retry preserves a summary-repair action already established
-by the matched scan. An already-current summary needs no repair. Checkpoint
+by the matched scan. An already-current summary needs no repair. A final summary committed before a
+sync failure or interruption calls for verification when no checkpoint work
+remains. Checkpoint
 work preserves the sealed item bytes and can be required even when
 `remaining_ids` is empty. Resume retries missing, uncommitted items and retains
 terminal preparation refusals.
