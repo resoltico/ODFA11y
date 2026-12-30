@@ -37,7 +37,7 @@ from odfa11y.run.record import (
     SealedRunOutputError,
 )
 from odfa11y.run.state import RunState
-from odfa11y.status import Profile, WarningPolicy
+from odfa11y.status import CommitObservation, Profile, WarningPolicy
 lazy from odfa11y.evidence.review_sheet import render_review
 
 
@@ -189,7 +189,14 @@ def _run_with_tools(
             raise committed_failure from error
         if record is not None:
             if isinstance(error, KeyboardInterrupt):
-                raise SealedRunInterruption(record, str(target)) from error
+                private_commit = (
+                    CommitObservation.COMMITTED
+                    if private_validator_report is not None
+                    else CommitObservation.NOT_REQUESTED
+                )
+                raise SealedRunInterruption(
+                    record, str(target), requested_private_commit=private_commit
+                ) from error
             raise SealedRunCleanupFailure(record, str(target)) from error
         if isinstance(error, OSError):
             raise IoFailure.from_oserror(error) from error

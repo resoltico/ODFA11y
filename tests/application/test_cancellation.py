@@ -78,7 +78,7 @@ def test_compare_stops_before_sarif_after_committing_differences(tmp_path: Path)
         checkpoint=stop_after_differences,
     )
     assert result.outcome_kind == "execution-failure"
-    assert result.publications == {"differences": "committed", "sarif": "not-requested"}
+    assert result.publications == {"differences": "committed", "sarif": "unpublished"}
     assert result.representation is not None
     assert result.representation.failure is not None
     assert result.representation.failure.code == "operation-interrupted"

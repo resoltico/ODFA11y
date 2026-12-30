@@ -87,6 +87,51 @@ def test_standalone_file_commit_retains_observed_result(
     assert source.read_bytes() == original
 
 
+@pytest.mark.parametrize(
+    ("private_requested", "stop_after_private", "expected"),
+    [(False, False, "not-requested"), (True, False, "unpublished"), (True, True, "committed")],
+)
+def test_run_stop_preserves_private_output_intent_and_commit(
+    tmp_path: Path, private_requested: bool, stop_after_private: bool, expected: str
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    target = tmp_path / "bundle"
+    private = tmp_path / "private.xml" if private_requested else None
+    request = api.CancelRequest()
+    at_commit = private if stop_after_private else target / "manifest.json"
+
+    def checkpoint() -> None:
+        assert at_commit is not None
+        if at_commit.exists():
+            request.request()
+        request.check()
+
+    if not private_requested:
+
+        def stop_after_evidence(event: api.ProgressEvent) -> None:
+            if (event.step, event.state) == (api.Step.PUBLISH_EVIDENCE, api.StepState.COMPLETED):
+                checkpoint()
+
+        observer = stop_after_evidence
+    else:
+        observer = None
+
+    with pytest.raises(api.SealedRunInterruption) as stopped:
+        api.run(
+            source,
+            api.Plan.for_source(source),
+            target,
+            profile=api.Profile.PRODUCTION,
+            native_tools=native_fakes(),
+            private_validator_report=private,
+            checkpoint=checkpoint,
+            observer=observer,
+        )
+    assert stopped.value.requested_private_commit == expected
+    assert private is None or private.is_file() == stop_after_private
+    assert api.verify_evidence(target).completeness == "passed"
+
+
 def test_private_sync_failure_redacts_the_detached_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
