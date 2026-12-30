@@ -2,6 +2,7 @@
 """CLI input refusals terminate promptly and preserve independent audit results."""
 
 import os
+import select
 import subprocess
 import sys
 from dataclasses import replace
@@ -18,6 +19,40 @@ from tests.fixtures.native import refusing
 from tests.fixtures.pdf import register, tagged_writer, text_pdf
 from tests.fixtures.schema import cli_payload
 from tests.fixtures.writer import make_minimal_odt
+
+
+def _run_cli_after_startup(arguments: list[str]) -> subprocess.CompletedProcess[str]:
+    # Separate interpreter startup from the deadline for refusing the FIFO.
+    startup = """
+import os
+import sys
+from odfa11y.cli import main
+ready = int(sys.argv.pop(1))
+os.write(ready, b"1")
+os.close(ready)
+raise SystemExit(main())
+"""
+    read_end, write_end = os.pipe()
+    with os.fdopen(read_end, "rb") as ready, os.fdopen(write_end, "wb") as notify:
+        command = [sys.executable, "-c", startup, str(notify.fileno()), *arguments]
+        with subprocess.Popen(
+            command,
+            pass_fds=(notify.fileno(),),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as process:
+            notify.close()
+            try:
+                readable, _, _ = select.select([ready], [], [], 30)
+                assert readable, "CLI child did not initialize"
+                assert ready.read(1) == b"1", "CLI child exited during startup"
+                stdout, stderr = process.communicate(timeout=3)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    assert process.returncode is not None
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 @pytest.mark.parametrize("operand", ["audit", "source", "candidate"])
@@ -43,13 +78,7 @@ def test_fifo_refuses_before_deadline(tmp_path: Path, operand: str) -> None:
             str(diff),
         ]
     )
-    result = subprocess.run(
-        [sys.executable, "-m", "odfa11y", *arguments],
-        capture_output=True,
-        text=True,
-        timeout=3,
-        check=False,
-    )
+    result = _run_cli_after_startup(arguments)
     assert result.returncode == 2
     assert "regular file" in result.stderr
     assert "Traceback" not in result.stderr
