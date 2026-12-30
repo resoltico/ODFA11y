@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+from typing import cast
 lazy from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from odfa11y.report import (
     Severity,
 )
 from odfa11y.report.model import ReportKind
+from odfa11y.report.sarif import preflight_sarif
 from odfa11y.rules import registry as rules
 from tests.fixtures.documents import Variant, make_flat, make_package
 from tests.fixtures.native import check_pdfua
@@ -255,3 +257,27 @@ def test_sarif_refuses_a_rule_impostor_with_a_registered_id(tmp_path: Path) -> N
     report.findings.append(Finding(impostor, "Untrusted severity"))
     with pytest.raises(InvalidOption, match="registered rules"):
         _render([report], tmp_path)
+
+
+def test_distinct_source_identity_lookups_use_the_preflight_index(tmp_path) -> None:
+    comparisons = 0
+
+    class CountingLookup:
+        def __init__(self, path: Path) -> None:
+            self.path = path
+
+        def __hash__(self) -> int:
+            return hash(self.path)
+
+        def __eq__(self, other: object) -> bool:
+            nonlocal comparisons
+            comparisons += 1
+            return self.path == other
+
+    paths = [tmp_path / f"source-{index}" for index in range(32)]
+    for path in paths:
+        path.write_bytes(b"inventory member")
+    admitted = preflight_sarif(paths, tmp_path)
+    for path in paths:
+        assert admitted.source(cast(Path, CountingLookup(path))).requested == path
+    assert comparisons <= len(paths)

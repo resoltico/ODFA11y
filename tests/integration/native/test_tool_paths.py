@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Real CLI tool selection agrees across version discovery and execution."""
 
-import json
 import os
 import shlex
 from collections.abc import Callable
@@ -12,6 +11,7 @@ import pytest
 from odfa11y import verify_evidence
 from odfa11y.cli import main
 from tests.fixtures.plans import plan_header
+from tests.fixtures.schema import cli_payload
 from tests.fixtures.writer import make_minimal_odt
 
 
@@ -35,6 +35,7 @@ def test_real_cli_native_launcher_selection(
     cwd = tmp_path / "working"
     cwd.mkdir()
     args = [
+        "--json",
         "run",
         str(source),
         "--plan",
@@ -43,8 +44,6 @@ def test_real_cli_native_launcher_selection(
         str(tmp_path / "bundle"),
         "--profile",
         "production",
-        "--format",
-        "json",
         "--quiet",
     ]
     directory = _select_launchers(tmp_path, cwd, selection, args, monkeypatch)
@@ -59,7 +58,7 @@ def test_real_cli_native_launcher_selection(
 
     monkeypatch.chdir(cwd)
     assert main(args) == 0
-    run = json.loads(capsys.readouterr().out)
+    run = cli_payload(capsys.readouterr().out)["record"]
     assert run["toolchain"]["libreoffice"]["version"] != "unknown"
     assert run["toolchain"]["verapdf"]["version"] != "unknown"
     for name, calls in (("office-control", 3), ("validator-control", 2)):

@@ -8,7 +8,7 @@ lazy from pathlib import Path
 
 from odfa11y.batch.journal import CompletedRun
 from odfa11y.contracts import JsonProperty, record_dict
-from odfa11y.errors import Failure
+from odfa11y.errors import Failure, Remedy, RemedyAction
 from odfa11y.publish import publish_file
 from odfa11y.run.record import RunRecord, StageResult
 from odfa11y.status import OutcomeKind, Profile, WarningPolicy, combine_statuses
@@ -53,12 +53,12 @@ class BatchItemResult:
         return self._result.outcome_kind if self._result is not None else None
 
     @JsonProperty
-    def status(self) -> Literal["pending", "running", "completed", "failed", "interrupted"]:
+    def status(self) -> Literal["pending", "running", "recorded", "refused", "interrupted"]:
         """Describe invocation lifetime, deriving acceptance from its actual result."""
         if self._interrupted:
             return "interrupted"
         if self._result is not None:
-            return "failed" if self.outcome_kind else "completed"
+            return "refused" if isinstance(self._result, Failure) else "recorded"
         return "running" if self._started else "pending"
 
 
@@ -71,6 +71,8 @@ class BatchRecord:
     _complete: bool = False
     _interrupted: bool = False
     warning_policy: WarningPolicy = WarningPolicy.REVIEW
+    failure: Failure | None = None
+    summary_failure: Failure | None = None
     _progress_failures: tuple[ProgressDeliveryFailure, ...] = ()
 
     @property
@@ -83,25 +85,39 @@ class BatchRecord:
 
     @JsonProperty
     def outcome_kind(self) -> OutcomeKind:
-        if self._interrupted:
-            return OutcomeKind.EXECUTION_FAILURE
-        return combine_statuses(item.outcome_kind or OutcomeKind.PASSED for item in self.items)
+        item_outcomes = (item.outcome_kind or OutcomeKind.PASSED for item in self.items)
+        return combine_statuses((
+            *item_outcomes,
+            *(failure.outcome_kind for failure in (self.failure, self.summary_failure) if failure),
+        ))
 
     @JsonProperty
     def status(self) -> Literal["running", "completed", "failed", "interrupted"]:
         if self._interrupted:
             return "interrupted"
-        if self._complete:
+        if self.failure or self.summary_failure or self._complete:
             return "failed" if self.outcome_kind else "completed"
         return "running"
 
     @JsonProperty
-    def schema_version(self) -> Literal[2]:
-        return 2
+    def schema_version(self) -> Literal[3]:
+        return 3
 
     @JsonProperty
     def pending_ids(self) -> tuple[str, ...]:
         return tuple(item.id for item in self.items if not item._started)
+
+    @JsonProperty
+    def remaining_ids(self) -> tuple[str, ...]:
+        return tuple(
+            item.id for item in self.items if item.status in {"pending", "running", "interrupted"}
+        )
+
+    @JsonProperty
+    def recovery(self) -> Remedy | None:
+        if (self.failure is not None or self.summary_failure is not None) and self.remaining_ids:
+            return Remedy(RemedyAction.RESUME_BATCH)
+        return None
 
     def as_dict(self) -> JsonObject:
         """Serialize summary facts without duplicating the per-run evidence records."""

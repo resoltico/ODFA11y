@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Link-description self-test, native Name controls and pipeline evidence."""
 
-import json
 import runpy
 import sys
 import zipfile
@@ -37,6 +36,7 @@ from tests.fixtures.pdf import (
     tagged_writer,
 )
 from tests.fixtures.probes import conclusive_probe
+from tests.fixtures.schema import cli_payload
 lazy from odfa11y.families.probes import CapabilityProbe
 
 WRITER = "writer_pdf_Export"
@@ -163,11 +163,11 @@ def test_doctor_reports_the_capability(
         )
 
     monkeypatch.setattr(probe_operations, "measure_probe", verdict)
-    assert main(["doctor", "--format", "json"], native_tools=native_tools) == 0
+    assert main(["--json", "doctor"], native_tools=native_tools) == 0
     assert (
         next(
             item["status"]
-            for item in json.loads(capsys.readouterr().out)["capabilities"]
+            for item in cli_payload(capsys.readouterr().out)["capabilities"]
             if item["id"] == "link-descriptions"
         )
         == expected
@@ -179,10 +179,10 @@ def test_doctor_reports_the_capability(
 def test_doctor_without_libreoffice_still_reports_and_fails(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(["doctor", "--soffice", str(tmp_path / "absent"), "--format", "json"]) == 3
+    assert main(["--json", "doctor", "--soffice", str(tmp_path / "absent")]) == 3
     captured = capsys.readouterr()
-    assert "error:" in captured.err
-    info = json.loads(captured.out)
+    assert not captured.err
+    info = cli_payload(captured.out)
     assert info["toolchain"]["libreoffice"] is None
     assert len(info["capabilities"]) == len(ProbeId)
     assert all(result["status"] == "not-tested" for result in info["capabilities"])
@@ -194,8 +194,8 @@ def test_doctor_reports_selected_tool_versions(
 ) -> None:
     native_tools = reported_tools
     monkeypatch.setattr(probe_operations, "measure_probe", conclusive_probe)
-    assert main(["doctor", "--format", "json"], native_tools=native_tools) == 0
-    info = json.loads(capsys.readouterr().out)
+    assert main(["--json", "doctor"], native_tools=native_tools) == 0
+    info = cli_payload(capsys.readouterr().out)
     assert info["odfa11y"] == __version__
     assert info["toolchain"]["libreoffice"]["version"] == "26.8.0.3"
     assert info["toolchain"]["verapdf"]["version"] == "1.30.3"
@@ -211,12 +211,12 @@ def test_module_entry_point_runs_the_cli(
 ) -> None:
     native_tools = reported_tools
     monkeypatch.setattr(probe_operations, "measure_probe", conclusive_probe)
-    monkeypatch.setattr(sys, "argv", ["odfa11y", "doctor", "--format", "json"])
+    monkeypatch.setattr(sys, "argv", ["odfa11y", "--json", "doctor"])
     monkeypatch.setattr("odfa11y.cli.main", lambda: main(native_tools=native_tools))
     with pytest.raises(SystemExit) as exit_info:
         runpy.run_module("odfa11y", run_name="__main__")
     assert exit_info.value.code == 0
-    assert json.loads(capsys.readouterr().out)["odfa11y"] == __version__
+    assert cli_payload(capsys.readouterr().out)["odfa11y"] == __version__
 
 
 def probe_result(export: Callable[[Path, Path, ExportSettings], Path]) -> ProbeExecution:

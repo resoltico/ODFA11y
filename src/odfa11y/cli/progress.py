@@ -7,7 +7,7 @@ from odfa11y import Step
 lazy from odfa11y import ProgressEvent, ProgressObserver
 
 from .text import terminal_text
-from .writer import err
+from .writer import OutputUnavailable, err
 
 _LABELS = {
     Step.PREPARE: "Prepare inputs",
@@ -42,7 +42,7 @@ def progress_callback(output_format: str) -> ProgressObserver | None:
 
     """
     stream = sys.stderr
-    if output_format != "text" or not stream.isatty():
+    if output_format != "text" or stream is None or not stream.isatty():
         return None
     enabled = True
 
@@ -57,7 +57,7 @@ def progress_callback(output_format: str) -> ProgressObserver | None:
                     stream=stream,
                     flush=True,
                 )
-            except OSError:
+            except OutputUnavailable:
                 enabled = False
 
     return emit

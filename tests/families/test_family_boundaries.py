@@ -161,12 +161,12 @@ def test_the_template_refuses_a_source_it_cannot_read(
 ) -> None:
     broken = tmp_path / "broken.odt"
     broken.write_bytes(b"not a zip")
-    status = main(["plan", "create", str(broken)])
+    status = main(["plan", "create", str(broken), "--output", "-"])
     captured = capsys.readouterr()
     assert status != 0
     assert not captured.out
     assert rules.PKG001.id in captured.err
-    status = main(["plan", "create", str(tmp_path / "missing.odt")])
+    status = main(["plan", "create", str(tmp_path / "missing.odt"), "--output", "-"])
     assert status != 0
     assert "No plan" in capsys.readouterr().err
 

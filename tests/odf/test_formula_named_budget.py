@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Parser nesting and named dependency nesting must not multiply Python stack depth."""
 
-import json
 import sys
 from dataclasses import replace
 lazy from pathlib import Path
@@ -24,6 +23,7 @@ from tests.fixtures.measurements import measured, measurement
 from tests.fixtures.native import recording, refusing
 from tests.fixtures.plans import reviewed_plan
 from tests.fixtures.runs import RunSettings, execute
+from tests.fixtures.schema import cli_payload
 
 
 def named_chain(tmp_path: Path, count: int, wrappers: int) -> Path:
@@ -90,11 +90,11 @@ def test_name_depth_budget_is_an_explicit_refusal_through_all_public_boundaries(
     assert calls == []
     assert not (tmp_path / "output.pdf").exists()
     assert source.read_bytes() == original
-    command = [sys.executable, "-m", "odfa11y", "audit", str(source), "--format", "json"]
+    command = [sys.executable, "-m", "odfa11y", "--json", "audit", str(source)]
     completed = run_bounded(command, timeout=30)
     assert "RecursionError" not in completed.stderr
     assert completed.returncode in {0, 1, 2}
-    payload = json.loads(completed.stdout)
+    payload = cli_payload(completed.stdout)
     assert rules.NATIVE001.id in {
         finding["rule_id"] for finding in payload["inputs"][0]["reports"][0]["findings"]
     }

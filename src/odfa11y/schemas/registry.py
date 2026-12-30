@@ -14,7 +14,9 @@ from odfa11y.application import (
     VerificationResult,
 )
 from odfa11y.application.batch import BatchPreview, BulkPlan
+from odfa11y.application.detached import ReviewDraft
 from odfa11y.application.doctor import DoctorResult
+from odfa11y.application.io_errors import OutputReceipt
 from odfa11y.application.settings import WorkflowSettings
 from odfa11y.batch.record import BatchRecord
 from odfa11y.contracts import JsonObject, mapping_contract, schema_for
@@ -25,6 +27,7 @@ from odfa11y.remediate import RemediationResult
 from odfa11y.remediate.catalogue import registered_kinds
 from odfa11y.report import Finding, Report
 from odfa11y.report.command import InvocationFailure
+from odfa11y.rules.coverage import RuleExplanation
 from odfa11y.rules.registry import RULES
 from odfa11y.run.ledger import DecisionObservation, FindingObservation, RunLedger
 from odfa11y.run.measurements import Measurement
@@ -69,6 +72,9 @@ def registered_contracts() -> tuple[RecordContract, ...]:
         RecordContract("run-output-failure", RunOutputFailure),
         RecordContract("run-interrupted", RunInterrupted),
         RecordContract("review", ReviewDecision),
+        RecordContract("review-draft", ReviewDraft),
+        RecordContract("output-receipt", OutputReceipt),
+        RecordContract("rule-explanation", RuleExplanation),
         RecordContract("batch", BatchRecord),
         RecordContract("bulk-plan", BulkPlan),
         RecordContract("batch-preview", BatchPreview),

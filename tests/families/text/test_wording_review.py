@@ -165,15 +165,14 @@ def test_context_overflow_covers_each_rule_and_report_position(tmp_path: Path, l
         assert "every occurrence" in group.text
         assert group.id in verify_evidence(bundle).questions
         tree = html.parse(str(bundle / "REVIEW.html"))
-        (disclosure,) = tree.xpath(f'//li[strong/text()="{group.id}"]/details')
-        assert disclosure[0].tag == "summary"
-        assert disclosure[0].text == f"Show {len(positions)} source observations"
-        assert disclosure[0].get("tabindex") is None
-        rows = disclosure.xpath("./ol/li")
-        assert [int(item.get("value")) for item in rows] == positions
-        assert "Last map <img src=secret>" in rows[-1].text
-        assert "<path>/map.txt" in rows[-1].text
-        assert "/private/review-canary/" not in rows[-1].text
-        assert not disclosure.xpath(".//img | .//a | .//script")
+        (question,) = tree.xpath(f'//li[@id="{group.id}"]')
+        assert question.xpath("ancestor::details") == []
+        rows = question.xpath("./ul/li")
+        assert [int(item.get("data-position")) for item in rows] == positions
+        wording = str(rows[-1].xpath("string()"))
+        assert "Last map <img src=secret>" in wording
+        assert "<path>/map.txt" in wording
+        assert "/private/review-canary/" not in wording
+        assert not question.xpath(".//img | .//a | .//script")
     else:
         assert overflow == []

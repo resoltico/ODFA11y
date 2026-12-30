@@ -10,7 +10,6 @@ from odfa11y.contrast import CONTRAST_PRODUCER
 from odfa11y.families import REGISTRY
 from odfa11y.progress import Stage
 from odfa11y.rules.registry import RULES
-from odfa11y.run.ledger import ArtifactRole as SealedRole
 from odfa11y.run.ledger import RunLedger
 from odfa11y.run.record import ReviewQuestion
 
@@ -36,7 +35,9 @@ class ReviewGroup:
     observations: tuple[tuple[int, str], ...]
 
 
-def run_questions(ledger: RunLedger) -> tuple[tuple[ReviewQuestion, ...], list[ReviewGroup]]:
+def run_questions(
+    ledger: RunLedger, *, has_pdf: bool
+) -> tuple[tuple[ReviewQuestion, ...], list[ReviewGroup]]:
     questions = []
     groups: list[ReviewGroup] = []
     kind = ledger.document.kind
@@ -51,7 +52,7 @@ def run_questions(ledger: RunLedger) -> tuple[tuple[ReviewQuestion, ...], list[R
                     for item in REGISTRY[kind.family].review_items
                     if item.key in report.review_topics
                 )
-    if ledger.artifact(SealedRole.CANDIDATE_PDF):
+    if has_pdf:
         questions.append(
             ReviewQuestion(
                 "usability",

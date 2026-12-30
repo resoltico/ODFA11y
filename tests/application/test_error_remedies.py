@@ -33,7 +33,7 @@ def test_corrupt_source_is_refused_by_audit_and_remediate(tmp_path: Path) -> Non
     source.write_bytes(b"not an OpenDocument container")
     plan = tmp_path / "plan.toml"
     plan.write_text(plan_header(source))
-    assert main(["audit", str(source), "--format", "json"]) == 2
+    assert main(["--json", "audit", str(source)]) == 2
     destination = tmp_path / "candidate.odt"
     assert main(["remediate", str(source), str(destination), "--plan", str(plan)]) == 2
     assert not destination.exists()

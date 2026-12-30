@@ -139,7 +139,7 @@ def test_batch_progress_contains_fixed_steps_and_published_status_only(tmp_path:
     assert events[0] == ("batch-item", "running")
     assert events[-1] == ("batch-item", "passed")
     assert ("prepare", "running") in events
-    assert record.items[0].status == "completed"
+    assert record.items[0].status == "recorded"
     assert str(tmp_path) not in str(events)
 
 
@@ -185,13 +185,14 @@ def test_batch_interruption_emits_no_completion(
     monkeypatch.setattr(
         importlib.import_module("odfa11y.application.run"), "execute", interrupted_pipeline
     )
-    with pytest.raises(KeyboardInterrupt):
-        run_batch(
-            manifest,
-            tmp_path / "batch",
-            RunSettings(profile=Profile.parse("source")),
-            on_progress=lambda event: events.append((event.step, event.state)),
-        )
+    record = run_batch(
+        manifest,
+        tmp_path / "batch",
+        RunSettings(profile=Profile.parse("source")),
+        on_progress=lambda event: events.append((event.step, event.state)),
+    )
+    assert record.outcome_kind == "execution-failure"
+    assert record.remaining_ids == ("one",)
     assert events[0] == ("batch-item", "running")
     assert events[-1] == ("batch-item", "failed")
     assert ("batch-item", "passed") not in events

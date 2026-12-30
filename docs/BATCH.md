@@ -26,19 +26,25 @@ The output root must not exist, even empty or linked. Linked ancestors and input
 the proposed output refuse before creation. Repeated read-only sources and hard-linked
 plans are allowed. Items execute serially with independent captures and destinations.
 
-`batch.json` records the selected profile, lifecycle, pending IDs, typed item outcomes,
+`batch.json` records the selected profile, lifecycle, pending and remaining IDs, typed item outcomes,
 failures and relative evidence references. A preparation failure appears there alone:
 there is no item bundle or fabricated run. Successfully prepared items are ordinary
-[runs](EVIDENCE.md), including evidence for later gate failures. The strongest
+[runs](EVIDENCE.md), including evidence for later gate failures. A settled run is
+`recorded` regardless of its gate outcome. A terminal preparation failure is `refused`.
+The strongest
 [exit outcome](CLI.md#exit-statuses) wins; failure of one item does not stop the others.
 
-CLI SIGINT/SIGTERM retains completed evidence and pending IDs. Library calls propagate
-interruption and leave signal handling to the caller. The durable journal is authoritative
-after forced termination.
+CLI SIGINT/SIGTERM retains completed evidence and reports remaining work.
+`pending_ids` describes never-started work. `remaining_ids` also includes started
+but unfinished items, such as an interrupted item eligible for resume. Before a batch starts, preparation interruption and budget errors propagate to the
+caller. After that checkpoint, interruption or budget exhaustion returns a partial
+result with the stop reason and the work that remains. If the summary cannot be
+published, the active result includes the summary failure. The durable journal is
+authoritative after forced termination.
 
 Progress events carry each item ID and fixed inner steps. Progress is interactive text
-stderr only. JSON prints exactly `BatchRecord.as_dict()`. Verify existing item bundles with
-`odfa11y verify-evidence batch-evidence/report`, then perform their human reviews.
+stderr only. The `--json` result envelope carries `BatchRecord.as_dict()` as its payload. Verify
+existing item bundles with `odfa11y evidence verify batch-evidence/report`, then perform their human reviews.
 
 Required native tools and identities resolve once for the selected batch options.
 Later items reuse that result, including a tool failure; each item still prepares independently.
@@ -56,7 +62,7 @@ Those are the only per-item overrides.
 question files under their item IDs. It does not apply answers or require an existing plan file
 for each entry.
 
-Use `odfa11y batch manifest.toml --dry-run --format json` to check each plan against its
+Use `odfa11y --json batch manifest.toml --dry-run` to check each plan against its
 source and show explicit answer deltas from an empty answer set. Use the separate
 `remediate --dry-run` command to predict guarded edits. Batch answer previews do not
 write evidence directories or call native tools.
@@ -66,7 +72,8 @@ source and plan bytes, effective settings, tool launcher identities and invocati
 Provenance includes the captured locale settings, platform, versions and schema digests.
 CLI tool paths are relative to the working directory. Bare CLI tool names use PATH.
 Relative tool paths in named workflow files are relative to the workflow file.
-Use a fresh output directory for a journal with a different run contract. The manifest
+Use a fresh output directory when the manifest, source, plan, effective options
+or required run contract changes. The manifest
 remains an explicit input. The hidden journal holds the immutable batch identity, staged
 bundles, promotion receipts and per-item terminal results. `batch.json` is a derived summary
 written when execution starts or stops. After a forced kill, its previous snapshot can lag

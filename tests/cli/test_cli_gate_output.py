@@ -16,12 +16,12 @@ from odfa11y.report import Report
 from odfa11y.report.model import ReportKind
 from odfa11y.rules import registry as rules
 from odfa11y.run.record import RunRecord, StageResult
-from odfa11y.run.review import render_review
-from odfa11y.status import Crashed, OutcomeKind, Passed, Profile, Refused
+from odfa11y.status import Crashed, OutcomeKind, Passed, Profile
 from tests.batch.test_batch import write_batch_file
 from tests.fixtures.native import native_fakes
 from tests.fixtures.plans import plan_header
-from tests.fixtures.records import document_detection, record
+from tests.fixtures.records import document_detection
+from tests.fixtures.schema import cli_payload
 from tests.fixtures.writer import make_minimal_odt
 
 
@@ -60,6 +60,7 @@ def test_production_warning_failure_preserves_findings_and_schema(
     assert (
         main(
             [
+                *(["--json"] if output_format == "json" else []),
                 "run",
                 str(source),
                 "--plan",
@@ -70,8 +71,6 @@ def test_production_warning_failure_preserves_findings_and_schema(
                 "production",
                 "--warning-policy",
                 "strict",
-                "--format",
-                output_format,
             ],
             native_tools=native_tools,
         )
@@ -82,10 +81,10 @@ def test_production_warning_failure_preserves_findings_and_schema(
     assert "failed_stage" not in stored
     assert stored["schema_version"] == 2
     if output_format == "json":
-        assert json.loads(output.out)["failed_stage"] == "audit-remediated"
+        assert cli_payload(output.out)["record"]["failed_stage"] == "audit-remediated"
     else:
         assert "Profile: production" in output.out
-        assert "Result: failed (exit 1" in output.out
+        assert "Run exit 1" in output.out
         assert "audit-remediated: gate-failed" in output.out
         assert rules.LINK001.id in (evidence / "REVIEW.html").read_text()
         assert "REVIEW.html" in output.out
@@ -112,25 +111,9 @@ def test_inspect_success_still_surfaces_warning_and_review_scope(
         == 0
     )
     output = capsys.readouterr().out
-    assert "Result: passed (exit 0" in output
+    assert "Run exit 0" in output
     assert "1 warnings" in output
     assert "REVIEW.html" in output
-
-
-@pytest.mark.parametrize("failure", ["validation failed", "executable unavailable"])
-def test_review_does_not_claim_a_failed_validator_was_not_run(failure: str) -> None:
-    data = record(status="failed", failed_stage="validate-pdf")
-    data = replace(
-        data,
-        profile=Profile.PRODUCTION,
-        stages=(data.stages[0], replace(data.stages[1], outcome=Refused(DocumentRefusal(failure)))),
-    )
-    text = render_review(data)
-    assert "Automated gates: <strong>FAILED</strong>" in text
-    assert "Assurance profile production" in text
-    assert "veraPDF did not pass" in text
-    assert "veraPDF did not run" not in text
-    assert "Human review still required" in text
 
 
 def test_pipeline_failure_shows_source_findings_and_safe_tool_details(
@@ -164,7 +147,7 @@ def test_pipeline_failure_shows_source_findings_and_safe_tool_details(
     assert main(["run", "source.odt", "--plan", str(config), "--output-dir", "evidence"]) == 3
     text = capsys.readouterr().out
     assert "audit-source: passed; 0 errors; 1 warnings" in text
-    assert "Result: failed (exit 3" in text
+    assert "Run exit 3" in text
     assert "native tool failed" in text
     assert "\x1b" not in text
     assert "\nCommand: completed" not in text

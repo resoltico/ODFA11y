@@ -2,6 +2,7 @@
 """Generated command/schema/capability references fail closed when stale."""
 
 import shutil
+import subprocess
 import sys
 lazy from pathlib import Path
 
@@ -30,3 +31,34 @@ def test_stale_interface_reference_is_rejected(
     with pytest.raises(SystemExit) as error:
         generate_reference.main()
     assert error.value.code == 1
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        (["--json", "evi"], "evidence"),
+        (["--json", "evidence", "prepare-r"], "prepare-review"),
+        (["evidence", "verify", "--external"], "--external-validator"),
+        (["evidence", "unsupported", ""], ""),
+        (["audit", "--", "--j"], ""),
+    ],
+)
+def test_generated_bash_completion_tracks_root_nested_and_literal_modes(words, expected) -> None:
+    shell = shutil.which("bash")
+    if shell is None:
+        pytest.skip("Bash is not available")
+    command = """
+source "$1"
+shift
+COMP_WORDS=(odfa11y "$@")
+COMP_CWORD=$#
+_odfa11y_complete
+printf '%s\n' "${COMPREPLY[@]}"
+"""
+    result = subprocess.run(  # noqa: S603 Fixed Bash program and synthetic arguments.
+        [shell, "-c", command, "_", str(REPOSITORY / "docs" / "odfa11y.bash"), *words],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == expected

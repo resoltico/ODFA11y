@@ -1,6 +1,6 @@
 # Application API
 
-Import `odfa11y` for the nine use cases. Use-case results have `as_dict()` and a typed
+Import `odfa11y` for in-process document and evidence operations. Use-case results have `as_dict()` and a typed
 `outcome_kind`. The CLI owns its numeric process exit mapping. Core calls produce
 no terminal output, and importing the root does not import the CLI. Preparation and
 execution can raise the documented [outcome kinds](GLOSSARY.md#outcomekind).
@@ -23,8 +23,9 @@ integrity = api.verify_evidence("evidence")
 | `export` | `ExportResult`: published PDF; validation remains a separate request. |
 | `compare` | `ComparisonResult`: fidelity report, strict flag and effective acceptance. |
 | `run` | `RunRecord`: profile, typed stage outcomes, decisions and established facts. |
-| `batch` | `BatchRecord`: recorded profile, item outcomes, pending IDs and evidence references. |
+| `batch` | `BatchRecord`: recorded profile, item outcomes, pending and remaining IDs, and evidence references. |
 | `verify_evidence` | `VerificationResult`: bundle integrity, record format, completeness, review binding and disposition. |
+| `prepare_review`, `finalize_review`, `prepare_attachment` | `OutputReceipt`: detached file destination, media type and publication state. |
 | `doctor` | `DoctorResult`: tool identities, scoped measurements and unavailable operations. |
 
 `Tools` selects LibreOffice, veraPDF and the per-native-call timeout. When a tool is
@@ -37,8 +38,8 @@ arguments. The provided environment carries the same captured locale as native e
 Recognizable ODF containers with unsupported media types retain package/structure findings;
 planning and edits remain unavailable. Unrelated inputs are refused.
 
-Audit JSON always contains an `inputs` array, for one or several sources. It is exactly
-`AuditResult.as_dict()`, not a conditional report/object array. Each input retains completed
+`AuditResult.as_dict()` contains an `inputs` array, for one or several sources.
+The CLI places this record inside the [CLI envelope](CLI.md). Each input retains completed
 reports through later failures and exposes core-owned `plannable`. Progress observers receive
 fixed steps and terminal states, with batch item IDs. Run and batch expose bounded
 `progress_failures` for ordinary callback exceptions. Delivery faults leave assurance

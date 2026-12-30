@@ -13,11 +13,12 @@ from lxml import etree
 
 from odfa11y.budget import Budget
 from odfa11y.contracts import JsonObject
-from odfa11y.errors import DocumentRefusal, OutputOccupied
+from odfa11y.errors import DocumentRefusal, IoFailure, OutputOccupied
 from odfa11y.evidence.manifest import write_manifest
 from odfa11y.evidence.paths import unsafe_reason
 from odfa11y.evidence.redact import Redactor
 from odfa11y.publish import (
+    CommittedOutputFailure,
     publish_directory,
     publish_file,
     require_empty_directory,
@@ -90,18 +91,14 @@ def write_bundle(
     staged.mkdir()
     meter = _StagedBytes(budget or Budget())
     try:
-        for name, artifact in artifacts.items():
-            publish_file(
-                staged / name,
-                lambda stream, name=name, artifact=artifact: _write_artifact(
-                    name, artifact, stream, redactor, meter
-                ),
-            )
-        write_manifest(staged, names, meter=meter.write, expected_digests=expected_digests)
+        _stage_artifacts(staged, artifacts, redactor, meter, expected_digests)
         meter.budget.check_bytes(meter.total)
         staged_identity = staged.stat()
         try:
             publish_directory(staged, target)
+        except CommittedOutputFailure:
+            meter.budget.commit(meter.total)
+            raise
         except KeyboardInterrupt as interruption:
             try:
                 committed = os.path.samestat(staged_identity, target.lstat())
@@ -115,6 +112,27 @@ def write_bundle(
     finally:
         if staged.exists():
             shutil.rmtree(staged)
+
+
+def _stage_artifacts(
+    staged: Path,
+    artifacts: Mapping[str, BundleArtifact],
+    redactor: Redactor,
+    meter: _StagedBytes,
+    expected_digests: Mapping[str, str] | None,
+) -> None:
+    try:
+        for name, artifact in artifacts.items():
+            publish_file(
+                staged / name,
+                lambda stream, name=name, artifact=artifact: _write_artifact(
+                    name, artifact, stream, redactor, meter
+                ),
+            )
+        write_manifest(staged, artifacts, meter=meter.write, expected_digests=expected_digests)
+    except CommittedOutputFailure as error:
+        message = "Could not finish staging evidence. The evidence bundle was not published."
+        raise IoFailure(message) from error
 
 
 @dataclass(slots=True)

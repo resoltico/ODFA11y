@@ -38,6 +38,8 @@
                     "regenerate-plan",
                     "rebind-plan",
                     "choose-output",
+                    "verify-output",
+                    "resume-batch",
                     "install-tool",
                     "edit-in-application",
                     "embed-resource"

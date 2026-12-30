@@ -13,14 +13,32 @@
           "id": {
             "type": "string"
           },
+          "position": {
+            "type": "integer"
+          },
           "rule": {
             "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "audit-source",
+              "remediate",
+              "audit-remediated",
+              "export-source",
+              "export-remediated",
+              "audit-pdf",
+              "validate-pdf",
+              "fidelity",
+              "publish-evidence"
+            ]
           }
         },
         "required": [
           "id",
           "artifact",
-          "rule"
+          "rule",
+          "stage",
+          "position"
         ],
         "type": "object"
       },
@@ -36,12 +54,38 @@
         }
       ]
     },
+    "attachment_binding": {
+      "enum": [
+        "passed",
+        "failed",
+        "unmeasured"
+      ]
+    },
     "completeness": {
       "enum": [
         "passed",
         "failed",
         "unmeasured"
       ]
+    },
+    "detached_problems": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "disposition": {
       "enum": [
@@ -145,12 +189,77 @@
     "reason": {
       "type": "string"
     },
+    "review_assessment": {
+      "enum": [
+        "passed",
+        "failed",
+        "unmeasured"
+      ]
+    },
     "review_binding": {
       "enum": [
         "passed",
         "failed",
         "unmeasured"
       ]
+    },
+    "review_groups": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "observations": {
+            "items": {
+              "items": false,
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "question": {
+            "additionalProperties": false,
+            "properties": {
+              "artifact": {
+                "enum": [
+                  "source",
+                  "candidate",
+                  "pdf"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "text",
+              "artifact",
+              "id"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "question",
+          "observations"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "review_policy": {
       "anyOf": [
@@ -161,6 +270,37 @@
           "type": "null"
         }
       ]
+    },
+    "review_questions": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "enum": [
+              "source",
+              "candidate",
+              "pdf"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "text",
+          "artifact",
+          "id"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "reviewer_identity": {
       "enum": [
@@ -177,7 +317,7 @@
     },
     "schema_version": {
       "enum": [
-        2
+        3
       ]
     }
   },
@@ -188,6 +328,9 @@
     "run_format",
     "completeness",
     "review_binding",
+    "review_assessment",
+    "attachment_binding",
+    "detached_problems",
     "reviewer_identity",
     "disposition",
     "reason",
@@ -195,6 +338,8 @@
     "artifact_sha256",
     "review_policy",
     "questions",
+    "review_questions",
+    "review_groups",
     "advisories",
     "external_validator",
     "outcome_kind"

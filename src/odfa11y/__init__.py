@@ -30,8 +30,15 @@ from odfa11y.application import (
 )
 from odfa11y.application.batch import BatchPreview, BulkPlan, bulk_plan, preview_batch
 from odfa11y.application.batch import batch as _batch
+from odfa11y.application.detached import finalize_review, prepare_attachment, prepare_review
 from odfa11y.application.doctor import DoctorResult
-from odfa11y.application.io_errors import check_report_destination, write_report
+from odfa11y.application.io_errors import (
+    OutputReceipt,
+    check_report_destination,
+    copy_example,
+    publish_output,
+    write_report,
+)
 from odfa11y.application.native import NativeTools
 from odfa11y.application.settings import WorkflowSettings, workflow_settings
 from odfa11y.application.tools import Tools
@@ -65,6 +72,7 @@ from odfa11y.run.record import (
     RunOutputFailure,
     RunRecord,
     SealedRunInterruption,
+    SealedRunSyncFailure,
     StageResult,
 )
 from odfa11y.status import (
@@ -77,6 +85,7 @@ from odfa11y.status import (
     Refused,
     Skipped,
     WarningPolicy,
+    combine_statuses,
 )
 from odfa11y.targets import Fingerprint, Target, TargetPath
 from odfa11y.version import __version__
@@ -107,6 +116,7 @@ __all__ = [
     "OpenDecision",
     "OutcomeKind",
     "OutputOccupied",
+    "OutputReceipt",
     "Passed",
     "PdfTarget",
     "Plan",
@@ -130,6 +140,7 @@ __all__ = [
     "RunRecord",
     "SarifOptions",
     "SealedRunInterruption",
+    "SealedRunSyncFailure",
     "Skipped",
     "SourceBinding",
     "Stage",
@@ -150,18 +161,24 @@ __all__ = [
     "bulk_plan",
     "check_plan",
     "check_report_destination",
+    "combine_statuses",
     "compare",
+    "copy_example",
     "coverage_map",
     "decode_answer",
     "diff_plans",
     "doctor",
     "explain_rule",
     "export",
+    "finalize_review",
     "format_plan",
     "invocation_failure",
     "load_plan",
     "plan",
+    "prepare_attachment",
+    "prepare_review",
     "preview_batch",
+    "publish_output",
     "registered_kinds",
     "remediate",
     "render_json",

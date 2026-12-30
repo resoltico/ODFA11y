@@ -32,16 +32,15 @@ from tests.fixtures.writer import make_minimal_odt
         "compare",
         "run",
         "batch",
-        "verify-evidence",
+        "evidence",
+        "example",
         "doctor",
     ],
 )
 def test_every_command_help_has_examples_accepted_by_its_parser(
     name: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with pytest.raises(SystemExit) as raised:
-        main([name, "--help"])
-    assert raised.value.code == 0
+    assert main([name, "--help"]) == 0
     captured = capsys.readouterr()
     assert not captured.err
     help_text = captured.out
@@ -55,7 +54,7 @@ def test_every_command_help_has_examples_accepted_by_its_parser(
             continue
         if ">" in words:
             words = words[: words.index(">")]
-        build_parser().parse_args(words[1:])
+        build_parser().parse_args(words[2:] if words[1] == "--json" else words[1:])
         seen += 1
     assert seen > 0, name
 
@@ -64,9 +63,7 @@ def test_bare_invocation_shows_workflow_without_executing(
     capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(SystemExit) as raised:
-        main([])
-    assert raised.value.code == 4
+    assert main([]) == 4
     captured = capsys.readouterr()
     assert not captured.out
     assert "Workflow" in captured.err
@@ -75,9 +72,7 @@ def test_bare_invocation_shows_workflow_without_executing(
 
 
 def test_command_typo_suggests_without_executing(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as raised:
-        main(["audti", "absent.odt"])
-    assert raised.value.code == 4
+    assert main(["audti", "absent.odt"]) == 4
     captured = capsys.readouterr()
     assert "maybe you meant 'audit'" in captured.err
     assert not captured.out
@@ -89,16 +84,20 @@ def test_next_command_handles_shell_names_and_leading_dash() -> None:
     report.raise_(rules.META001, decision=OpenDecision(COMMON_KINDS[1], None, {}))
     hint = audit_next_step(AuditResult((AuditInput(report.sources[0], (report,)),)))
     assert hint is not None
-    command = hint.splitlines()[0].removeprefix("Next: ")
-    assert shlex.split(command) == ["odfa11y", "plan", "create", "--", str(source)]
-    assert build_parser().parse_args(shlex.split(command)[1:]).source == source
+    assert "with a named output" in hint
+    assert hint.splitlines()[1] == f"Plan source: {source}"
 
 
 @pytest.mark.parametrize(("kind", "source"), [("pdf", "a.pdf"), ("odf", "a\n.odt")])
-def test_no_invalid_or_unfaithful_copyable_next_commands(kind: str, source: str) -> None:
+def test_guidance_preserves_paths_as_inert_text(kind: str, source: str) -> None:
     report = Report(kind=ReportKind(kind), subject=source, _sources=(Path(source),))
     report.raise_(rules.META001, decision=OpenDecision(COMMON_KINDS[1], None, {}))
-    assert audit_next_step(AuditResult((AuditInput(report.sources[0], (report,)),))) is None
+    hint = audit_next_step(AuditResult((AuditInput(report.sources[0], (report,)),)))
+    if kind == "pdf":
+        assert hint is None
+    else:
+        assert hint is not None
+        assert hint.splitlines()[1] == r"Plan source: a\x0a.odt"
 
 
 def test_unreadable_document_does_not_offer_template() -> None:
@@ -149,9 +148,7 @@ def test_parser_errors_escape_terminal_controls_before_execution(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(SystemExit) as raised:
-        main(arguments)
-    assert raised.value.code == 4
+    assert main(arguments) == 4
     captured = capsys.readouterr()
     assert not captured.out
     assert "\x1b" not in captured.err

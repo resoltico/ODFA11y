@@ -22,6 +22,7 @@ from tests.fixtures.pdf import register, tagged_writer
 from tests.fixtures.plans import plan_header
 from tests.fixtures.probes import conclusive_probe
 from tests.fixtures.runs import RunSettings, run_batch
+from tests.fixtures.schema import cli_payload
 from tests.fixtures.writer import make_minimal_odt
 lazy from odfa11y.native.libreoffice import ExportSettings
 
@@ -56,10 +57,10 @@ def test_invalid_predictor_refuses_and_retains_mixed_audits(
     assert "Malformed PDF stream decoding parameters" in report.findings[0].message
     with pytest.raises(ToolFailure, match="Malformed PDF stream decoding parameters"):
         compare_pdfs(good, bad, Pagination.SAME())
-    assert main(["audit", str(good), str(bad), str(good), "--format", "json"]) == 2
+    assert main(["--json", "audit", str(good), str(bad), str(good)]) == 2
     output = capsys.readouterr()
     assert not output.err
-    payload = json.loads(output.out)
+    payload = cli_payload(output.out)
     assert payload["outcome_kind"] == "errors"
     reports = [report for item in payload["inputs"] for report in item["reports"]]
     assert len(reports) == 3
@@ -114,7 +115,7 @@ def test_bad_exported_predictor_keeps_batch_failure_evidence_and_continues(
     result = run_batch(manifest, tmp_path / "out", RunSettings(), native_tools=native_tools)
     assert [item.outcome_kind for item in result.items] == ["execution-failure", "passed"]
     assert result.items[0].failed_stage == "audit-pdf"
-    assert result.items[1].status == "completed"
+    assert result.items[1].status == "recorded"
     bundle = tmp_path / "out" / "refused"
     record = json.loads((bundle / "run.json").read_text())
     audit = next(stage for stage in record["stages"] if stage["name"] == "audit-pdf")

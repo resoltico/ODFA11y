@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Acceptance controls for the independently reported plan and CLI defects."""
 
-import json
 from pathlib import Path
 
 import pytest
@@ -10,7 +9,7 @@ import odfa11y as api
 from odfa11y.cli import main
 from tests.fixtures.documents import Variant, make_flat
 from tests.fixtures.plans import plan_header
-from tests.fixtures.schema import assert_record_schema
+from tests.fixtures.schema import assert_cli_schema
 from tests.fixtures.writer import make_minimal_odt
 
 
@@ -46,24 +45,24 @@ def test_regeneration_advice_names_the_available_command(tmp_path: Path, capsys)
     source.write_bytes(source.read_bytes() + b"\n")
     assert main(["plan", "check", str(source), str(plan)]) == 4
     err = capsys.readouterr().err
-    assert "odfa11y plan create SOURCE" in err
+    assert "create a fresh plan with a named output" in err
     assert "--from" not in err
-    assert main(["plan", "create", str(source)]) == 0
+    assert main(["plan", "create", str(source), "--output", "-"]) == 0
     assert "schema_version = 2" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("mode", ["json", "sarif"])
-def test_selected_mode_survives_parser_error(mode: str, capsys) -> None:
-    assert main(["audit", f"--format={mode}", "--width", "BAD", "source.odt"]) == 4
-    payload = json.loads(capsys.readouterr().out)
-    if mode == "json":
-        assert payload["kind"] == "invocation-failure"
-        assert payload["error"]["outcome_kind"] == "usage-error"
-        assert_record_schema(api.invocation_failure(api.InvalidOption("Bad width.")))
-    else:
-        (invocation,) = payload["runs"][0]["invocations"]
-        assert invocation["executionSuccessful"] is False
-        assert invocation["exitCode"] == 4
+def test_selected_mode_survives_parser_error(capsys) -> None:
+    assert main(["--json", "audit", "--width", "BAD", "source.odt"]) == 4
+    response = capsys.readouterr()
+    payload = assert_cli_schema(response.out)
+    assert payload["kind"] == "invocation-error"
+    assert payload["failure"]["outcome_kind"] == "usage-error"
+    assert not response.err
+
+    assert main(["audit", "--sarif", "-", "--width", "BAD", "source.odt"]) == 4
+    response = capsys.readouterr()
+    assert not response.out
+    assert "usage:" in response.err
 
 
 def test_contrast_failure_has_artifact_bound_review_questions(tmp_path: Path) -> None:

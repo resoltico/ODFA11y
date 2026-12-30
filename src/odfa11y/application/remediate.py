@@ -7,15 +7,22 @@ from dataclasses import replace
 from pathlib import Path
 
 from odfa11y.capture import capture_source
-from odfa11y.errors import IoFailure
+from odfa11y.errors import Failure, IoFailure
 from odfa11y.odf import OdfDocument
 from odfa11y.plans import Plan
-from odfa11y.publish import publish_file, require_distinct, require_file_destination
+from odfa11y.publish import (
+    CommittedOutputFailure,
+    PublicationInterruption,
+    publish_file,
+    require_distinct,
+    require_file_destination,
+)
 from odfa11y.remediate.candidate import Candidate, RefusedCandidate
 from odfa11y.remediate.catalogue import load_plan
 from odfa11y.remediate.compile import compile_decisions
 from odfa11y.remediate.execute import execute_decisions, require_remediable
 from odfa11y.remediate.result import PublicationState, RemediationResult
+from odfa11y.status import OutcomeKind
 
 
 def remediate(
@@ -65,10 +72,17 @@ def finish_candidate(
             with path.open("rb") as staged:
                 shutil.copyfileobj(staged, stream)
 
-        publish_file(destination, write, replace=replace_existing)
+        failure = None
+        try:
+            publish_file(destination, write, replace=replace_existing)
+        except CommittedOutputFailure as error:
+            failure = error.as_record()
+        except PublicationInterruption as error:
+            failure = Failure("remediation-interrupted", str(error), OutcomeKind.EXECUTION_FAILURE)
     return replace(
         candidate.result,
         _source=source,
         _destination=destination,
         publication=PublicationState.PUBLISHED,
+        output_failure=failure,
     )

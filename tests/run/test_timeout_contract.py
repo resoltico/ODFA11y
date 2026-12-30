@@ -67,9 +67,7 @@ def test_valid_fractional_and_portable_boundary_values(value: float) -> None:
 @pytest.mark.parametrize("value", ["0", "-1", "nan", str(10**400), "4294968"])
 def test_cli_timeout_errors_exit_usage_status_before_outputs(tmp_path: Path, value: str) -> None:
     output = tmp_path / "output.pdf"
-    with pytest.raises(SystemExit) as exc:
-        main(["export", str(tmp_path / "source.odt"), str(output), "--timeout", value])
-    assert exc.value.code == 4
+    assert main(["export", str(tmp_path / "source.odt"), str(output), "--timeout", value]) == 4
     assert not output.exists()
 
 

@@ -72,8 +72,9 @@ def test_real_process_interruption_keeps_completed_evidence_and_pending_ids(
         assert summary["status"] == "interrupted"
         assert summary["outcome_kind"] == "execution-failure"
         assert summary["pending_ids"] == ["third"]
+        assert summary["remaining_ids"] == ["second", "third"]
         assert [item["status"] for item in summary["items"]] == [
-            "completed",
+            "recorded",
             "interrupted",
             "pending",
         ]
@@ -81,6 +82,22 @@ def test_real_process_interruption_keeps_completed_evidence_and_pending_ids(
         assert not (output / "second").exists()
         assert not (output / "third").exists()
         assert str(tmp_path) not in json.dumps(summary)
+        first = (output / "first" / "manifest.json").read_bytes()
+        assert (
+            main([
+                "batch",
+                str(manifest),
+                "--output-dir",
+                str(output),
+                "--profile",
+                "source",
+                "--resume",
+            ])
+            == 0
+        )
+        assert (output / "first" / "manifest.json").read_bytes() == first
+        assert all(check_bundle(output / name) == [] for name in ("first", "second", "third"))
+        assert json.loads((output / "batch.json").read_bytes())["remaining_ids"] == []
     finally:
         if child.is_alive():
             child.kill()

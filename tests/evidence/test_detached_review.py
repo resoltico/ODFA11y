@@ -10,6 +10,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 import odfa11y as api
+from odfa11y.application import detached
 from odfa11y.errors import PackageError
 from odfa11y.evidence.manifest import write_manifest
 from odfa11y.progress import ProgressEvent, Step, StepState
@@ -43,16 +44,16 @@ def rewrite_manifest(bundle: Path) -> None:
 
 def review_document(result: api.VerificationResult) -> dict[str, object]:
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "manifest_sha256": result.manifest_sha256,
         "artifact_sha256": result.artifact_sha256,
-        "policy": "production-1",
+        "policy": "production-2",
         "reviewer": "Example review operator",
         "reviewed_at": "2026-12-29T12:00:00Z",
         "decision": "approve",
         "rationale": "Synthetic workflow test covering the observed questions.",
         "answers": dict.fromkeys(result.questions, "accept"),
-        "contract": "artifact-review-2026-12-schema-diagnostics",
+        "contract": "artifact-review-2026-12-explicit-decision",
         "exceptions": {item.id: "Reviewed the advisory." for item in result.advisories},
     }
 
@@ -112,20 +113,21 @@ def test_manifest_byte_only_change_invalidates_prior_review(production: Path) ->
         ("run", "assurance-2026-12-validator-findings", "Generate a fresh evidence bundle"),
         ("run", "assurance-2026-12-sealed-ledger", "Generate a fresh evidence bundle"),
         ("run", "assurance-2026-12-validator-counts", "Generate a fresh evidence bundle"),
-        ("review", "artifact-review-2026-12-observations", "Record a new detached review"),
-        ("review", "artifact-review-2026-12-context-review", "Record a new detached review"),
-        ("review", "artifact-review-2026-12-evidence-review", "Record a new detached review"),
-        ("review", "artifact-review-2026-12-invocation-provenance", "Record a new detached review"),
-        ("review", "artifact-review-2026-12-validator-stdout", "Record a new detached review"),
-        ("review", "artifact-review-2026-12-native-version-probes", "Record a new detached review"),
+        ("review", "artifact-review-2026-12-schema-diagnostics", "Prepare a fresh review"),
+        ("review", "artifact-review-2026-12-observations", "Prepare a fresh review"),
+        ("review", "artifact-review-2026-12-context-review", "Prepare a fresh review"),
+        ("review", "artifact-review-2026-12-evidence-review", "Prepare a fresh review"),
+        ("review", "artifact-review-2026-12-invocation-provenance", "Prepare a fresh review"),
+        ("review", "artifact-review-2026-12-validator-stdout", "Prepare a fresh review"),
+        ("review", "artifact-review-2026-12-native-version-probes", "Prepare a fresh review"),
         (
             "review",
             "artifact-review-2026-12-validator-artifact-binding",
-            "Record a new detached review",
+            "Prepare a fresh review",
         ),
-        ("review", "artifact-review-2026-12-validator-findings", "Record a new detached review"),
-        ("review", "artifact-review-2026-12-sealed-ledger", "Record a new detached review"),
-        ("review", "artifact-review-2026-12-validator-counts", "Record a new detached review"),
+        ("review", "artifact-review-2026-12-validator-findings", "Prepare a fresh review"),
+        ("review", "artifact-review-2026-12-sealed-ledger", "Prepare a fresh review"),
+        ("review", "artifact-review-2026-12-validator-counts", "Prepare a fresh review"),
     ],
 )
 def test_context_review_cutover_refuses_both_contract_directions(
@@ -173,10 +175,10 @@ def test_a_matching_manifest_cannot_excuse_missing_run_artifacts(production: Pat
 @pytest.mark.parametrize(
     ("updates", "expected"),
     [
-        ({"policy": "retired-policy"}, "supported format"),
-        ({"answers": {}}, "complete question set"),
-        ({"schema_version": 0}, "supported format"),
-        ({"reviewed_at": "2026-12-29"}, "UTC timestamp"),
+        ({"policy": "retired-policy"}, "review-malformed"),
+        ({"answers": {}}, "review-question-unanswered"),
+        ({"schema_version": 0}, "review-malformed"),
+        ({"reviewed_at": "2026-12-29"}, "review-assessor"),
     ],
 )
 def test_incomplete_or_incompatible_review_refuses(
@@ -188,8 +190,10 @@ def test_incomplete_or_incompatible_review_refuses(
     document = review_document(api.verify_evidence(production))
     review.write_text(json.dumps(document | updates), encoding="utf-8")
     result = api.verify_evidence(production, review=review)
-    assert result.review_binding == "failed"
-    assert expected in result.problems[0]
+    assert [problem.code for problem in result.detached_problems] == [expected]
+    assert result.review_binding == (
+        "passed" if expected == "review-question-unanswered" else "failed"
+    )
     assert result.disposition == "incomplete"
 
 
@@ -393,7 +397,7 @@ def test_only_individually_bound_advisories_can_be_excepted(tmp_path: Path) -> N
     assert api.verify_evidence(bundle, review=review).disposition == "incomplete"
 
     review.write_text(json.dumps({**data, "exceptions": {"foreign-warning": "reviewed"}}))
-    assert api.verify_evidence(bundle, review=review).review_binding == "failed"
+    assert api.verify_evidence(bundle, review=review).review_assessment == "failed"
 
     review.write_text(json.dumps(data))
     assert api.verify_evidence(bundle, review=review).disposition == "eligible"
@@ -435,5 +439,137 @@ def test_detached_review_requires_the_exact_contrast_group(tmp_path: Path) -> No
     answers["source.contrast.remaining.65.66.2"] = "accept"
     approval.write_text(json.dumps(review | {"answers": answers}))
     failed = api.verify_evidence(bundle, review=approval)
-    assert failed.review_binding == "failed"
-    assert "complete question set" in failed.problems[0]
+    assert failed.review_binding == "passed"
+    assert failed.review_assessment == "failed"
+    assert [problem.code for problem in failed.detached_problems] == ["review-question-unknown"]
+
+
+def test_detached_authoring_requires_an_explicit_decision_on_current_bytes(
+    production: Path,
+) -> None:
+    root = production.parent
+    draft, final = root / "draft.json", root / "final.json"
+    original = {path: path.read_bytes() for path in production.iterdir() if path.is_file()}
+    assert api.prepare_review(production, draft).state == "published"
+    assert api.verify_evidence(production, review=draft).review_binding != "passed"
+    value = json.loads(draft.read_bytes())
+    Draft202012Validator(read_schema("review-draft")).validate(value)
+    assert value["answers"]
+    assert all(answer is None for answer in value["answers"].values())
+    assert all(value[key] is None for key in ("reviewer", "reviewed_at", "rationale", "decision"))
+    assert {item["id"] for item in value["questions"]} == set(value["answers"])
+    with pytest.raises(PackageError, match="explicitly"):
+        api.finalize_review(production, draft, final)
+    assert not final.exists()
+
+    value.update(
+        reviewer="Synthetic reviewer",
+        reviewed_at="2026-12-29T12:00:00Z",
+        rationale="A decisive blocker is sufficient for a rejection.",
+        decision="reject",
+    )
+    draft.write_text(json.dumps(value), encoding="utf-8")
+    assert api.finalize_review(production, draft, final).state == "published"
+    decision = json.loads(final.read_bytes())
+    assert decision["answers"] == decision["exceptions"] == {}
+    result = api.verify_evidence(production, review=final)
+    assert result.disposition == "blocked"
+    assert result.review_binding == result.review_assessment == "passed"
+    assert result.outcome_kind == "errors"
+
+    value["decision"] = "approve"
+    draft.write_text(json.dumps(value), encoding="utf-8")
+    approval = root / "approval.json"
+    with pytest.raises(PackageError, match="every required question"):
+        api.finalize_review(production, draft, approval)
+    assert not approval.exists()
+
+    value["answers"] = dict.fromkeys(value["answers"], "accept")
+    value["exceptions"] = dict.fromkeys(value["exceptions"], "Reviewed in this test.")
+    draft.write_text(json.dumps(value), encoding="utf-8")
+    assert api.finalize_review(production, draft, approval).state == "published"
+    assert api.verify_evidence(production, review=approval).disposition == "eligible"
+    assert all(path.read_bytes() == data for path, data in original.items())
+    path = production / "manifest.json"
+    path.write_bytes(path.read_bytes() + b"\n")
+    with pytest.raises(PackageError, match="does not bind"):
+        api.finalize_review(production, draft, root / "new.json")
+
+
+def test_requested_review_and_attachment_are_assessed_independently(production: Path) -> None:
+    root = production.parent
+    approval, declaration, report = (
+        root / "approval.json",
+        root / "attachment.json",
+        root / "report",
+    )
+    approved = review_document(api.verify_evidence(production))
+    approval.write_text(json.dumps(approved), encoding="utf-8")
+    report.write_bytes(b"Invented external validator observation")
+    kwargs = {"tool": "External reader", "scope": "Synthetic", "privacy": "No private data"}
+    assert api.prepare_attachment(production, report, declaration, **kwargs).state == "published"
+    valid = api.verify_evidence(
+        production, review=approval, external_validator=(declaration, report)
+    )
+    assert valid.disposition == "eligible"
+    assert valid.review_binding == valid.attachment_binding == "passed"
+
+    report.write_bytes(b"Changed bytes")
+    failed = api.verify_evidence(
+        production, review=approval, external_validator=(declaration, report)
+    )
+    assert failed.review_binding == failed.review_assessment == "passed"
+    assert failed.attachment_binding == "failed"
+    assert failed.disposition == "incomplete"
+    assert failed.outcome_kind == "errors"
+
+    approval.write_text(json.dumps(approved | {"decision": "reject", "answers": {}}))
+    failed = api.verify_evidence(
+        production, review=approval, external_validator=(declaration, report)
+    )
+    assert failed.disposition == "blocked"
+    assert failed.attachment_binding == "failed"
+    assert failed.review_assessment == "passed"
+
+    approval.write_text("{", encoding="utf-8")
+    failed = api.verify_evidence(
+        production, review=approval, external_validator=(declaration, report)
+    )
+    assert failed.attachment_binding == failed.review_binding == "failed"
+    assert len(failed.detached_problems) == 2
+
+
+def test_prepare_refuses_impossible_final_or_draft_size(production: Path, monkeypatch) -> None:
+    output = production.parent / "draft.json"
+    with monkeypatch.context() as changes:
+        changes.setattr(detached, "MAX_REVIEW_BYTES", 80)
+        with pytest.raises(PackageError, match="reader limit"):
+            api.prepare_review(production, output)
+    monkeypatch.setattr(detached, "MAX_DRAFT_BYTES", 80)
+    with pytest.raises(PackageError, match="reader limit"):
+        api.prepare_review(production, output)
+    assert not output.exists()
+
+
+def test_detached_destinations_cannot_alias_input_or_bundle(production: Path) -> None:
+    with pytest.raises(api.OutputOccupied, match="outside"):
+        api.prepare_review(production, production / "subdir" / "draft.json")
+    report = production.parent / "report.txt"
+    report.write_bytes(b"Keep me")
+    with pytest.raises(api.OutputOccupied):
+        api.prepare_attachment(
+            production, report, report, tool="Example", scope="Local", privacy="Synthetic"
+        )
+    assert report.read_bytes() == b"Keep me"
+    assert api.verify_evidence(production).completeness == "passed"
+
+
+def test_rejected_answer_is_reported_before_missing_exception(production: Path) -> None:
+    review = production.parent / "contradiction.json"
+    record = review_document(api.verify_evidence(production))
+    question = api.verify_evidence(production).questions[0]
+    review.write_text(json.dumps(record | {"answers": {question: "reject"}, "exceptions": {}}))
+    failed = api.verify_evidence(production, review=review)
+    assert failed.review_binding == "passed"
+    assert failed.review_assessment == "failed"
+    assert [problem.code for problem in failed.detached_problems] == ["review-contradiction"]

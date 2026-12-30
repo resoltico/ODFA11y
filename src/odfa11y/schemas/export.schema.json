@@ -3,6 +3,99 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "failure": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "outcome_kind": {
+              "enum": [
+                "errors",
+                "execution-failure",
+                "usage-error"
+              ]
+            },
+            "problems": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "remedy": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "enum": [
+                        "regenerate-plan",
+                        "rebind-plan",
+                        "choose-output",
+                        "verify-output",
+                        "resume-batch",
+                        "install-tool",
+                        "edit-in-application",
+                        "embed-resource"
+                      ]
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "target": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "action",
+                    "target",
+                    "detail"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "outcome_kind",
+            "remedy",
+            "problems",
+            "details"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "outcome_kind": {
       "enum": [
         "passed",
@@ -17,12 +110,13 @@
     },
     "schema_version": {
       "enum": [
-        2
+        3
       ]
     }
   },
   "required": [
     "schema_version",
+    "failure",
     "output_name",
     "outcome_kind"
   ],

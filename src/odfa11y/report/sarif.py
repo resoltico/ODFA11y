@@ -3,7 +3,7 @@
 
 import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
@@ -43,9 +43,13 @@ class SarifSource:
 @dataclass(frozen=True, slots=True)
 class SarifSources:
     entries: tuple[SarifSource, ...]
+    _index: dict[Path, SarifSource] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_index", {entry.requested: entry for entry in self.entries})
 
     def source(self, path: Path) -> SarifSource:
-        selected = next((entry for entry in self.entries if entry.requested == path), None)
+        selected = self._index.get(path)
         if selected is None:
             message = "SARIF requires a preflight identity for every report source."
             raise InvalidOption(message)

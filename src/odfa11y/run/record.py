@@ -10,7 +10,7 @@ from importlib import metadata
 from typing import Annotated, Literal, get_args
 
 from odfa11y.contracts import JsonProperty, Pattern, record_dict
-from odfa11y.errors import Failure, IoFailure
+from odfa11y.errors import Failure, IoFailure, Remedy, RemedyAction
 from odfa11y.native.libreoffice import pdf_export_options
 from odfa11y.native.tools import NativeLocale, Toolchain
 from odfa11y.odf import Detection, provenance
@@ -119,9 +119,17 @@ class Trace:
     reviewed: tuple[TraceDecision, ...] = ()
 
     @property
+    def mismatch_message(self) -> str:
+        return f"{self.location}: {self.detail}"
+
+    @property
     def assessment(
         self,
-    ) -> Literal["reviewed-change-survived", "observed-preserved", "review-needed"]:
+    ) -> Literal[
+        "reviewed-change-survived", "observed-preserved", "review-needed", "blocking-mismatch"
+    ]:
+        if self.state == "mismatch":
+            return "blocking-mismatch"
         if self.state != "matched":
             return "review-needed"
         if self.reviewed and self.source_values != self.candidate_values:
@@ -264,18 +272,20 @@ class RunRecord:
 
 @dataclass(frozen=True, slots=True)
 class RunOutputFailure:
-    """A sealed primary run and a failed optional side output."""
+    """A sealed primary run with a secondary output or durability failure."""
 
     evidence_directory: str
     evidence_outcome: OutcomeKind
-    private_validator_report: Failure
-    private_output: Literal["unavailable", "write-failed"]
+    failure: Failure
+    output_phase: Literal[
+        "private-unavailable", "private-write", "private-after-commit", "evidence-sync"
+    ]
     evidence_status: Literal["sealed"] = field(default="sealed", init=False)
     outcome_kind: Literal[OutcomeKind.EXECUTION_FAILURE] = field(
         default=OutcomeKind.EXECUTION_FAILURE, init=False
     )
     kind: Literal["run-output-failure"] = field(default="run-output-failure", init=False)
-    schema_version: Literal[1] = field(default=1, init=False)
+    schema_version: Literal[2] = field(default=2, init=False)
 
     def as_dict(self) -> JsonObject:
         return record_dict(self)
@@ -287,15 +297,35 @@ class PrivateValidatorReportError(IoFailure):
     code = "private-validator-output-failed"
 
     def __init__(
-        self, record: RunRecord, directory: str, message: str, *, unavailable: bool = False
+        self,
+        record: RunRecord,
+        directory: str,
+        message: str,
+        *,
+        unavailable: bool = False,
+        committed: bool = False,
     ) -> None:
+        super().__init__(message, remedy=Remedy(RemedyAction.VERIFY_OUTPUT) if committed else None)
+        self.record = record
+        phase = (
+            "private-unavailable"
+            if unavailable
+            else ("private-after-commit" if committed else "private-write")
+        )
+        self.outcome = RunOutputFailure(directory, record.outcome_kind, self.as_record(), phase)
+
+
+class SealedRunSyncFailure(IoFailure):
+    """The run primary evidence was committed with unconfirmed durability."""
+
+    code = "evidence-sync-failed"
+    default_remedy = Remedy(RemedyAction.VERIFY_OUTPUT)
+
+    def __init__(self, record: RunRecord, directory: str, message: str) -> None:
         super().__init__(message)
         self.record = record
         self.outcome = RunOutputFailure(
-            directory,
-            record.outcome_kind,
-            self.as_record(),
-            "unavailable" if unavailable else "write-failed",
+            directory, record.outcome_kind, self.as_record(), "evidence-sync"
         )
 
 

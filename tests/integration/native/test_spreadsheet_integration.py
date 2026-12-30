@@ -234,7 +234,7 @@ def test_the_pipeline_exports_a_calc_spreadsheet_and_audits_its_pdf(
         json.loads((tmp_path / "out" / "manifest.json").read_text())["files"]
     )
     assert "Apples" in pdf_text(tmp_path / "out" / "remediated.pdf")
-    assert 'id="review-questions"' in (tmp_path / "out" / "REVIEW.html").read_text()
+    assert 'id="checklist"' in (tmp_path / "out" / "REVIEW.html").read_text()
 
 
 def test_renaming_a_sheet_changes_the_printed_header_and_the_fidelity_gate_says_so(

@@ -1,26 +1,65 @@
 # Generated from the odfa11y CLI parser.
 _odfa11y_complete() {
-  local current="${COMP_WORDS[COMP_CWORD]}" words=""
-  if [ "$COMP_CWORD" -eq 1 ]; then
-    words="audit plan remediate export compare run batch verify-evidence doctor config explain"
-  else
-    case "${COMP_WORDS[1]}" in
-      audit) words="--help --schema --pdf-target --verapdf --timeout --format --strict --source-root --output --replace --quiet --width --severity --rule --limit --group" ;;
-      plan) words="--help" ;;
-      remediate) words="--help --plan --dry-run --replace --format" ;;
-      export) words="--help --soffice --timeout --replace --format" ;;
-      compare) words="--help --plan --diff-dir --soffice --timeout --format --strict --source-root --output --replace --quiet --width --severity --rule --limit --group" ;;
-      run) words="--help --plan --output-dir --config --profile --warning-policy --pdf-target --quiet --wall-time --evidence-bytes --soffice --verapdf --timeout --format --private-validator-report" ;;
-      batch) words="--help --output-dir --config --profile --warning-policy --pdf-target --quiet --wall-time --evidence-bytes --soffice --verapdf --timeout --format --dry-run --resume --generate-plans" ;;
-      verify-evidence) words="--help --review --external-validator --format" ;;
-      doctor) words="--help --soffice --timeout --verapdf --format" ;;
-      config) words="--help --config --profile --warning-policy --pdf-target --quiet --wall-time --evidence-bytes --soffice --verapdf --timeout --format" ;;
-      explain) words="--help --format" ;;
-    esac
-  fi
+  local current="${COMP_WORDS[COMP_CWORD]}" words="" scope="" token word
+  local index
   COMPREPLY=()
-  local word
-  while IFS= read -r word; do COMPREPLY+=("$word"); done \
-    < <(compgen -W "$words" -- "$current")
+  for ((index=1; index<COMP_CWORD; index++)); do
+    token="${COMP_WORDS[index]}"
+    [ "$token" = "--" ] && return
+    [ "$index" = 1 ] && [ "$token" = "--json" ] && continue
+    case "$scope:$token" in
+      ":audit") scope="audit" ;;
+      ":plan") scope="plan" ;;
+      ":remediate") scope="remediate" ;;
+      ":export") scope="export" ;;
+      ":compare") scope="compare" ;;
+      ":run") scope="run" ;;
+      ":batch") scope="batch" ;;
+      ":evidence") scope="evidence" ;;
+      ":example") scope="example" ;;
+      ":doctor") scope="doctor" ;;
+      ":config") scope="config" ;;
+      ":explain") scope="explain" ;;
+      "plan:create") scope="plan create" ;;
+      "plan:check") scope="plan check" ;;
+      "plan:diff") scope="plan diff" ;;
+      "plan:format") scope="plan format" ;;
+      "evidence:verify") scope="evidence verify" ;;
+      "evidence:prepare-review") scope="evidence prepare-review" ;;
+      "evidence:finalize-review") scope="evidence finalize-review" ;;
+      "evidence:prepare-attachment") scope="evidence prepare-attachment" ;;
+      "example:copy") scope="example copy" ;;
+      "plan:"*) return ;;
+      "evidence:"*) return ;;
+      "example:"*) return ;;
+      :*) return ;;
+    esac
+  done
+  case "$scope" in
+    "") words="audit plan remediate export compare run batch evidence example doctor config explain -h --help --version" ;;
+    "audit") words="-h --help --version --schema --pdf-target --verapdf --timeout --strict --source-root --sarif --details --replace --quiet --width --severity --rule --limit --group" ;;
+    "plan") words="create check diff format -h --help --version" ;;
+    "plan create") words="-h --help --version --output --replace --all" ;;
+    "plan check") words="-h --help --version" ;;
+    "plan diff") words="-h --help --version" ;;
+    "plan format") words="-h --help --version --output --replace" ;;
+    "remediate") words="-h --help --version --plan --dry-run --replace" ;;
+    "export") words="-h --help --version --soffice --timeout --replace" ;;
+    "compare") words="-h --help --version --plan --diff-dir --soffice --timeout --strict --source-root --sarif --details --replace --quiet --width --severity --rule --limit --group" ;;
+    "run") words="-h --help --version --plan --output-dir --config --profile --warning-policy --pdf-target --quiet --wall-time --evidence-bytes --soffice --verapdf --timeout --private-validator-report" ;;
+    "batch") words="-h --help --version --output-dir --config --profile --warning-policy --pdf-target --quiet --wall-time --evidence-bytes --soffice --verapdf --timeout --dry-run --resume --generate-plans" ;;
+    "evidence") words="verify prepare-review finalize-review prepare-attachment -h --help --version" ;;
+    "evidence verify") words="-h --help --version --review --external-validator" ;;
+    "evidence prepare-review") words="-h --help --version --output" ;;
+    "evidence finalize-review") words="-h --help --version --output" ;;
+    "evidence prepare-attachment") words="-h --help --version --tool --scope --privacy --output" ;;
+    "example") words="copy -h --help --version" ;;
+    "example copy") words="-h --help --version" ;;
+    "doctor") words="-h --help --version --soffice --timeout --verapdf" ;;
+    "config") words="-h --help --version --config --profile --warning-policy --pdf-target --quiet --wall-time --evidence-bytes --soffice --verapdf --timeout" ;;
+    "explain") words="-h --help --version" ;;
+  esac
+  [ "$COMP_CWORD" = 1 ] && words="$words --json"
+  while IFS= read -r word; do COMPREPLY+=("$word"); done < <(compgen -W "$words" -- "$current")
 }
 complete -o default -F _odfa11y_complete odfa11y

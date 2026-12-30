@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from jsonschema import Draft202012Validator
 
 import odfa11y as api
 from odfa11y.cli import main
@@ -17,9 +16,8 @@ from odfa11y.rules import registry as rules
 from tests.batch.test_batch import write_batch_file
 from tests.fixtures.documents import Variant, make_flat, make_package
 from tests.fixtures.native import native_fakes, refusing
-from tests.fixtures.paths import REPOSITORY
 from tests.fixtures.plans import plan_header
-from tests.fixtures.schema import assert_record_schema
+from tests.fixtures.schema import assert_cli_schema, assert_record_schema, cli_payload
 from tests.fixtures.writer import make_minimal_odt
 
 COMMANDS = (
@@ -30,7 +28,7 @@ COMMANDS = (
     "compare",
     "run",
     "batch",
-    "verify-evidence",
+    "evidence",
     "doctor",
 )
 
@@ -51,7 +49,7 @@ def test_json_is_exactly_the_result_contract(tmp_path: Path, capsys, command: st
             arguments = [command, str(source)]
         case "plan":
             result = api.plan(source)
-            arguments = [command, "create", str(source)]
+            arguments = [command, "create", str(source), "--output", str(cli_dir / "plan.toml")]
         case "remediate":
             result = api.remediate(source, api_dir / "reviewed.odt", plan)
             arguments = [command, str(source), str(cli_dir / "reviewed.odt"), "--plan", str(plan)]
@@ -84,22 +82,34 @@ def test_json_is_exactly_the_result_contract(tmp_path: Path, capsys, command: st
                 "--profile",
                 "source",
             ]
-        case "verify-evidence":
+        case "evidence":
             directory = api_dir / "evidence"
             api.run(source, plan, directory, profile=api.Profile.SOURCE)
             result = api.verify_evidence(directory)
-            arguments = [command, str(directory)]
+            arguments = [command, "verify", str(directory)]
         case "doctor":
             result = api.doctor(native_tools=native)
             arguments = [command]
     expected = assert_record_schema(result)
-    assert main([*arguments, "--format", "json"], native_tools=native) == command_exit(
-        result.outcome_kind
-    )
+    assert main(["--json", *arguments], native_tools=native) == command_exit(result.outcome_kind)
     captured = capsys.readouterr()
-    assert json.loads(captured.out) == expected
+    envelope = assert_cli_schema(captured.out)
+    assert envelope["outcome_kind"] == result.outcome_kind
+    _assert_projection(command, envelope["payload"], expected, cli_dir)
     assert not captured.err
     assert source.read_bytes() == original
+
+
+def _assert_projection(command, payload, expected, cli_dir) -> None:
+    match command:
+        case "plan":
+            assert payload["plan"] == expected
+            assert payload["output"]["state"] == "published"
+        case "run":
+            assert payload["record"] == expected
+            assert payload["evidence_directory"] == str(cli_dir / "evidence")
+        case _:
+            assert payload == expected
 
 
 @pytest.mark.parametrize("count", [1, 2])
@@ -108,15 +118,13 @@ def test_audit_cardinality_does_not_change_the_json_envelope(
 ) -> None:
     paths = [make_minimal_odt(tmp_path / f"source-{index}.odt") for index in range(count)]
     expected = assert_record_schema(api.audit(paths))
-    assert main(["audit", *(str(path) for path in paths), "--format", "json"]) == 0
-    assert json.loads(capsys.readouterr().out) == expected
+    assert main(["--json", "audit", *(str(path) for path in paths)]) == 0
+    assert cli_payload(capsys.readouterr().out) == expected
 
 
-@pytest.mark.parametrize("command", ["pipeline", "verify"])
+@pytest.mark.parametrize("command", ["pipeline", "verify", "verify-evidence"])
 def test_retired_commands_are_refused_without_work(tmp_path: Path, capsys, command: str) -> None:
-    with pytest.raises(SystemExit) as stopped:
-        main([command, str(tmp_path / "missing")])
-    assert stopped.value.code == 4
+    assert main([command, str(tmp_path / "missing")]) == 4
     assert not list(tmp_path.iterdir())
     assert not capsys.readouterr().out
 
@@ -138,34 +146,30 @@ def test_every_positional_has_help_and_shared_options_have_one_description() -> 
 def test_unknown_output_format_is_a_usage_error(command: str, tmp_path: Path) -> None:
     required = {
         "audit": ["source.odt"],
-        "plan": ["create", "source.odt"],
+        "plan": ["create", "source.odt", "--output", str(tmp_path / "p.toml")],
         "remediate": ["source.odt", "out.odt", "--plan", "plan.toml"],
         "export": ["source.odt", "out.pdf"],
         "compare": ["a.pdf", "b.pdf"],
         "run": ["source.odt", "--plan", "plan.toml", "--output-dir", str(tmp_path / "out")],
         "batch": ["batch.toml", "--output-dir", str(tmp_path / "out")],
-        "verify-evidence": ["evidence"],
+        "evidence": ["verify", "evidence"],
         "doctor": [],
     }
-    with pytest.raises(SystemExit) as stopped:
-        main([command, *required[command], "--format", "yaml"])
-    assert stopped.value.code == 4
+    assert main([command, *required[command], "--format", "yaml"]) == 4
     assert not list(tmp_path.iterdir())
 
 
-def test_text_has_one_findings_header_and_ends_with_the_core_verdict(
-    tmp_path: Path, capsys
-) -> None:
+def test_text_foregrounds_the_gate_and_keeps_detailed_observations(tmp_path: Path, capsys) -> None:
     source = make_minimal_odt(tmp_path / "warning.odt", features={"with_plain_email": True})
-    assert main(["audit", str(source), "--strict"]) == 1
+    assert main(["audit", str(source), "--strict", "--details"]) == 1
     text = capsys.readouterr().out
     assert text.count("Findings:") == 1
     assert text.count("Result:") == 1
     assert (
-        text.index("Findings:")
+        text.index("Result:")
+        < text.index("Findings:")
         < text.index("Open decisions:")
         < text.index("Facts:")
-        < text.index("Result:")
     )
     assert "Result: failed (exit 1)" in text
 
@@ -203,8 +207,8 @@ def test_sarif_failure_keeps_the_specific_reason_without_private_diagnostics(
                 "compare",
                 str(source),
                 str(source),
-                "--format",
-                "sarif",
+                "--sarif",
+                "-",
                 "--source-root",
                 str(tmp_path),
             ],
@@ -219,10 +223,9 @@ def test_sarif_failure_keeps_the_specific_reason_without_private_diagnostics(
     assert invocation["executionSuccessful"] is False
     assert "private-person" not in output.out
     assert "user:secret" not in output.out
-    assert "Conversion refused" in output.err
-    assert "private-person" not in output.err
-    assert "user:secret" not in output.err
-    assert "PRIVATE" not in output.err
+    assert "Conversion refused" in output.out
+    assert "PRIVATE" not in output.out
+    assert not output.err
 
 
 def test_root_exposes_machine_rendering_without_retired_presentation_helpers() -> None:
@@ -267,8 +270,8 @@ def test_unknown_odf_media_type_retains_public_package_diagnostics(
     assert result.reports[0].facts
     assert result.outcome_kind == "errors"
     expected = assert_record_schema(result)
-    assert main(["audit", str(source), "--format", "json"]) == 2
-    assert json.loads(capsys.readouterr().out) == expected
+    assert main(["--json", "audit", str(source)]) == 2
+    assert cli_payload(capsys.readouterr().out) == expected
     assert source.read_bytes() == original
 
 
@@ -279,8 +282,8 @@ def test_unrelated_input_remains_a_public_input_failure(tmp_path, capsys, conten
     result = api.audit(source)
     assert not result.reports
     assert isinstance(result.inputs[0].error, api.DocumentRefusal)
-    assert main(["audit", str(source), "--format", "json"]) == 2
-    assert json.loads(capsys.readouterr().out) == assert_record_schema(result)
+    assert main(["--json", "audit", str(source)]) == 2
+    assert cli_payload(capsys.readouterr().out) == assert_record_schema(result)
 
 
 def test_missing_audit_tool_has_an_independently_validated_json_envelope(
@@ -288,18 +291,18 @@ def test_missing_audit_tool_has_an_independently_validated_json_envelope(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     code = main([
+        "--json",
         "audit",
         str(tmp_path / "input.pdf"),
         "--pdf-target",
         "ua1",
         "--verapdf",
         str(tmp_path / "missing-tool"),
-        "--format",
-        "json",
     ])
     assert code == 3
-    payload = json.loads(capsys.readouterr().out)
-    schema = REPOSITORY / "src/odfa11y/schemas/invocation-failure.schema.json"
-    Draft202012Validator(json.loads(schema.read_text())).validate(payload)
-    assert payload["error"]["outcome_kind"] == "execution-failure"
+    captured = capsys.readouterr()
+    payload = assert_cli_schema(captured.out)
+    assert payload["kind"] == "invocation-error"
+    assert payload["failure"]["outcome_kind"] == "execution-failure"
     assert "inputs" not in payload
+    assert not captured.err

@@ -15,7 +15,7 @@ from odfa11y.progress import Stage
 from odfa11y.rules.details import DETAIL_ITEMS
 from tests.evidence.test_detached_review import rewrite_manifest
 from tests.fixtures.plans import plan_header
-from tests.fixtures.schema import read_schema
+from tests.fixtures.schema import cli_payload, read_schema
 from tests.fixtures.writer import make_minimal_odt
 
 
@@ -49,6 +49,7 @@ def test_retained_schema_warning_follows_candidate_warning_policy(
     bundle = tmp_path / "bundle"
     assert (
         main([
+            "--json",
             "run",
             str(source),
             "--plan",
@@ -59,13 +60,11 @@ def test_retained_schema_warning_follows_candidate_warning_policy(
             "source",
             "--warning-policy",
             policy,
-            "--format",
-            "json",
             "--quiet",
         ])
         == expected
     )
-    result = json.loads(capsys.readouterr().out)
+    result = cli_payload(capsys.readouterr().out)["record"]
     assert result["failed_stage"] == ("audit-remediated" if expected else None)
     remediation = next(row["remediation"] for row in result["stages"] if row["name"] == "remediate")
     assert remediation["schema"]["new_count"] == 0

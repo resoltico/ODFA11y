@@ -140,7 +140,7 @@ destinations or source-only inspection/remediation. See
 ## Verify recorded files
 
 ```sh
-uv run --no-sync odfa11y verify-evidence evidence
+uv run --no-sync odfa11y evidence verify evidence
 ```
 
 The manifest has exactly `{"bundle_version": 1, "files": {…}}`, with normalized relative
@@ -160,15 +160,38 @@ structured kind/family. Captured identity is recorded separately as `source_name
 
 ## Record the review of a publication
 
-Open the actual PDF using the reader and assistive technology combination you are
-evaluating. Use `REVIEW.html` to identify review topics and inspect the stage results.
-The JSON output of `odfa11y verify-evidence evidence --format json` lists the exact
-`manifest_sha256`, `artifact_sha256`, `review_policy` and question identifiers.
+Open the candidate PDF using the reader and assistive technology combination you
+are evaluating. The offline `REVIEW.html` shows the recorded readiness, inventory and
+work for reviewers. It is sealed for that run. Use `evidence verify` for current file
+integrity, review binding and distribution disposition.
 
-Regenerate evidence from the original source when verification refuses its run
-contract. Use a fresh output directory and record a new detached review against the
-new bundle. When verification only refuses the detached review contract, record a
-new review against the verified current bundle using the current review schema.
+Prepare an unanswered draft from a review-ready production bundle, then review the
+actual artifacts. Keep detached records outside the bundle and choose fresh destinations.
+
+```sh
+odfa11y evidence prepare-review evidence --output draft.json
+# Record your decision, reviewer, UTC time, rationale and assessed answers in draft.json.
+odfa11y evidence finalize-review evidence draft.json --output review.json
+odfa11y evidence verify evidence --review review.json
+```
+
+Approval requires explicit acceptance of every current question and a nonblank
+rationale for every admissible warning occurrence. For a rejection, record the
+decisive blocker and any answers actually assessed. Unanswered entries are excluded
+from a final rejection. The draft's displayed context helps reviewers find the
+occurrences. Finalization checks the decision against the bundle's current facts
+and digests. The [draft](../src/odfa11y/schemas/review-draft.schema.json) and
+[final review](../src/odfa11y/schemas/review.schema.json) have separate contracts.
+
+`odfa11y --json evidence verify evidence` carries a verification payload with exact
+manifest and PDF digests, the review policy, stable question and advisory references,
+and grouped occurrence context. No approval file is selected implicitly. Both of the
+detached writing steps refuse an occupied destination.
+
+Regenerate evidence from the original source if verification refuses the run
+contract. Use a fresh output directory and prepare a new detached review against
+that bundle. If only a detached review contract is refused, prepare a fresh draft
+from the verified current bundle and record the decision again.
 
 Generic graphic alternatives and link labels can trigger wording review. Writer
 excerpts include nearby prose on either side of the occurrence, up to 118 Unicode
@@ -181,42 +204,19 @@ Each artifact independently gets up to 64 individual contrast questions and one
 group for further below-minimum and unmeasured observations. Observations that meet
 their minimum do not require a contrast answer.
 
-Open a group's **Show observations** disclosure in `REVIEW.html` to read its redacted,
-numbered observations. The disclosure supports Tab and Enter or Space. Review every
-listed occurrence before accepting its single group answer. For machine readers,
-the positions are one-based in the stage report's `findings` list or in the
-`text-contrast` fact's `contrast` list, including any measured passes in the numbering.
+Read every numbered occurrence before accepting its group answer. Mandatory review
+questions and grouped observations appear in the report's main flow and in print.
+For machine readers, positions are one-based in the stage report's `findings` list
+or the `text-contrast` fact's `contrast` list, including any measured contrast passes.
 The source, candidate and PDF reports are in the `audit-source`, `audit-remediated`
 and `audit-pdf` stages respectively.
 
-Save a separate JSON file outside the bundle. This is the [review schema](../src/odfa11y/schemas/review.schema.json).
-The example digests and question list below are illustrative. Use the actual digests and
-supply an answer for every listed question.
-
-```json
-{
-  "schema_version": 1,
-  "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "artifact_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-  "policy": "production-1",
-  "reviewer": "Alex Example",
-  "reviewed_at": "2026-12-29T12:00:00Z",
-  "decision": "approve",
-  "rationale": "Recorded reader, assistive technology and observed results.",
-  "answers": {"pdf.usability": "accept"},
-  "contract": "artifact-review-2026-12-schema-diagnostics",
-  "exceptions": {}
-}
-```
-
-```sh
-odfa11y verify-evidence evidence --review review.json
-```
-
-Eligibility requires passing production stages and a valid bound approval.
-A rejection blocks distribution. Missing review or production evidence leaves the
-disposition incomplete. File integrity and review binding are reported separately.
-A reviewer name is a declaration. Distribution remains an operator action.
+Eligibility requires verified, passing production evidence, a valid bound approval
+and any requested attachment checks to pass. A definite automated or reviewer
+rejection blocks distribution; missing production assurance or approval otherwise
+leaves it incomplete. A verification exit of 0 means the selected inspection passed.
+Inspect disposition before distribution. A valid reviewer rejection exits 2. A
+reviewer name is a declaration. Distribution remains an operator action.
 
 The publisher and verifier both accept a maximum of 32 MiB for `run.json`. This
 limit counts the redacted UTF-8 bytes, including formatting and the last newline.
@@ -233,6 +233,10 @@ For a separate private forensic copy, a production run can use
 before the run. The file is created exclusively, with owner-only permissions on POSIX. The
 shareable bundle still contains the redacted validator report.
 
+If the evidence directory was committed but its parent directory could not be
+synced, the command reports its committed location and exits 3. Verify that
+location before retrying.
+
 The bundle commits before the private file is written. If the private report is unavailable
 or its write fails after the commit, the CLI exits 3 and identifies the sealed evidence and its
 original exit status separately from the command verdict. JSON uses the
@@ -242,8 +246,16 @@ structured `outcome`. Keep using the sealed evidence for verification and review
 To obtain a new private report, run production again with a fresh evidence directory and a
 fresh private destination. Any new detached review must bind to its own evidence.
 
-An outside validator report remains a detached attachment. Pass
-`--external-validator declaration.json report.txt` to verification with a named report and a
-version 1 declaration containing the manifest digest, PDF digest, report digest, tool label,
-scope and privacy description. This check binds the supplied report bytes to the declared
-publication. It does not replace the required veraPDF stage.
+An outside validator report can be bound as a detached attachment:
+
+```sh
+odfa11y evidence prepare-attachment evidence report.txt --tool PAC \
+  --scope "Manual inspection of the candidate PDF" --privacy "Reviewed for disclosure" \
+  --output declaration.json
+odfa11y evidence verify evidence --review review.json --external-validator declaration.json report.txt
+```
+
+The version 1 declaration records the manifest, PDF and report digests and the
+operator's tool, scope and privacy statements. Verification evaluates the attachment
+binding and detached review independently. An attachment neither evaluates the
+report's content nor establishes the native validation stage or human approval.

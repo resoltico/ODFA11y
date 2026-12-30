@@ -130,6 +130,8 @@
 | `regenerate-plan` | Generate a fresh plan for the source and review its answers. |
 | `rebind-plan` | Create a newly bound plan and review answers that no longer match. |
 | `choose-output` | Choose an available output destination. |
+| `verify-output` | Verify the committed output before retrying. |
+| `resume-batch` | Resume the matching batch using the original inputs and options. |
 | `install-tool` | Install or select the required native tool. |
 | `edit-in-application` | Edit the named target in its authoring application. |
 | `embed-resource` | Embed the named rendering resource in the source document. |

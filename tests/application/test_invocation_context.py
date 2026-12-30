@@ -17,7 +17,7 @@ from odfa11y.run import record
 from odfa11y.tool_identity import ToolIdentity
 from tests.fixtures.native import native_fakes
 from tests.fixtures.plans import plan_header
-from tests.fixtures.schema import assert_record_schema
+from tests.fixtures.schema import assert_record_schema, cli_payload
 from tests.fixtures.writer import make_minimal_odt
 
 
@@ -168,6 +168,7 @@ def test_failed_private_report_identifies_and_preserves_the_sealed_run(
     cli_bundle = tmp_path / "cli-evidence"
     status = main(
         [
+            *(["--json"] if output_format == "json" else []),
             "run",
             str(source),
             "--plan",
@@ -178,7 +179,6 @@ def test_failed_private_report_identifies_and_preserves_the_sealed_run(
             "production",
             "--private-validator-report",
             str(private),
-            *(("--format", "json") if output_format == "json" else ()),
         ],
         native_tools=native,
     )
@@ -186,17 +186,18 @@ def test_failed_private_report_identifies_and_preserves_the_sealed_run(
     assert status == 3
     assert api.verify_evidence(cli_bundle).completeness == "passed"
     if output_format == "json":
-        result = json.loads(response.out)
+        result = cli_payload(response.out)
         assert result["outcome_kind"] == "execution-failure"
         assert result["kind"] == "run-output-failure"
         assert result["evidence_status"] == "sealed"
         assert result["evidence_directory"] == str(cli_bundle)
         assert result["evidence_outcome"] == "passed"
-        assert result["private_validator_report"]["code"] == "private-validator-output-failed"
+        assert result["failure"]["code"] == "private-validator-output-failed"
     else:
         assert "Primary evidence: sealed (exit 0)." in response.out
-        (verdict,) = [line for line in response.out.splitlines() if line.startswith("Result:")]
-        assert verdict.startswith("Result: failed (exit 3).")
+        (verdict,) = [line for line in response.out.splitlines() if line.startswith("Run exit")]
+        assert verdict.startswith("Run exit 3.")
+
         assert "Private validator report publication failed." in response.err
     assert str(private) not in response.out + response.err
     assert "Private canary" not in response.out + response.err

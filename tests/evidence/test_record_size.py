@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Published and accepted run records share one inclusive UTF-8 byte limit."""
 
+from importlib import import_module
 from pathlib import Path
 
 import pytest
 
 from odfa11y import Plan, Profile, run, verify_evidence
 from odfa11y.evidence.bundle import EvidenceSizeExceeded
-from odfa11y.run import publication, record
+from odfa11y.run import record
 from tests.fixtures.writer import make_minimal_odt
 
 
@@ -32,7 +33,9 @@ def test_run_record_limit_at_application_boundary(
         def unexpected_review(*args: object, **kwargs: object) -> None:
             pytest.fail("The review sheet was rendered for an oversized run record.")
 
-        monkeypatch.setattr(publication, "render_review", unexpected_review)
+        monkeypatch.setattr(
+            import_module("odfa11y.application.run"), "render_review", unexpected_review
+        )
         with pytest.raises(EvidenceSizeExceeded, match=f"run.json.*{limit}-byte"):
             run(source, plan, bundle, profile=Profile.SOURCE)
         assert list(parent.iterdir()) == []

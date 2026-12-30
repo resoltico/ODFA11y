@@ -22,6 +22,10 @@ MAX_SHOWN_NAME = 120
 MAX_MANIFEST_BYTES = 8 * 1024 * 1024
 
 
+class DuplicateEvidenceKey(PackageError):
+    """JSON object members must have an unambiguous single value."""
+
+
 @dataclass(frozen=True, slots=True)
 class CheckedManifest:
     sha256: str
@@ -156,7 +160,7 @@ def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     for key, value in pairs:
         if key in result:
             msg = f"duplicate key {key!r}"
-            raise PackageError(msg)
+            raise DuplicateEvidenceKey(msg)
         result[key] = value
     return result
 

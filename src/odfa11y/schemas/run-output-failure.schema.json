@@ -20,23 +20,7 @@
         "sealed"
       ]
     },
-    "kind": {
-      "enum": [
-        "run-output-failure"
-      ]
-    },
-    "outcome_kind": {
-      "enum": [
-        "execution-failure"
-      ]
-    },
-    "private_output": {
-      "enum": [
-        "unavailable",
-        "write-failed"
-      ]
-    },
-    "private_validator_report": {
+    "failure": {
       "additionalProperties": false,
       "properties": {
         "code": {
@@ -71,6 +55,8 @@
                     "regenerate-plan",
                     "rebind-plan",
                     "choose-output",
+                    "verify-output",
+                    "resume-batch",
                     "install-tool",
                     "edit-in-application",
                     "embed-resource"
@@ -120,17 +106,35 @@
       ],
       "type": "object"
     },
+    "kind": {
+      "enum": [
+        "run-output-failure"
+      ]
+    },
+    "outcome_kind": {
+      "enum": [
+        "execution-failure"
+      ]
+    },
+    "output_phase": {
+      "enum": [
+        "private-unavailable",
+        "private-write",
+        "private-after-commit",
+        "evidence-sync"
+      ]
+    },
     "schema_version": {
       "enum": [
-        1
+        2
       ]
     }
   },
   "required": [
     "evidence_directory",
     "evidence_outcome",
-    "private_validator_report",
-    "private_output",
+    "failure",
+    "output_phase",
     "evidence_status",
     "outcome_kind",
     "kind",

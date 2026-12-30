@@ -3,6 +3,99 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "failure": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "outcome_kind": {
+              "enum": [
+                "errors",
+                "execution-failure",
+                "usage-error"
+              ]
+            },
+            "problems": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "remedy": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "enum": [
+                        "regenerate-plan",
+                        "rebind-plan",
+                        "choose-output",
+                        "verify-output",
+                        "resume-batch",
+                        "install-tool",
+                        "edit-in-application",
+                        "embed-resource"
+                      ]
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "target": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "action",
+                    "target",
+                    "detail"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "outcome_kind",
+            "remedy",
+            "problems",
+            "details"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "items": {
       "items": {
         "additionalProperties": false,
@@ -44,6 +137,8 @@
                               "regenerate-plan",
                               "rebind-plan",
                               "choose-output",
+                              "verify-output",
+                              "resume-batch",
                               "install-tool",
                               "edit-in-application",
                               "embed-resource"
@@ -151,8 +246,8 @@
             "enum": [
               "pending",
               "running",
-              "completed",
-              "failed",
+              "recorded",
+              "refused",
               "interrupted"
             ]
           }
@@ -191,9 +286,65 @@
         "production"
       ]
     },
+    "recovery": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "regenerate-plan",
+                "rebind-plan",
+                "choose-output",
+                "verify-output",
+                "resume-batch",
+                "install-tool",
+                "edit-in-application",
+                "embed-resource"
+              ]
+            },
+            "detail": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "target": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "action",
+            "target",
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "remaining_ids": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "schema_version": {
       "enum": [
-        2
+        3
       ]
     },
     "status": {
@@ -202,6 +353,99 @@
         "completed",
         "failed",
         "interrupted"
+      ]
+    },
+    "summary_failure": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "outcome_kind": {
+              "enum": [
+                "errors",
+                "execution-failure",
+                "usage-error"
+              ]
+            },
+            "problems": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "remedy": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "enum": [
+                        "regenerate-plan",
+                        "rebind-plan",
+                        "choose-output",
+                        "verify-output",
+                        "resume-batch",
+                        "install-tool",
+                        "edit-in-application",
+                        "embed-resource"
+                      ]
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "target": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "action",
+                    "target",
+                    "detail"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "outcome_kind",
+            "remedy",
+            "problems",
+            "details"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
       ]
     },
     "warning_policy": {
@@ -215,10 +459,14 @@
     "profile",
     "items",
     "warning_policy",
+    "failure",
+    "summary_failure",
     "outcome_kind",
     "status",
     "schema_version",
-    "pending_ids"
+    "pending_ids",
+    "remaining_ids",
+    "recovery"
   ],
   "type": "object"
 }

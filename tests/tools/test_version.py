@@ -19,7 +19,5 @@ def test_project_version_is_installed_and_reported_by_runtime() -> None:
 
 
 def test_cli_reports_installed_version(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as exited:
-        main(["--version"])
-    assert exited.value.code == 0
-    assert capsys.readouterr().out.strip() == f"odfa11y {__version__}"
+    assert main(["--version"]) == 0
+    assert capsys.readouterr().out.strip() == f"odfa11y {__version__} (odfa11y-cli/1)"

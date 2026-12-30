@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Command behaviour: output formats, exit statuses and failures without tracebacks."""
 
-import json
 lazy from pathlib import Path
 
 import pytest
@@ -10,6 +9,7 @@ from odfa11y.cli import main
 from odfa11y.rules import registry as rules
 from tests.fixtures.pdf import tagged_writer, text_pdf
 from tests.fixtures.plans import plan_header
+from tests.fixtures.schema import assert_cli_schema, cli_payload
 from tests.fixtures.writer import make_minimal_odt
 
 FINDINGS = 2
@@ -41,8 +41,8 @@ def test_audit_has_one_result_contract_for_single_and_multiple_inputs(
 ) -> None:
     first = make_minimal_odt(tmp_path / "a.odt")
     second = make_minimal_odt(tmp_path / "b.odt")
-    assert main(["audit", str(first), "--format", "json"]) == 0
-    one = json.loads(capsys.readouterr().out)
+    assert main(["--json", "audit", str(first)]) == 0
+    one = cli_payload(capsys.readouterr().out)
     assert one["schema_version"] == 2
     assert len(one["inputs"]) == 1
     report = one["inputs"][0]["reports"][0]
@@ -52,8 +52,8 @@ def test_audit_has_one_result_contract_for_single_and_multiple_inputs(
         next(item for item in report["facts"] if item["producer"] == "odf-metadata")["title"]
         == "Synthetic accessible document"
     )
-    assert main(["audit", str(first), str(second), "--format", "json"]) == 0
-    many = json.loads(capsys.readouterr().out)
+    assert main(["--json", "audit", str(first), str(second)]) == 0
+    many = cli_payload(capsys.readouterr().out)
     assert one.keys() == many.keys()
     assert len(many["inputs"]) == 2
 
@@ -64,10 +64,10 @@ def test_audit_dispatches_on_file_content_and_mixes_kinds(
     odt = make_minimal_odt(tmp_path / "a.odt")
     pdf = tmp_path / "t.pdf"
     tagged_writer().write(pdf)
-    assert main(["audit", str(odt), str(pdf), "--format", "json"]) == 0
+    assert main(["--json", "audit", str(odt), str(pdf)]) == 0
     assert [
         report["kind"]
-        for item in json.loads(capsys.readouterr().out)["inputs"]
+        for item in cli_payload(capsys.readouterr().out)["inputs"]
         for report in item["reports"]
     ] == ["odf", "pdf"]
 
@@ -89,11 +89,11 @@ def test_audit_with_schema_flag_validates(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = make_minimal_odt(tmp_path / "a.odt")
-    assert main(["audit", str(source), "--schema", "--format", "json"]) == 0
+    assert main(["--json", "audit", str(source), "--schema"]) == 0
     assert (
         next(
             item
-            for item in json.loads(capsys.readouterr().out)["inputs"][0]["reports"][0]["facts"]
+            for item in cli_payload(capsys.readouterr().out)["inputs"][0]["reports"][0]["facts"]
             if item["producer"] == "odf-package"
         )["violation_count"]
         == 0
@@ -106,19 +106,18 @@ def test_missing_verapdf_is_a_tool_failure_without_a_fake_finding(
     pdf = tmp_path / "t.pdf"
     tagged_writer().write(pdf)
     arguments = [
+        "--json",
         "audit",
         "--pdf-target",
         "ua1",
         str(pdf),
         "--verapdf",
         str(tmp_path / "absent"),
-        "--format",
-        "json",
     ]
     assert main(arguments) == 3
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["kind"] == "invocation-failure"
-    assert payload["error"]["code"] == "tool-unavailable"
+    payload = assert_cli_schema(capsys.readouterr().out)
+    assert payload["kind"] == "invocation-error"
+    assert payload["failure"]["code"] == "tool-unavailable"
     assert "inputs" not in payload
     assert main([*arguments, "--strict"]) == 3
 
@@ -127,7 +126,7 @@ def test_template_prints_a_loadable_commented_configuration(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = make_minimal_odt(tmp_path / "a.odt", features={"with_image_without_alt": True})
-    assert main(["plan", "create", str(source)]) == 0
+    assert main(["plan", "create", str(source), "--output", "-"]) == 0
     output = capsys.readouterr().out
     assert '[decisions."graphic.alternative"."content/frame[name=Logo]"]' in output
 
@@ -161,8 +160,8 @@ def test_remediate_json_output_is_structured(
         "--plan",
         str(config(tmp_path)),
     ]
-    assert main([*arguments, "--format", "json", "--dry-run"]) == 0
-    data = json.loads(capsys.readouterr().out)
+    assert main(["--json", *arguments, "--dry-run"]) == 0
+    data = cli_payload(capsys.readouterr().out)
     assert data["publication"] == "preview"
     assert data["decisions"][0]["kind_id"] == "document.metadata"
     assert data["outcomes"][0]["status"] == "applied"
@@ -206,21 +205,19 @@ def test_removed_flags_and_commands_are_rejected() -> None:
         ["styles", "a"],
         ["export-pdfua", "a", "b"],
     ):
-        with pytest.raises(SystemExit) as raised:
-            main(arguments)
-        assert raised.value.code == 4
+        assert main(arguments) == 4
 
 
 def test_styles_prints_usage(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     source = make_minimal_odt(tmp_path / "a.odt")
-    assert main(["audit", str(source), "--format", "json"]) == 0
+    assert main(["--json", "audit", str(source)]) == 0
     rows = next(
         item
-        for item in json.loads(capsys.readouterr().out)["inputs"][0]["reports"][0]["facts"]
+        for item in cli_payload(capsys.readouterr().out)["inputs"][0]["reports"][0]["facts"]
         if item["producer"] == "text-styles"
     )["paragraph_styles"]
     assert any(row["style"] == "Body" for row in rows)
-    assert main(["audit", str(source)]) == 0
+    assert main(["audit", str(source), "--details"]) == 0
     assert "text-styles.paragraph_styles:" in capsys.readouterr().out
 
 
@@ -230,7 +227,7 @@ def test_compare_pdfs_directly_gates_on_the_policy(
     lines = [["A line of text", "Another line"]]
     left = text_pdf(tmp_path / "a.pdf", lines, top=180)
     right = text_pdf(tmp_path / "b.pdf", lines, top=140)
-    assert main(["compare", str(left), str(left), "--format", "json"]) == 0
+    assert main(["--json", "compare", str(left), str(left)]) == 0
     capsys.readouterr()
     diff = tmp_path / "diff"
     assert main(["compare", str(left), str(right), "--diff-dir", str(diff)]) == FINDINGS
@@ -243,7 +240,7 @@ def test_compare_pdfs_directly_gates_on_the_policy(
 def test_check_evidence_reports_integrity(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(["verify-evidence", str(tmp_path)]) == FINDINGS
+    assert main(["evidence", "verify", str(tmp_path)]) == FINDINGS
     assert "Cannot read manifest.json" in capsys.readouterr().out
 
 
@@ -270,7 +267,7 @@ def test_pipeline_command_without_libreoffice_fails_with_evidence_and_exit_3(
     output = capsys.readouterr().out
     assert not output
     assert not (tmp_path / "ev").exists()
-    assert main([*arguments, "--output-dir", str(tmp_path / "ev"), "--format", "json"]) == 3
+    assert main(["--json", *arguments, "--output-dir", str(tmp_path / "ev")]) == 3
 
 
 def test_verapdf_flag_does_not_swallow_the_next_argument(
@@ -279,7 +276,7 @@ def test_verapdf_flag_does_not_swallow_the_next_argument(
     monkeypatch.setenv("PATH", "")
     pdf = tmp_path / "t.pdf"
     tagged_writer().write(pdf)
-    assert main(["audit", "--pdf-target", "ua1", str(pdf), "--format", "json"]) == 3
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["kind"] == "invocation-failure"
-    assert payload["error"]["code"] == "tool-unavailable"
+    assert main(["--json", "audit", "--pdf-target", "ua1", str(pdf)]) == 3
+    payload = assert_cli_schema(capsys.readouterr().out)
+    assert payload["kind"] == "invocation-error"
+    assert payload["failure"]["code"] == "tool-unavailable"
