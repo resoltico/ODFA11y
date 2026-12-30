@@ -65,7 +65,11 @@ for each entry.
 Use `odfa11y --json batch manifest.toml --dry-run` to check each plan against its
 source and show explicit answer deltas from an empty answer set. Use the separate
 `remediate --dry-run` command to predict guarded edits. Batch answer previews do not
-write evidence directories or call native tools.
+write evidence directories or call native tools. Plan generation also runs without native tools.
+
+Use either `--dry-run` or `--generate-plans` for these operations. Workflow settings,
+native-tool options, budgets, `--quiet` and `--resume` apply to execution only. Preview
+accepts no output directory. Plan generation requires a new `--output-dir`.
 
 For execution, use a fresh output directory. Resume with `--resume` and the same manifest,
 source and plan bytes, effective settings, tool launcher identities and invocation provenance.

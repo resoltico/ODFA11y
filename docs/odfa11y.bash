@@ -49,7 +49,7 @@ _odfa11y_complete() {
     "export") words="-h --help --version --soffice --timeout --replace" ;;
     "compare") words="-h --help --version --plan --diff-dir --soffice --timeout --strict --source-root --sarif --details --replace --quiet --width --severity --rule --limit --group" ;;
     "run") words="-h --help --version --plan --output-dir --config --profile --warning-policy --pdf-target --quiet --wall-time --evidence-bytes --soffice --verapdf --timeout --private-validator-report" ;;
-    "batch") words="-h --help --version --output-dir --config --profile --warning-policy --pdf-target --quiet --wall-time --evidence-bytes --soffice --verapdf --timeout --dry-run --resume --generate-plans" ;;
+    "batch") words="-h --help --version --output-dir --dry-run --generate-plans --config --profile --warning-policy --pdf-target --quiet --wall-time --evidence-bytes --soffice --verapdf --timeout --resume" ;;
     "evidence") words="verify prepare-review finalize-review prepare-attachment -h --help --version" ;;
     "evidence verify") words="-h --help --version --review --external-validator" ;;
     "evidence prepare-review") words="-h --help --version --output" ;;

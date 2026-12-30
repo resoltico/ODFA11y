@@ -54,7 +54,7 @@ def test_fifo_refuses_before_deadline(tmp_path: Path, operand: str) -> None:
     assert "regular file" in result.stderr
     assert "Traceback" not in result.stderr
     if operand == "audit":
-        assert "Result: failed (exit 2" in result.stdout
+        assert "Audit found errors or refused input (exit 2" in result.stdout
     else:
         assert not result.stdout
     assert not diff.exists()
@@ -90,10 +90,10 @@ def test_audit_retains_before_and_after_results_with_strongest_status(
         assert reports[0]["summary"]["errors"] == 0
         assert reports[1]["summary"]["errors"] > 0
     else:
-        assert str(missing) in output.err
-        assert "Result: failed (exit 3" in output.out
-        assert str(first) in output.out
-        assert str(last) in output.out
+        assert str(missing) in output.err.replace("\n", "")
+        assert "One or more requested audits could not complete (exit 3" in output.out
+        assert str(first) in output.out.replace("\n", "")
+        assert str(last) in output.out.replace("\n", "")
         assert rules.GRAPHIC001.id in output.out
 
 

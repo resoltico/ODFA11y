@@ -336,7 +336,7 @@ def test_sarif_tool_failure_omits_private_diagnostics_but_text_keeps_them(
     assert "unpublishable" not in sarif_output.err
     assert str(tmp_path) not in sarif_output.err
     assert main(arguments, native_tools=native_tools) == 3
-    assert diagnostic in capsys.readouterr().err
+    assert diagnostic in capsys.readouterr().err.replace("\n", "")
 
 
 def test_named_sarif_is_a_receipt_and_keeps_findings_on_a_gate_failure(tmp_path, capsys) -> None:

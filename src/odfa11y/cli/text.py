@@ -2,7 +2,6 @@
 """Render typed facts for people and escape untrusted terminal fields."""
 
 import shutil
-import textwrap
 from collections.abc import Iterable
 from dataclasses import fields, is_dataclass
 
@@ -46,7 +45,6 @@ def _render_text(
     rules,
     limit,
     group,
-    width: int,
     details: bool,
 ) -> str:
     lines = [
@@ -81,21 +79,7 @@ def _render_text(
     if details and report.facts:
         lines.append("Facts:")
         lines.extend(_fact_lines(report))
-    return "\n".join(
-        line
-        for original in lines
-        for line in (
-            [original]
-            if wcswidth(original) <= width
-            else wrap(
-                original,
-                width=width,
-                line_break="ascii",
-                break_long_words=False,
-                break_on_hyphens=False,
-            )
-        )
-    )
+    return "\n".join(lines)
 
 
 def _decisions(report: Report, *, details: bool) -> list[str]:
@@ -131,15 +115,32 @@ def _fact_lines(report: Report) -> list[str]:
 
 
 def _field(label: str, value: object) -> list[str]:
-    label = terminal_text(label)
-    return textwrap.wrap(
-        terminal_text(value),
-        width=80,
-        initial_indent=label,
-        subsequent_indent=" " * min(len(label), 12),
-        break_long_words=False,
-        break_on_hyphens=False,
-    ) or [label.rstrip()]
+    return [(terminal_text(label) + terminal_text(value)).rstrip()]
+
+
+def display_text(text: str, width: int | None = None, *, encoding: str | None = None) -> str:
+    """Lay out a whole human response in display cells, splitting overlong tokens."""
+    columns = width or min(240, max(30, shutil.get_terminal_size((80, 24)).columns))
+    if encoding:
+        text = text.encode(encoding, "backslashreplace").decode(encoding)
+    lines = []
+    for line in text.split("\n"):
+        if wcswidth(line) <= columns:
+            lines.append(line)
+        else:
+            indent = line[: len(line) - len(line.lstrip(" "))][: columns // 3]
+            lines.extend(
+                wrap(
+                    line.lstrip(" "),
+                    width=columns,
+                    line_break="ascii",
+                    initial_indent=indent,
+                    subsequent_indent=indent,
+                    break_long_words=True,
+                    break_on_hyphens=False,
+                )
+            )
+    return "\n".join(lines)
 
 
 def _summarize(value: object) -> str:
@@ -163,10 +164,8 @@ def render_reports(
     rules=None,
     limit: int | None = None,
     group: str | None = None,
-    width: int | None = None,
     details: bool = True,
 ) -> str:
-    columns = width or min(240, max(30, shutil.get_terminal_size((80, 24)).columns))
     return "\n\n".join(
         _render_text(
             report,
@@ -174,18 +173,30 @@ def render_reports(
             rules=rules,
             limit=limit,
             group=group,
-            width=columns,
             details=details,
         )
         for report in reports
     )
 
 
-def render_verdict(status: OutcomeKind, *, strict: bool = False) -> str:
-    value = status
-    policy = "Errors and warnings fail." if strict else "Errors fail; warnings require review."
-    outcome = "passed" if value is OutcomeKind.PASSED else "failed"
-    return f"Result: {outcome} (exit {command_exit(value)}). {value.meaning}\nGate: {policy}"
+def inspection_verdict(status: OutcomeKind, *, comparison: bool) -> str:
+    if comparison:
+        headline = {
+            OutcomeKind.PASSED: "Fidelity comparison passed.",
+            OutcomeKind.STRICT_WARNINGS: "Strict fidelity comparison found warnings.",
+            OutcomeKind.ERRORS: "Fidelity comparison found errors.",
+            OutcomeKind.EXECUTION_FAILURE: "Fidelity comparison could not complete.",
+            OutcomeKind.USAGE_ERROR: "Fidelity comparison was refused.",
+        }[status]
+    else:
+        headline = {
+            OutcomeKind.PASSED: "Audit completed without findings that fail the selected gate.",
+            OutcomeKind.STRICT_WARNINGS: "Strict audit found warnings.",
+            OutcomeKind.ERRORS: "Audit found errors or refused input.",
+            OutcomeKind.EXECUTION_FAILURE: "One or more requested audits could not complete.",
+            OutcomeKind.USAGE_ERROR: "One or more requested audits were refused.",
+        }[status]
+    return f"{headline.removesuffix('.')} (exit {command_exit(status)})."
 
 
 def remedy_hint(remedy: api.Remedy) -> str:
@@ -229,11 +240,14 @@ def audit_next_step(result: api.AuditResult) -> str | None:
     return None
 
 
-def render_remediation(result: api.RemediationResult) -> str:
-    lines = []
+def render_remediation(result: api.RemediationResult, *, preview: bool) -> str:
+    lines = ["Preview. Nothing written."] if preview else []
     for outcome in result.outcomes:
         target = f" [{terminal_text(outcome.target)}]" if outcome.target else ""
-        lines += _field(f"- {outcome.status.value} {outcome.kind_id}{target}: ", outcome.message)
+        proposed = preview and outcome.status.value == "applied"
+        status = "proposed" if proposed else outcome.status.value
+        detail = f"In-memory trial: {outcome.message}" if proposed else outcome.message
+        lines += _field(f"- {status} {outcome.kind_id}{target}: ", detail)
         if outcome.failure and outcome.failure.remedy:
             lines.append(remedy_hint(outcome.failure.remedy))
     for prediction in result.predictions:
@@ -258,8 +272,6 @@ def render_remediation(result: api.RemediationResult) -> str:
     match result.publication:
         case api.PublicationState.PUBLISHED:
             lines += _field("Wrote: ", result.destination)
-        case api.PublicationState.PREVIEW:
-            lines.append("Preview; nothing written.")
         case api.PublicationState.REFUSED:
             lines.append("Not published; review the failed guards.")
     if result.output_failure:
@@ -329,11 +341,13 @@ def render_run(
 def render_batch(record: api.BatchRecord, directory) -> str:
     lines = [f"Profile: {record.profile.value}"]
     for item in record.items:
-        exit_code = command_exit(item.outcome_kind) if item.outcome_kind is not None else None
-        lines += _field(
-            f"- {item.id}: {item.status}; ",
-            f"exit {exit_code}; stage {item.failed_stage}; evidence {item.evidence}",
-        )
+        facts = [item.status]
+        if item.outcome_kind is not None:
+            facts.append(f"exit {command_exit(item.outcome_kind)}")
+        if item.failed_stage is not None:
+            facts.append(f"stage {item.failed_stage}")
+        facts.append(f"evidence {item.evidence}" if item.evidence else "no evidence recorded")
+        lines += _field(f"- {item.id}: ", ", ".join(facts))
         if item.error:
             lines += _field("  Reason: ", item.error.message)
             lines += _recovery_lines(item.error.problems, item.error.remedy)
@@ -347,7 +361,7 @@ def render_batch(record: api.BatchRecord, directory) -> str:
     if record.recovery:
         lines.append(remedy_hint(record.recovery))
     lines += _field("Evidence: ", directory)
-    lines.append(render_verdict(record.outcome_kind, strict=record.strict))
+    lines.append(f"Batch {record.status} (exit {command_exit(record.outcome_kind)}).")
     return "\n".join(lines)
 
 
@@ -365,6 +379,6 @@ def render_doctor(info: api.DoctorResult) -> str:
         lines += _field("  Related rules: ", ", ".join(result.related_rules))
         if result.reason:
             lines += _field("  Reason: ", result.reason)
-    lines.append(render_verdict(info.outcome_kind))
+    lines.append(f"Environment probe exit {command_exit(info.outcome_kind)}.")
     lines.append("Scope: dependency identities and scoped experiments; no conformance verdict.")
     return "\n".join(lines)

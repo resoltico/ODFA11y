@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The CLI envelope and the single command-response writer."""
 
+import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -9,12 +11,12 @@ import odfa11y as api
 from . import writer
 from .exit_codes import command_exit
 from .parser import CLI_CONTRACT
-from .text import remedy_hint, terminal_text
+from .text import display_text, remedy_hint, terminal_text
 
 SCHEMA_VERSION = 1
 CAPABILITIES = {
     "sarif": "sarif-stdout/1",
-    "evidence": "detached-evidence/1",
+    "evidence": "detached-evidence/2",
     "batch": "batch-summary/3",
 }
 
@@ -23,20 +25,28 @@ CAPABILITIES = {
 class Response:
     outcome: api.OutcomeKind
     payload: Any = None
-    text: str = ""
-    diagnostic: str = ""
+    text: Callable[[], str] | None = None
+    diagnostic: Callable[[], str] | None = None
     raw: str | None = None
 
-    def write(self, *, machine: bool, command: str) -> int:
+    def write(self, *, machine: bool, command: str, width: int | None = None) -> int:
         if machine:
             envelope("result", command=command, outcome_kind=self.outcome, payload=self.payload)
         elif self.raw is not None:
             writer.utf8(self.raw)
         else:
             if self.text:
-                writer.out(self.text)
+                writer.out(
+                    display_text(self.text(), width, encoding=getattr(sys.stdout, "encoding", None))
+                )
             if self.diagnostic:
-                writer.err(self.diagnostic)
+                diagnostic = self.diagnostic()
+                if diagnostic:
+                    writer.err(
+                        display_text(
+                            diagnostic, width, encoding=getattr(sys.stderr, "encoding", None)
+                        )
+                    )
         return command_exit(self.outcome)
 
 
@@ -65,13 +75,20 @@ def failure_text(error: api.OdfA11yError) -> str:
     lines.extend("  - " + terminal_text(problem) for problem in failure.problems)
     if failure.details:
         lines.append(terminal_text(failure.details))
-    if failure.remedy:
+    if isinstance(failure, api.ReviewAssessmentFailure):
+        lines.append("Next: " + terminal_text(failure.action))
+    elif failure.remedy:
         lines.append(remedy_hint(failure.remedy))
     return "\n".join(lines)
 
 
 def invocation_error(
-    error: api.OdfA11yError, *, machine: bool, command: str | None, usage: str = ""
+    error: api.OdfA11yError,
+    *,
+    machine: bool,
+    command: str | None,
+    usage: str = "",
+    width: int | None = None,
 ) -> int:
     if machine:
         serialized = api.invocation_failure(error).as_dict()
@@ -84,5 +101,7 @@ def invocation_error(
     else:
         if usage:
             writer.err(usage, end="")
-        writer.err(failure_text(error))
+        writer.err(
+            display_text(failure_text(error), width, encoding=getattr(sys.stderr, "encoding", None))
+        )
     return command_exit(error.outcome_kind)

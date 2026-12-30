@@ -462,14 +462,24 @@ def test_resume_fails_with_the_same_held_journal_lock(tmp_path: Path) -> None:
 
 
 def test_batch_dry_run_checks_source_and_shows_answers_without_output(
-    tmp_path: Path, capsys
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    def unexpected_native(_path: str | Path | None) -> str:
+        pytest.fail("A batch preview must not locate a native tool.")
+
+    monkeypatch.setenv("ODFA11Y_PROFILE", "invalid-execution-profile")
     source = make_minimal_odt(tmp_path / "doc.odt")
     (tmp_path / "plan.toml").write_text(
         plan_header(source) + '[decisions."document.metadata"]\ntitle = "Reviewed batch title"\n'
     )
     manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
-    assert main(["--json", "batch", str(manifest), "--dry-run"]) == 0
+    assert (
+        main(
+            ["--json", "batch", str(manifest), "--dry-run"],
+            native_tools=api.NativeTools(locate=unexpected_native),
+        )
+        == 0
+    )
     preview = json.loads(capsys.readouterr().out)["payload"]
     assert "Reviewed batch title" in preview["items"][0]["delta"]["answer_diff"]
     assert preview["items"][0]["failure"] is None

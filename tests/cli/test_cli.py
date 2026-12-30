@@ -78,7 +78,7 @@ def test_audit_text_exit_status_and_strict_mode(
     failing = make_minimal_odt(tmp_path / "bad.odt", features={"with_image_without_alt": True})
     assert main(["audit", str(failing)]) == FINDINGS
     output = capsys.readouterr().out
-    assert "Result: failed (exit 2)" in output
+    assert "Audit found errors or refused input (exit 2)" in output
     assert "graphic.alternative" in output
     warned = make_minimal_odt(tmp_path / "warn.odt", features={"with_plain_email": True})
     assert main(["audit", str(warned)]) == 0
@@ -139,11 +139,13 @@ def test_remediate_reports_each_outcome_and_dry_run_writes_nothing(
     arguments = ["remediate", str(source), str(destination), "--plan", str(config(tmp_path))]
     assert main([*arguments, "--dry-run"]) == 0
     dry = capsys.readouterr().out
-    assert "Preview; nothing written." in dry
+    assert dry.startswith("Preview. Nothing written.")
+    assert "proposed document.metadata" in dry
+    assert "- applied" not in dry
     assert not destination.exists()
     assert main(arguments) == 0
     output = capsys.readouterr().out
-    assert f"Wrote: {destination}" in output
+    assert f"Wrote: {destination}" in output.replace("\n", "")
     assert "applied document.metadata [title]" in output
     assert "Schema: passed; ODF 1.4; 0 before, 0 after, 0 new" in output
     assert destination.is_file()
