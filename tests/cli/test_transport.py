@@ -415,6 +415,120 @@ raise SystemExit(console_main())
                 os.close(fd)
 
 
+def _wait_for_queued_bytes(descriptor: int, expected: int) -> None:
+    import fcntl  # noqa: PLC0415 POSIX-only descriptor observation.
+    import termios  # noqa: PLC0415 POSIX-only descriptor observation.
+    from array import array  # noqa: PLC0415 POSIX-only descriptor observation.
+
+    queued = array("i", [0])
+    deadline = monotonic() + 5
+    while queued[0] != expected:
+        assert monotonic() < deadline
+        sleep(0.01)
+        fcntl.ioctl(descriptor, termios.FIONREAD, queued, True)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX FIFO capacity and group suspension")
+def test_fifo_partial_capacity_does_not_leave_an_oversized_write_in_flight() -> None:
+    script = """
+import os
+import sys
+from odfa11y.cli.posix_output import OutputWriter, _Worker
+
+body = b"y" * 16384
+ready = int(sys.argv[1])
+send = _Worker._send
+def observe(worker, data, check):
+    if data.nbytes > 8:
+        os.write(ready, b"!")
+    return send(worker, data, check)
+_Worker._send = observe
+worker = OutputWriter()
+try:
+    assert worker.write(1, body, lambda: None) == len(body)
+finally:
+    worker.close()
+"""
+
+    read, write = os.pipe()
+    watched, ready = os.pipe()
+    owner = None
+    stopped = False
+    filled = 0
+    try:
+        quantum = os.fpathconf(write, "PC_PIPE_BUF")
+        os.set_blocking(write, False)
+        with suppress(BlockingIOError):
+            while True:
+                filled += os.write(write, b"x" * quantum)
+        os.set_blocking(write, True)
+        assert 0 < quantum <= filled
+        owner = subprocess.Popen(  # noqa: S603 Fixed interpreter and synthetic test arguments.
+            [sys.executable, "-c", script, str(ready)],
+            stdout=write,
+            pass_fds=(ready,),
+            start_new_session=True,
+        )
+        os.close(write)
+        write = None
+        assert select.select([watched], [], [], 10)[0]
+        assert os.read(watched, 1) == b"!"
+        assert os.read(read, quantum) == b"x" * quantum
+        # The sole writer can use the available quantum, then waits for more
+        # room. An oversized write can instead stay in the kernel.
+        _wait_for_queued_bytes(read, filled)
+        os.killpg(owner.pid, signal.SIGSTOP)
+        stopped = True
+        _, status = os.waitpid(owner.pid, os.WUNTRACED)
+        assert os.WIFSTOPPED(status)
+        received = bytearray()
+        while select.select([read], [], [], 0.3)[0]:
+            data = os.read(read, 65536)
+            assert data
+            received.extend(data)
+        assert received == b"x" * (filled - quantum) + b"y" * quantum
+        os.killpg(owner.pid, signal.SIGCONT)
+        stopped = False
+        with io.FileIO(read, "rb", closefd=False) as sink:
+            while select.select([read], [], [], 5)[0]:
+                data = sink.read(65536)
+                if not data:
+                    break
+                received.extend(data)
+        assert owner.wait(timeout=5) == 0
+        assert received == b"x" * (filled - quantum) + b"y" * 16384
+    finally:
+        if stopped:
+            os.killpg(owner.pid, signal.SIGCONT)
+        if owner is not None and owner.poll() is None:
+            owner.kill()
+            owner.wait(timeout=5)
+        for fd in (read, write, watched, ready):
+            if fd is not None:
+                os.close(fd)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX descriptor atomic-write limit")
+@pytest.mark.parametrize("bound", [0, -1, OSError("pipe limit unavailable")])
+def test_fifo_uses_portable_quantum_for_an_unknown_bound(
+    bound: int | OSError, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from odfa11y.cli import posix_output_worker  # noqa: PLC0415 POSIX-only descriptor checks.
+
+    def measure(_descriptor: int, _name: str) -> int:
+        if isinstance(bound, OSError):
+            raise bound
+        return bound
+
+    read, write = os.pipe()
+    try:
+        monkeypatch.setattr(os, "fpathconf", measure)
+        assert posix_output_worker._write_quantum(write) == 512
+    finally:
+        os.close(read)
+        os.close(write)
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX worker restart and descriptor passing")
 def test_posix_output_worker_reuses_one_child_across_destinations() -> None:
     from odfa11y.cli import posix_output  # noqa: PLC0415 POSIX-only worker dependency.
