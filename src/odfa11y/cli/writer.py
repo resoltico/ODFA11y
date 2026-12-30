@@ -15,7 +15,7 @@ from typing import TextIO
 
 from odfa11y import api
 
-lazy from . import windows_output
+lazy from . import posix_output, windows_output
 
 _WAIT_MS = 50
 _STOP_OUTPUT_TIME = 0.25
@@ -180,23 +180,11 @@ def _raw_write(
         if pipe:
             return windows_output.write_pipe(descriptor, data, check)
     elif pipe or stat.S_ISSOCK(mode) or raw.isatty():
+        if os.get_blocking(descriptor):
+            return posix_output.write_blocking(descriptor, data, check)
         return _polling_write(descriptor, write, data, check)
     check()
     return write(data)
-
-
-def _nonblocking_write(
-    descriptor: int, write: Callable[[Buffer], int | None], data: Buffer
-) -> int | None:
-    if not os.get_blocking(descriptor):
-        return write(data)
-    # A duplicate can share the open-file description. Limit any shared flag
-    # change to this raw syscall and restore it before waiting or retrying.
-    try:
-        os.set_blocking(descriptor, False)
-        return write(data)
-    finally:
-        os.set_blocking(descriptor, True)
 
 
 def _polling_write(
@@ -208,7 +196,7 @@ def _polling_write(
     poller = None
     while True:
         check()
-        count = _nonblocking_write(descriptor, write, data)
+        count = write(data)
         check()
         if count is not None:
             return count
