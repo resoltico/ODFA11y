@@ -295,6 +295,16 @@ def _findings_diagnostic(
         for item in result.inputs:
             if failure := _audit_item_diagnostic(item, details=details):
                 lines.append(_diagnostic(failure, subject=str(item.source), show_action=False))
+        if result.interruption is not None:
+            lines.append(_diagnostic(result.interruption, show_action=False))
+            lines.extend(
+                f"Unmeasured input: {terminal_text(source)}" for source in result.unmeasured_inputs
+            )
+            if (
+                result.representation is not None
+                and result.representation.commit_observation is api.CommitObservation.UNPUBLISHED
+            ):
+                lines.append("The named SARIF report was not written.")
     elif failure := result.diagnostic if details else result.failure:
         lines.append(_diagnostic(failure, show_action=False))
     if isinstance(result, api.ComparisonResult):

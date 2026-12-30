@@ -57,7 +57,7 @@ jobs:
             sarif) command=(audit --schema --sarif - --source-root /source)
                    feature=sarif; revision=sarif-stdout/2 ;;
             json) command=(--json audit --schema)
-                  feature=audit; revision=audit-result/3 ;;
+                  feature=audit; revision=audit-result/4 ;;
             *) echo "Choose json or sarif audit output." >&2; exit 4 ;;
           esac
           # shellcheck disable=SC2016 # jq owns the bound variables.
@@ -86,7 +86,7 @@ jobs:
               filter='length == 1 and (.[0] |
                 .schema_version == 3 and
                 ((.kind == "result" and .command == "audit" and (.payload | type == "object") and
-                  .payload.schema_version == 3 and (.publications | type == "object")) or
+                  .payload.schema_version == 4 and (.publications | type == "object")) or
                  (.kind == "invocation-error" and .command == "audit" and (.failure | type == "object")) or
                  (.kind == "internal-failure" and .command == "audit" and $code == 3 and
                   (.publications | type == "object"))) and

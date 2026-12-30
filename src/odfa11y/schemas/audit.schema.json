@@ -15700,6 +15700,112 @@
         "usage-error"
       ]
     },
+    "interruption": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "outcome_kind": {
+              "enum": [
+                "errors",
+                "execution-failure",
+                "usage-error"
+              ]
+            },
+            "problems": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "remedy": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "enum": [
+                        "create-plan",
+                        "regenerate-plan",
+                        "rebind-plan",
+                        "choose-output",
+                        "choose-distinct-file",
+                        "choose-empty-directory",
+                        "choose-batch-root",
+                        "replace-regular-file",
+                        "resolve-run-blocker",
+                        "run-production",
+                        "complete-production",
+                        "prepare-review",
+                        "regenerate-evidence",
+                        "repair-review",
+                        "repair-attachment",
+                        "resolve-rejected-review",
+                        "verify-output",
+                        "resume-batch",
+                        "install-tool",
+                        "edit-in-application",
+                        "embed-resource"
+                      ]
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "target": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "action",
+                    "target",
+                    "detail"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "outcome_kind",
+            "remedy",
+            "problems",
+            "details"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "next_action": {
       "anyOf": [
         {
@@ -16057,11 +16163,17 @@
     },
     "schema_version": {
       "enum": [
-        3
+        4
       ]
     },
     "strict": {
       "type": "boolean"
+    },
+    "unmeasured_inputs": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
     }
   },
   "required": [
@@ -16069,6 +16181,8 @@
     "strict",
     "schema_version",
     "representation",
+    "unmeasured_inputs",
+    "interruption",
     "inspection_outcome",
     "outcome_kind",
     "next_action"

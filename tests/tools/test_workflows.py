@@ -133,7 +133,7 @@ exit "$AUDIT_EXIT"
                     **(
                         {"sarif": "sarif-stdout/2"}
                         if format == "sarif"
-                        else {"audit": "audit-result/3"}
+                        else {"audit": "audit-result/4"}
                     ),
                     "future-feature": "future-result/999",
                 },
@@ -196,10 +196,10 @@ def test_audit_workflow_refuses_an_old_image_before_auditing(audit_workflow_step
     ("format", "capabilities"),
     [
         ("json", {"sarif": "sarif-stdout/2"}),
-        ("sarif", {"audit": "audit-result/3"}),
+        ("sarif", {"audit": "audit-result/4"}),
         ("json", {"audit": "audit-result/99"}),
-        ("json", {"audit": "audit-result/3", "extra": ["bad-marker/2"]}),
-        ("json", {"audit": "audit-result/3", "extra": "bad-marker/2\n"}),
+        ("json", {"audit": "audit-result/4", "extra": ["bad-marker/2"]}),
+        ("json", {"audit": "audit-result/4", "extra": "bad-marker/2\n"}),
     ],
 )
 def test_audit_workflow_requires_only_the_selected_well_formed_capability(
@@ -229,7 +229,7 @@ def test_audit_workflow_requires_only_the_selected_well_formed_capability(
             "json",
             2,
             '{"schema_version":3,"kind":"result","command":"audit",'
-            '"outcome_kind":"errors","publications":{},"payload":{"schema_version":3,"inputs":[]}}\n',
+            '"outcome_kind":"errors","publications":{},"payload":{"schema_version":4,"inputs":[],"unmeasured_inputs":[],"interruption":null}}\n',
             2,
             True,
         ),
@@ -270,7 +270,7 @@ def test_audit_workflow_requires_only_the_selected_well_formed_capability(
             "json",
             2,
             '{"schema_version":3,"kind":"result","command":"audit",'
-            '"outcome_kind":"errors","publications":{},"payload":{"schema_version":2,"inputs":[]}}\n',
+            '"outcome_kind":"errors","publications":{},"payload":{"schema_version":3,"inputs":[]}}\n',
             2,
             False,
         ),

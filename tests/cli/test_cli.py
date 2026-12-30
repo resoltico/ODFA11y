@@ -44,7 +44,9 @@ def test_audit_has_one_result_contract_for_single_and_multiple_inputs(
     second = make_minimal_odt(tmp_path / "b.odt")
     assert main(["--json", "audit", str(first)]) == 0
     one = cli_payload(capsys.readouterr().out)
-    assert one["schema_version"] == 3
+    assert one["schema_version"] == 4
+    assert one["unmeasured_inputs"] == []
+    assert one["interruption"] is None
     assert len(one["inputs"]) == 1
     report = one["inputs"][0]["reports"][0]
     assert report["kind"] == "odf"

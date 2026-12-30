@@ -7,7 +7,7 @@ Registered facts and decisions are closed vocabularies.
 | --- | --- | --- |
 | `cli` | 3 | [cli.schema.json](../src/odfa11y/schemas/cli.schema.json) |
 | `cli-version` | 1 | [cli-version.schema.json](../src/odfa11y/schemas/cli-version.schema.json) |
-| `audit` | 3 | [audit.schema.json](../src/odfa11y/schemas/audit.schema.json) |
+| `audit` | 4 | [audit.schema.json](../src/odfa11y/schemas/audit.schema.json) |
 | `invocation-failure` | 4 | [invocation-failure.schema.json](../src/odfa11y/schemas/invocation-failure.schema.json) |
 | `plan` | 3 | [plan.schema.json](../src/odfa11y/schemas/plan.schema.json) |
 | `plan-check` | 1 | [plan-check.schema.json](../src/odfa11y/schemas/plan-check.schema.json) |
@@ -34,7 +34,10 @@ Registered facts and decisions are closed vocabularies.
 | `report` | 1 | [report.schema.json](../src/odfa11y/schemas/report.schema.json) |
 | `plan-file` | 2 | [plan-file.schema.json](../src/odfa11y/schemas/plan-file.schema.json) |
 
-The `audit` result always contains an `inputs` array; each input retains its reports.
+Audit v4 retains observed reports in `inputs`, including a built-in PDF report
+whose validator was interrupted. `unmeasured_inputs` gives the remaining operand paths.
+`interruption` describes an inspection stop. A SARIF-only stop belongs to the
+independent representation, whose named output stays unpublished.
 The `comparison` result retains inspection and requested representation facts.
 The CLI envelope carries the invocation outcome and a command-specific payload.
 Successful version discovery uses its own schema. Capability names and revision markers may evolve without changing discovery.
@@ -42,7 +45,7 @@ Clients check support for their chosen feature and validate its exact result con
 
 | Feature | Current marker | Result contract |
 | --- | --- | --- |
-| Audit JSON | `audit-result/3` | `cli.schema.json`, audit payload |
+| Audit JSON | `audit-result/4` | `cli.schema.json`, audit payload |
 | Batch | `batch-result/4` | `batch-result.schema.json` |
 | Detached evidence | `detached-evidence/4` | `evidence-verification.schema.json` and [detached records](EVIDENCE.md) |
 | Raw SARIF | `sarif-stdout/2` | SARIF 2.1.0 and the [ODFA11y projection](SARIF.md) |

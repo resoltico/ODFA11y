@@ -17,6 +17,13 @@ URIs are escaped relative paths, preserving distinct subdirectories/basenames. L
 resolve before containment checks; an alias leaving the root is rejected. Comparison
 artifacts retain both identities. Physical `Report.sources` remains internal.
 
+If an audit is interrupted, its human or JSON result retains the reports it
+already completed and identifies inputs that remain unmeasured. An interrupted
+validator leaves any completed built-in PDF inspection visible. The audit
+leaves a requested named SARIF report unpublished and emits no partial SARIF
+on raw stdout.
+
+
 [Logical ODF locations](RULES.md#locations) identify objects without invented XML line
 numbers. Package members are diagnostics, not separate artifacts. Global findings do not
 claim an element location.

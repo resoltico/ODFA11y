@@ -33,7 +33,7 @@ def test_discovery_validates_without_pinning_negotiated_capabilities(capsys) -> 
     discovered = json.loads(captured.out)
     assert discovered["schema_version"] == 1
     assert discovered["cli_contract"] == "odfa11y-cli/4"
-    assert discovered["capabilities"]["audit"] == "audit-result/3"
+    assert discovered["capabilities"]["audit"] == "audit-result/4"
     validator = Draft202012Validator(read_schema("cli-version"))
     validator.validate(discovered)
     validator.validate({
@@ -43,9 +43,9 @@ def test_discovery_validates_without_pinning_negotiated_capabilities(capsys) -> 
     })
     for invalid in (
         {**discovered, "schema_version": 3},
-        {**discovered, "capabilities": {"audit": "audit-result/3\n"}},
+        {**discovered, "capabilities": {"audit": "audit-result/4\n"}},
         {**discovered, "capabilities": {"audit": {"version": 3}}},
-        {**discovered, "capabilities": {"audit bad": "audit-result/3"}},
+        {**discovered, "capabilities": {"audit bad": "audit-result/4"}},
     ):
         with pytest.raises(ValidationError):
             validator.validate(invalid)

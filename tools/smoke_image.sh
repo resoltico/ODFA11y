@@ -33,11 +33,11 @@ version = json.loads((root / "version.json").read_bytes())
 assert version["schema_version"] == 1 and version["kind"] == "version"
 assert version["cli_contract"] == "odfa11y-cli/4"
 assert version["capabilities"]["sarif"] == "sarif-stdout/2"
-assert version["capabilities"]["audit"] == "audit-result/3"
+assert version["capabilities"]["audit"] == "audit-result/4"
 audit = json.loads((root / "audit.json").read_bytes())
 assert audit["schema_version"] == 3 and audit["kind"] == "result"
 assert audit["command"] == "audit" and audit["outcome_kind"] == "errors"
-assert audit["payload"]["schema_version"] == 3
+assert audit["payload"]["schema_version"] == 4
 assert isinstance(audit["publications"], dict)
 report = json.loads((root / "audit.sarif").read_bytes())
 assert report["version"] == "2.1.0"

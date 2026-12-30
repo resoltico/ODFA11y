@@ -204,7 +204,7 @@ consuming it. The [reusable audit workflow](../.github/workflows/audit-document.
 requires callers to pin both the workflow commit and the matching image digest. It
 probes the image under the same confinement before retaining any report. Images
 without discovery schema 1, the `odfa11y-cli/4` family, and the requested audit capability are refused.
-JSON requires `audit-result/3` and SARIF requires `sarif-stdout/2`. Other well-formed capability entries may vary. The workflow retains
+JSON requires `audit-result/4` and SARIF requires `sarif-stdout/2`. Other well-formed capability entries may vary. The workflow retains
 validated SARIF by default and propagates the audit exit, including ordinary findings.
 It uploads no empty or malformed transport output. Pass `format: json` to retain
 full audit details, including potentially private source content. Apply the repository's artifact access policy before selecting JSON. Callers
