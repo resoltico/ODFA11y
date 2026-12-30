@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Progress reaches interactive stderr before work and never changes evidence facts."""
 
+import codecs
 import importlib
 import io
 import sys
@@ -9,7 +10,7 @@ lazy from pathlib import Path
 
 import pytest
 
-from odfa11y.cli import main, writer
+from odfa11y.cli import console_main, main, writer
 from odfa11y.cli.progress import progress_callback
 from odfa11y.errors import IoFailure, OutputOccupied
 from odfa11y.plans.fidelity import Pagination
@@ -283,7 +284,7 @@ def test_terminal_progress_describes_completion_separately_from_failed_gates(
 
 
 @pytest.mark.parametrize("partial", [False, True])
-def test_cancelled_progress_preserves_stderr_for_the_final_notice(
+def test_embedded_progress_respects_possible_buffered_data_after_cancellation(
     tmp_path, capsys, monkeypatch, partial
 ) -> None:
     source = make_minimal_odt(tmp_path / "source.odt")
@@ -304,12 +305,74 @@ def test_cancelled_progress_preserves_stderr_for_the_final_notice(
     assert main(["audit", str(source)]) == 3
     assert len(progress_writes) == 1
     assert not capsys.readouterr().out
-    prefix = "Progress: Au\n" if partial else ""
-    assert terminal.getvalue() == prefix + "error: Command interrupted.\n"
+    expected = "Progress: Au" if partial else "error: Command interrupted.\n"
+    assert terminal.getvalue() == expected
 
 
-def test_buffered_terminal_does_not_replay_interrupted_progress(
+def test_embedded_progress_uses_caller_text_writes_and_newlines(
     tmp_path, capsys, monkeypatch
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    calls = []
+
+    class TerminalBuffer(io.BytesIO):
+        def isatty(self) -> bool:
+            return True
+
+    class CallerTerminal(io.TextIOWrapper):
+        def write(self, text: str) -> int:
+            calls.append(text)
+            return super().write(text)
+
+    buffer = TerminalBuffer()
+    with CallerTerminal(buffer, encoding="utf-8", newline="\r\n", line_buffering=True) as terminal:
+        with monkeypatch.context() as environment:
+            environment.setattr(sys, "stderr", terminal)
+            assert main(["audit", str(source)]) == 0
+        assert len(calls) == 2
+        assert buffer.getvalue() == "".join(calls).replace("\n", "\r\n").encode("utf-8")
+    assert "(exit 0)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flushed", [False, True])
+def test_console_terminal_keeps_the_started_encoder_and_flushes_startup_first(
+    tmp_path, capsys, monkeypatch, flushed
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    observed = bytearray()
+
+    class TerminalSink(io.RawIOBase):
+        def writable(self) -> bool:
+            return True
+
+        def isatty(self) -> bool:
+            return True
+
+        def write(self, data) -> int:
+            observed.extend(data)
+            return len(data)
+
+    buffer = io.BufferedWriter(TerminalSink())
+    with io.TextIOWrapper(buffer, encoding="utf-8-sig", newline="\r\n") as terminal:
+        terminal.write("startup\n")
+        if flushed:
+            terminal.flush()
+        with monkeypatch.context() as environment:
+            environment.setattr(sys, "stderr", terminal)
+            environment.setattr(sys, "__stderr__", terminal)
+            environment.setattr(sys, "argv", ["odfa11y", "audit", str(source)])
+            assert console_main() == 0
+        assert not terminal.write_through
+        assert "write" not in vars(buffer)
+    assert "(exit 0)" in capsys.readouterr().out
+    assert observed.count(codecs.BOM_UTF8) == 1
+    assert observed.decode("utf-8-sig").startswith("startup\r\nProgress:")
+    assert observed.count(b"\r\n") == 3
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_console_terminal_owns_encoding_and_does_not_replay_interrupted_progress(
+    tmp_path, capsys, monkeypatch, encoding
 ) -> None:
     source = make_minimal_odt(tmp_path / "source.odt")
     writes = []
@@ -332,17 +395,21 @@ def test_buffered_terminal_does_not_replay_interrupted_progress(
             return len(data)
 
     with io.TextIOWrapper(
-        io.BufferedWriter(InterruptedTerminal()), encoding="utf-8", line_buffering=True
+        io.BufferedWriter(InterruptedTerminal()), encoding=encoding, line_buffering=True
     ) as terminal:
         with monkeypatch.context() as environment:
             environment.setattr(sys, "stderr", terminal)
-            assert main(["audit", str(source)]) == 3
+            environment.setattr(sys, "__stderr__", terminal)
+            environment.setattr(sys, "argv", ["odfa11y", "audit", str(source)])
+            assert console_main() == 3
         assert terminal.isatty()
     assert not capsys.readouterr().out
     assert len(writes) == 2
-    assert writes[0].startswith(b"Progress:")
-    normalized = bytes(observed).replace(b"\r\n", b"\n")
-    assert normalized == b"Progress: Au\nerror: Command interrupted.\n"
+    assert writes[0].decode(encoding).startswith("Progress:")
+    assert observed.count(codecs.BOM_UTF8) == (encoding == "utf-8-sig")
+    prefix = writes[0][:12].decode(encoding)
+    normalized = observed.decode(encoding).replace("\r\n", "\n")
+    assert normalized == prefix + "\nerror: Command interrupted.\n"
 
 
 def test_failed_progress_delivery_abandons_stderr_without_stopping_audit(

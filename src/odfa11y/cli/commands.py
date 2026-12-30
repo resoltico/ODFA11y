@@ -40,11 +40,11 @@ def main(
     process_owned: bool = False,
 ) -> int:
     supplied = sys.argv[1:] if argv is None else argv
-    with writer.delivery(process_owned=process_owned):
-        try:
+    try:
+        with writer.delivery(process_owned=process_owned):
             return _dispatch(supplied, native_tools)
-        except writer.OutputUnavailable, KeyboardInterrupt:
-            return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
+    except writer.OutputUnavailable, KeyboardInterrupt:
+        return command_exit(api.OutcomeKind.EXECUTION_FAILURE)
 
 
 def _dispatch(supplied, native_tools) -> int:
