@@ -178,7 +178,10 @@ def _check_batch(source: str) -> None:
     _require(live["items"] == summary["items"], result)
     resumed = api.batch("batch.toml", root, profile=api.Profile.SOURCE, resume=True)
     checkpoint = resumed.summary
-    _require(checkpoint is not None and checkpoint.as_dict() == summary, resumed.as_dict())
+    _require(
+        isinstance(checkpoint, api.BatchSummary) and checkpoint.as_dict() == summary,
+        resumed.as_dict(),
+    )
 
 
 def _check_native_target_policy() -> None:

@@ -39,7 +39,7 @@ def test_public_summary_agrees_with_published_checkpoint(tmp_path: Path) -> None
     record = api.batch(manifest, target, profile=api.Profile.SOURCE)
     live = record.as_dict()
     summary = record.summary
-    assert summary is not None
+    assert isinstance(summary, api.BatchSummary)
     durable = summary.as_dict()
     manifest_identity = json.loads((target / ".journal" / "batch.json").read_bytes())
     identity = sha256(json.dumps(manifest_identity, sort_keys=True).encode("utf-8")).hexdigest()
