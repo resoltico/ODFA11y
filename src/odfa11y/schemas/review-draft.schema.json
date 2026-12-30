@@ -1,0 +1,191 @@
+{
+  "$id": "urn:odfa11y:schema:review-draft",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "advisories": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "audit-source",
+              "remediate",
+              "audit-remediated",
+              "export-source",
+              "export-remediated",
+              "audit-pdf",
+              "validate-pdf",
+              "fidelity",
+              "publish-evidence"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "artifact",
+          "rule",
+          "stage",
+          "position"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "answers": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "enum": [
+              "accept",
+              "reject"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "type": "object"
+    },
+    "artifact_sha256": {
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string"
+    },
+    "contract": {
+      "enum": [
+        "odfa11y-review-draft/1"
+      ]
+    },
+    "decision": {
+      "anyOf": [
+        {
+          "enum": [
+            "approve",
+            "reject"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "exceptions": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "type": "object"
+    },
+    "final_contract": {
+      "enum": [
+        "artifact-review-2026-12-explicit-decision"
+      ]
+    },
+    "manifest_sha256": {
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string"
+    },
+    "policy": {
+      "enum": [
+        "production-2"
+      ]
+    },
+    "questions": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "enum": [
+              "source",
+              "candidate",
+              "pdf"
+            ]
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "rationale": {
+      "anyOf": [
+        {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reviewed_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reviewer": {
+      "anyOf": [
+        {
+          "maxLength": 300,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "enum": [
+        1
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "contract",
+    "final_contract",
+    "manifest_sha256",
+    "artifact_sha256",
+    "policy",
+    "questions",
+    "advisories",
+    "reviewer",
+    "reviewed_at",
+    "decision",
+    "rationale",
+    "answers",
+    "exceptions"
+  ],
+  "type": "object"
+}

@@ -14,6 +14,8 @@ class RemedyAction(StrEnum):
     REGENERATE_PLAN = "regenerate-plan"
     REBIND_PLAN = "rebind-plan"
     CHOOSE_OUTPUT = "choose-output"
+    VERIFY_OUTPUT = "verify-output"
+    RESUME_BATCH = "resume-batch"
     INSTALL_TOOL = "install-tool"
     EDIT_IN_APPLICATION = "edit-in-application"
     EMBED_RESOURCE = "embed-resource"
@@ -24,6 +26,8 @@ class RemedyAction(StrEnum):
             self.REGENERATE_PLAN: "Generate a fresh plan for the source and review its answers.",
             self.REBIND_PLAN: "Create a newly bound plan and review answers that no longer match.",
             self.CHOOSE_OUTPUT: "Choose an available output destination.",
+            self.VERIFY_OUTPUT: "Verify the committed output before retrying.",
+            self.RESUME_BATCH: "Resume the matching batch using the original inputs and options.",
             self.INSTALL_TOOL: "Install or select the required native tool.",
             self.EDIT_IN_APPLICATION: "Edit the named target in its authoring application.",
             self.EMBED_RESOURCE: "Embed the named rendering resource in the source document.",

@@ -1,14 +1,81 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Durable atomic file publication and explicit directory publication policy."""
 
+import errno
+import ntpath
 import os
 import stat
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO
 
-from odfa11y.errors import IoFailure, OutputOccupied
+from odfa11y.errors import IoFailure, OutputOccupied, Remedy, RemedyAction
+
+
+class CommittedOutputFailure(IoFailure):
+    """The operation published the destination before a secondary error."""
+
+    destination: Path
+    default_remedy = Remedy(RemedyAction.VERIFY_OUTPUT)
+
+
+class PublicationSyncFailure(CommittedOutputFailure):
+    """The destination was committed before its directory sync failed."""
+
+    code = "publication-sync-failed"
+
+    def __init__(self, destination: Path, error: OSError) -> None:
+        self.destination = destination
+        detail = IoFailure.from_oserror(error).message
+        super().__init__(
+            "Output was committed but durability could not be confirmed. "
+            f"Verify it before retrying. {detail}"
+        )
+
+
+class PublicationCleanupFailure(CommittedOutputFailure):
+    """The destination was committed before private staging cleanup failed."""
+
+    code = "publication-cleanup-failed"
+
+    def __init__(self, destination: Path, error: OSError) -> None:
+        self.destination = destination
+        detail = IoFailure.from_oserror(error).message
+        super().__init__(
+            f"Output was committed but staging cleanup failed. Verify it before retrying. {detail}"
+        )
+
+
+class PublicationInterruption(KeyboardInterrupt):
+    """The requested destination was committed before interruption."""
+
+    def __init__(self, destination: Path) -> None:
+        super().__init__("Output was committed before interruption. Verify it before retrying.")
+        self.destination = destination
+
+
+def _sync_committed(destination: Path) -> None:
+    try:
+        _sync_directory(destination.parent)
+    except OSError as error:
+        raise PublicationSyncFailure(destination, error) from error
+
+
+def _matches(path: Path, identity: os.stat_result) -> bool:
+    try:
+        return os.path.samestat(identity, path.lstat())
+    except FileNotFoundError:
+        return False
+
+
+def require_usable_destination(destination: Path) -> None:
+    if os.name == "nt" and any(
+        ntpath.isreserved(part) for part in destination.parts[int(bool(destination.anchor)) :]
+    ):
+        message = f"Destination uses a name reserved on Windows: {destination.name}"
+        raise OutputOccupied(message)
 
 
 def staging_sibling(destination: Path) -> Path:
@@ -16,6 +83,7 @@ def staging_sibling(destination: Path) -> Path:
 
 
 def require_file_destination(destination: Path, *, replace: bool = False) -> None:
+    require_usable_destination(destination)
     try:
         info = destination.lstat()
     except FileNotFoundError:
@@ -55,8 +123,20 @@ def publish_file(
             message = "Publication staging identity changed during writing"
             raise OutputOccupied(message)
         require_file_destination(destination, replace=replace)
-        _commit_file(temporary, destination, replace=replace)
-        _sync_directory(destination.parent)
+        try:
+            _commit_file(temporary, destination, replace=replace)
+            # The replacement or link is visible. Finish hidden-stage cleanup before
+            # flushing the directory entry so successful publication includes both.
+            original = None
+            try:
+                _remove_stage(temporary, current)
+            except OSError as error:
+                raise PublicationCleanupFailure(destination, error) from error
+            _sync_committed(destination)
+        except KeyboardInterrupt as error:
+            if _matches(destination, current):
+                raise PublicationInterruption(destination) from error
+            raise
     except OSError as error:
         raise IoFailure.from_oserror(error) from error
     finally:
@@ -83,29 +163,36 @@ def publish_bytes(
 
 
 def _remove_stage(temporary: Path, original: os.stat_result) -> None:
-    try:
-        current = temporary.lstat()
-    except FileNotFoundError:
-        return
-    if os.path.samestat(current, original):
+    if _matches(temporary, original):
         temporary.unlink(missing_ok=True)
 
 
 def _commit_file(temporary: Path, destination: Path, *, replace: bool) -> None:
-    if replace:
-        temporary.replace(destination)
-        return
-    # os.replace would clobber a destination created after the absence check. Link the
-    # completed sibling atomically instead; the kernel enforces exclusive creation.
     try:
-        os.link(temporary, destination)
+        if replace:
+            temporary.replace(destination)
+        else:
+            # Linking enforces exclusive creation even after the final absence check.
+            os.link(temporary, destination)
     except FileExistsError as error:
         message = f"Destination appeared during publication: {destination.name}"
         raise OutputOccupied(message) from error
-    temporary.unlink()
+    except OSError as error:
+        if _possible_collision(error):
+            require_file_destination(destination, replace=replace)
+        raise
+
+
+def _possible_collision(error: OSError) -> bool:
+    # On Windows, MoveFileEx can report access denied for a conflicting directory.
+    # Require observed occupancy before classifying such an error as a collision.
+    return error.errno in {errno.EEXIST, errno.ENOTEMPTY, errno.ENOTDIR, errno.EISDIR} or (
+        os.name == "nt" and getattr(error, "winerror", None) in {5, 80, 145, 183}
+    )
 
 
 def require_empty_directory(directory: Path) -> None:
+    require_usable_destination(directory)
     if directory.is_symlink() or (
         directory.exists() and (not directory.is_dir() or any(directory.iterdir()))
     ):
@@ -116,13 +203,30 @@ def require_empty_directory(directory: Path) -> None:
 def publish_directory(staged: Path, destination: Path) -> None:
     try:
         require_empty_directory(destination)
+        identity = staged.lstat()
+        if not stat.S_ISDIR(identity.st_mode):
+            message = "Publication staging must be a directory without a symbolic-link leaf."
+            raise IoFailure(message)
         _sync_directory(staged)
-        if os.name == "nt" and destination.exists():
-            destination.rmdir()
-        staged.replace(destination)
-        _sync_directory(destination.parent)
     except OSError as error:
         raise IoFailure.from_oserror(error) from error
+    try:
+        try:
+            if os.name == "nt":
+                with suppress(FileNotFoundError):
+                    destination.rmdir()
+            staged.replace(destination)
+        except OSError as error:
+            if _possible_collision(error):
+                require_empty_directory(destination)
+            raise
+        _sync_committed(destination)
+    except OSError as error:
+        raise IoFailure.from_oserror(error) from error
+    except KeyboardInterrupt as error:
+        if _matches(destination, identity):
+            raise PublicationInterruption(destination) from error
+        raise
 
 
 def _sync_directory(directory: Path) -> None:
@@ -136,6 +240,7 @@ def _sync_directory(directory: Path) -> None:
 
 
 def require_distinct(source: Path, destination: Path) -> None:
+    require_usable_destination(destination)
     if source.resolve() == destination.resolve() or (
         source.exists() and destination.exists() and source.samefile(destination)
     ):

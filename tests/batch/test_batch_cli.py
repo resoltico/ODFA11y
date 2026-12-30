@@ -24,22 +24,24 @@ def test_batch_cli_publishes_json_and_returns_aggregate_status(
         tmp_path, [("valid", "doc.odt", "plan.toml"), ("bad", "missing.odt", "plan.toml")]
     )
     status = main([
+        "--json",
         "batch",
         str(manifest),
         "--output-dir",
         str(tmp_path / "out"),
         "--profile",
         "source",
-        "--format",
-        "json",
     ])
     assert status == 3
     captured = capsys.readouterr()
     assert not captured.err
-    summary = json.loads(captured.out)
+    response = json.loads(captured.out)
+    assert response["kind"] == "result"
+    assert response["command"] == "batch"
+    summary = response["payload"]
     assert summary == json.loads((tmp_path / "out" / "batch.json").read_text())
     assert summary["status"] == "failed"
-    assert summary["items"][0]["status"] == "completed"
+    assert summary["items"][0]["status"] == "recorded"
     assert str(tmp_path) not in captured.out
 
 
@@ -51,7 +53,7 @@ def test_batch_cli_text_and_global_validation_have_documented_statuses(
     assert main(args) == 3
     text = capsys.readouterr().out
     assert "Result: failed (exit 3)" in text
-    assert "one: failed" in text
+    assert "one: refused" in text
     assert "evidence None" in text
     assert main(args) == 4
     assert "must not exist" in capsys.readouterr().err

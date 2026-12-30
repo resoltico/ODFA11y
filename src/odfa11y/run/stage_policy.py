@@ -10,7 +10,7 @@ from odfa11y.odf.kinds import kind_for_media_type
 from odfa11y.progress import Stage
 from odfa11y.remediate.schema_assurance import SchemaTransition
 from odfa11y.remediate.violations import ViolationKind
-from odfa11y.rules.registry import RULES
+from odfa11y.rules.registry import PDF029, RULES
 from odfa11y.run.ledger import (
     ArtifactRole,
     FailedStage,
@@ -50,6 +50,17 @@ def ledger_problem(run: RunLedger, names: set[str]) -> str | None:
             available.add(spec.output)
         if spec.role and (problem := _stage_artifacts_problem(run, spec.role, entry)):
             return problem
+    return _trace_problem(run)
+
+
+def _trace_problem(run: RunLedger) -> str | None:
+    report = run.report(Stage.AUDIT_PDF)
+    if report is None and run.semantic_trace:
+        return "Semantic traces require a recorded PDF audit."
+    mismatches = sum(item.state == "mismatch" for item in run.semantic_trace)
+    findings = sum(item.rule_id == PDF029.id for item in report.findings) if report else 0
+    if findings != mismatches:
+        return "Semantic trace mismatches disagree with the blocking PDF audit findings."
     return None
 
 

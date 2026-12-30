@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import cast
 
 from odfa11y.cli.exit_codes import command_exit
-from odfa11y.cli.parser import build_parser
+from odfa11y.cli.parser import CLI_CONTRACT, build_parser
+from odfa11y.cli.transport import CAPABILITIES, SCHEMA_VERSION
 from odfa11y.concepts.review import ReviewTopic
 from odfa11y.contracts import JsonObject
 from odfa11y.decisions import DecisionScope
@@ -73,7 +74,112 @@ def schemas() -> dict[str, JsonObject]:
         Generated schemas keyed by their public format names.
 
     """
-    return generated_schemas()
+    records = generated_schemas()
+    records["cli"] = _cli_schema(records)
+    return records
+
+
+def _cli_schema(records: dict[str, JsonObject]) -> JsonObject:
+    def reference(name):
+        return {"$ref": records[name]["$id"]}
+
+    def closed(**fields):
+        return {
+            "type": "object",
+            "properties": fields,
+            "required": list(fields),
+            "additionalProperties": False,
+        }
+
+    def either(*nodes):
+        return {"oneOf": list(nodes)}
+
+    primitive = {"type": "string"}
+    optional = {"type": ["string", "null"]}
+    null = {"type": "null"}
+    output = reference("output-receipt")
+    failure = {"$ref": f"{records['invocation-failure']['$id']}#/properties/error"}
+    result_schemas = {
+        "audit": either(
+            reference("audit"),
+            closed(
+                report=either(reference("audit"), null),
+                output=output,
+                failure=either(failure, null),
+            ),
+        ),
+        "compare": either(
+            reference("comparison"),
+            closed(
+                report=either(reference("comparison"), null),
+                output=output,
+                failure=either(failure, null),
+            ),
+        ),
+        "plan create": closed(plan=reference("plan"), output=either(output, null)),
+        "plan format": output,
+        "plan check": reference("plan-check"),
+        "plan diff": reference("plan-diff"),
+        "remediate": reference("remediation"),
+        "export": reference("export"),
+        "run": either(
+            closed(record=reference("run-result"), evidence_directory=primitive),
+            reference("run-interrupted"),
+            reference("run-output-failure"),
+        ),
+        "batch": reference("batch"),
+        "batch preview": reference("batch-preview"),
+        "batch generate-plans": reference("bulk-plan"),
+        "evidence verify": reference("evidence-verification"),
+        "evidence prepare-review": output,
+        "evidence finalize-review": output,
+        "evidence prepare-attachment": output,
+        "doctor": reference("doctor"),
+        "config show": reference("workflow-settings"),
+        "explain": reference("rule-explanation"),
+        "example copy": output,
+    }
+    outcome = {"enum": [kind.value for kind in OutcomeKind]}
+    schema_version = {"const": SCHEMA_VERSION}
+    results = [
+        closed(
+            schema_version=schema_version,
+            kind={"const": "result"},
+            command={"const": command},
+            outcome_kind=outcome,
+            payload=payload,
+        )
+        for command, payload in result_schemas.items()
+    ]
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "urn:odfa11y:schema:cli",
+        "oneOf": [
+            *results,
+            closed(
+                schema_version=schema_version,
+                kind={"const": "invocation-error"},
+                command=optional,
+                outcome_kind=outcome,
+                failure=failure,
+            ),
+            closed(
+                schema_version=schema_version,
+                kind={"const": "help"},
+                command=optional,
+                text=primitive,
+            ),
+            closed(
+                schema_version=schema_version,
+                kind={"const": "version"},
+                version=primitive,
+                cli_contract={"const": CLI_CONTRACT},
+                capabilities=closed(**{
+                    name: {"const": marker} for name, marker in CAPABILITIES.items()
+                }),
+            ),
+        ],
+    }
 
 
 def rule_reference() -> str:
@@ -145,39 +251,49 @@ def _argument_reference(parser: argparse.ArgumentParser) -> list[str]:
     return [*lines, ""]
 
 
-def _command_names() -> dict[str, tuple[str, ...]]:
-    parser = build_parser()
-    return {
-        name: tuple(
-            flag
-            for item in _actions(command)
-            for flag in item.option_strings
-            if flag.startswith("--")
-        )
+def _parser_scopes(parser, scope=""):
+    children = {
+        name: child
         for action in _actions(parser)
-        for name, command in (_commands(action) or {}).items()
+        for name, child in (_commands(action) or {}).items()
     }
+    yield scope, parser, children
+    for name, child in children.items():
+        yield from _parser_scopes(child, (scope + " " + name).strip())
 
 
 def bash_completion() -> str:
-    commands = _command_names()
     lines = [
         "# Generated from the odfa11y CLI parser.",
         "_odfa11y_complete() {",
-        '  local current="${COMP_WORDS[COMP_CWORD]}" words=""',
-        '  if [ "$COMP_CWORD" -eq 1 ]; then',
-        '    words="' + " ".join(commands) + '"',
-        "  else",
-        '    case "${COMP_WORDS[1]}" in',
-    ]
-    lines += [f'      {name}) words="{" ".join(flags)}" ;;' for name, flags in commands.items()]
-    lines += [
-        "    esac",
-        "  fi",
+        '  local current="${COMP_WORDS[COMP_CWORD]}" words="" scope="" token word',
+        "  local index",
         "  COMPREPLY=()",
-        "  local word",
-        '  while IFS= read -r word; do COMPREPLY+=("$word"); done \\',
-        '    < <(compgen -W "$words" -- "$current")',
+        "  for ((index=1; index<COMP_CWORD; index++)); do",
+        '    token="${COMP_WORDS[index]}"',
+        '    [ "$token" = "--" ] && return',
+        '    [ "$index" = 1 ] && [ "$token" = "--json" ] && continue',
+        '    case "$scope:$token" in',
+    ]
+    for scope, _parser, children in _parser_scopes(build_parser()):
+        for name in children:
+            next_scope = (scope + " " + name).strip()
+            lines.append(f'      "{scope}:{name}") scope="{next_scope}" ;;')
+    for scope, _parser, children in _parser_scopes(build_parser()):
+        if scope and children:
+            lines.append(f'      "{scope}:"*) return ;;')
+    lines += ["      :*) return ;;", "    esac", "  done", '  case "$scope" in']
+    for scope, parser, children in _parser_scopes(build_parser()):
+        options = [
+            flag for item in _actions(parser) for flag in item.option_strings if flag != "--json"
+        ]
+        words = " ".join([*children, *options])
+        lines.append(f'    "{scope}") words="{words}" ;;')
+    lines += [
+        "  esac",
+        '  [ "$COMP_CWORD" = 1 ] && words="$words --json"',
+        '  while IFS= read -r word; do COMPREPLY+=("$word"); done '
+        '< <(compgen -W "$words" -- "$current")',
         "}",
         "complete -o default -F _odfa11y_complete odfa11y",
     ]
@@ -191,13 +307,13 @@ def manual_page() -> str:
         r"odfa11y \- audit and remediate accessibility",
         ".SH SYNOPSIS",
         ".B odfa11y",
-        ".I command [options]",
+        ".I [--json] command [options]",
         ".SH COMMANDS",
     ]
-    for action in _actions(build_parser()):
-        for name, command in (_commands(action) or {}).items():
-            lines.extend((".TP", f".B {name}", command.description or ""))
-            flags = [option for item in _actions(command) for option in item.option_strings]
+    for scope, parser, _children in _parser_scopes(build_parser()):
+        if scope:
+            lines.extend((".TP", f".B {scope}", parser.description or ""))
+            flags = [option for item in _actions(parser) for option in item.option_strings]
             lines.append(", ".join(flag.replace("-", r"\-") for flag in flags))
     lines += [".SH EXIT STATUS", "Use odfa11y --help for the exit status vocabulary."]
     return "\n".join(lines) + "\n"
@@ -218,6 +334,8 @@ def cli_reference() -> str:
         "",
         "Generated from the CLI parser and core outcome vocabulary.",
         "Use `odfa11y COMMAND --help` for executable examples.",
+        "Only the first token may select `--json`. Use `--` before literal option-like paths.",
+        "Machine stdout is one UTF-8 envelope. A closed or failed stream can prevent delivery.",
         "Values: 0 means a flag, 1 one value, + one or more, ? optional, * zero or more.",
         "",
         "## Global options",
@@ -268,6 +386,9 @@ def schema_reference() -> str:
         "| Interface | Schema version | Schema |",
         "| --- | --- | --- |",
     ]
+    lines.append(
+        f"| `cli` | {SCHEMA_VERSION} | [cli.schema.json](../src/odfa11y/schemas/cli.schema.json) |"
+    )
     for contract in registered_contracts():
         lines.append(
             f"| `{contract.name}` | {contract.schema_version} | "
@@ -275,10 +396,10 @@ def schema_reference() -> str:
         )
     lines += [
         "",
-        "CLI JSON is the corresponding application result record, including its schema version.",
         "The `audit` result always contains an `inputs` array; each input retains its reports.",
-        "The `comparison` result contains its report, strict flag and effective exit status.",
-        "A structured invocation that fails without a result emits the invocation-failure record.",
+        "The `comparison` result contains its report, strict flag and typed outcome.",
+        "The installed CLI wraps application records in the closed CLI envelope.",
+        "Resolve its references from the installed schemas by their declared IDs.",
         "The `plan` result contains the source report and optional unanswered TOML template.",
         "The `plan-file` schema describes parsed TOML; its header owns `schema_version`.",
         "See [application API](API.md) and [evidence](EVIDENCE.md).",
@@ -292,7 +413,7 @@ def capability_reference() -> str:
     lines = [
         "# Native capability probes",
         "",
-        "Run `odfa11y doctor --format json` to measure the installed tools and retain their",
+        "Run `odfa11y --json doctor` to measure the installed tools and retain their",
         "identities, observed capabilities and reasons for unmeasured results.",
         "",
         "| Probe | Family | Meaning | Related rules | Requires veraPDF |",

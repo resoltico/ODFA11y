@@ -7,6 +7,7 @@ from typing import Protocol, cast
 
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.protocols import Validator
+from referencing import Registry, Resource
 
 from odfa11y.contracts import JsonObject
 from odfa11y.errors import InvalidOption
@@ -17,7 +18,7 @@ from tools.generate_reference import FORMATS
 
 
 def read_schema(name: str) -> JsonObject:
-    if name not in {contract.name for contract in registered_contracts()}:
+    if name != "cli" and name not in {contract.name for contract in registered_contracts()}:
         message = f"Unknown JSON schema: {name!r}"
         raise InvalidOption(message)
     resource = files("odfa11y.schemas").joinpath(name + ".schema.json")
@@ -49,3 +50,23 @@ def assert_record_schema(record: PublishedRecord) -> JsonObject:
     else:
         RECORD_VALIDATORS[type(record)].validate(payload)
     return payload
+
+
+def assert_cli_schema(text: str) -> dict:
+    """Check one complete CLI response using the wheel's offline schema graph."""
+    assert text.endswith("\n")
+    payload = json.loads(text)
+    registry = Registry().with_resources(
+        (str(schema["$id"]), Resource.from_contents(schema))
+        for name in FORMATS
+        if (schema := read_schema(name))
+    )
+    Draft202012Validator(read_schema("cli"), registry=registry).validate(payload)
+    return payload
+
+
+def cli_payload(text: str) -> dict:
+    """Return a result payload after checking the transport's discriminated response."""
+    envelope = json.loads(text)
+    assert envelope["kind"] == "result"
+    return envelope["payload"]

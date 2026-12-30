@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Render typed facts for people and escape untrusted terminal fields."""
 
-import shlex
 import shutil
 import textwrap
 from collections.abc import Iterable
@@ -15,6 +14,7 @@ from odfa11y import OutcomeKind, Report
 from .exit_codes import command_exit
 
 BYTE_MAX = 0xFF
+SURROGATES = range(0xD800, 0xE000)
 BIDI_CONTROLS = frozenset({0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)})
 
 UNSAFE_CONTROLS = frozenset({*range(0x20), *range(0x7F, 0xA0), *BIDI_CONTROLS, 0x2028, 0x2029})
@@ -32,7 +32,7 @@ def terminal_text(value: object) -> str:
     result = []
     for character in str(value):
         code = ord(character)
-        if code in UNSAFE_CONTROLS:
+        if code in UNSAFE_CONTROLS or code in SURROGATES:
             result.append(f"\\x{code:02x}" if code <= BYTE_MAX else f"\\u{code:04x}")
         else:
             result.append(character)
@@ -47,6 +47,7 @@ def _render_text(
     limit,
     group,
     width: int,
+    details: bool,
 ) -> str:
     lines = [
         *_field("Subject: ", f"{report.subject} ({report.kind})"),
@@ -74,10 +75,10 @@ def _render_text(
             )
             if finding.location:
                 lines.extend(_field("    location: ", finding.location.label))
-            for key, value in finding.details.items():
+            for key, value in finding.details.items() if details else ():
                 lines.extend(_field(f"    {terminal_text(key)}: ", value))
-    lines.extend(_decisions(report))
-    if report.facts:
+    lines.extend(_decisions(report, details=details))
+    if details and report.facts:
         lines.append("Facts:")
         lines.extend(_fact_lines(report))
     return "\n".join(
@@ -97,14 +98,14 @@ def _render_text(
     )
 
 
-def _decisions(report: Report) -> list[str]:
+def _decisions(report: Report, *, details: bool) -> list[str]:
     lines = []
     if report.decisions:
         lines.append("Open decisions:")
         for decision in report.decisions:
             target = decision.target.path if decision.target else "document"
             lines.extend(_field(f"  {decision.kind.id}: ", target))
-            if decision.context is not None:
+            if details and decision.context is not None:
                 context = "; ".join(
                     f"{item.name}={getattr(decision.context, item.name)}"
                     for item in fields(decision.context)
@@ -125,8 +126,7 @@ def _fact_lines(report: Report) -> list[str]:
             if item.name.startswith("_") or item.name == "producer":
                 continue
             value = getattr(record, item.name)
-            if value is not None:
-                lines.extend(_field(f"  {producer}.{item.name}: ", _summarize(value)))
+            lines.extend(_field(f"  {producer}.{item.name}: ", _summarize(value)))
     return lines
 
 
@@ -143,8 +143,16 @@ def _field(label: str, value: object) -> list[str]:
 
 
 def _summarize(value: object) -> str:
-    if isinstance(value, list):
+    if value is None:
+        return "unmeasured"
+    if isinstance(value, (tuple, list, dict)):
         return f"{len(value)} record(s)"
+    if is_dataclass(value):
+        return ", ".join(
+            f"{item.name}={_summarize(getattr(value, item.name))}"
+            for item in fields(value)
+            if not item.name.startswith("_")
+        )
     return str(value)
 
 
@@ -156,11 +164,18 @@ def render_reports(
     limit: int | None = None,
     group: str | None = None,
     width: int | None = None,
+    details: bool = True,
 ) -> str:
     columns = width or min(240, max(30, shutil.get_terminal_size((80, 24)).columns))
     return "\n\n".join(
         _render_text(
-            report, severities=severities, rules=rules, limit=limit, group=group, width=columns
+            report,
+            severities=severities,
+            rules=rules,
+            limit=limit,
+            group=group,
+            width=columns,
+            details=details,
         )
         for report in reports
     )
@@ -180,9 +195,11 @@ def remedy_hint(remedy: api.Remedy) -> str:
         case api.RemedyAction.REGENERATE_PLAN:
             return "Next: generate a fresh plan for this source and review its answers."
         case api.RemedyAction.REBIND_PLAN:
-            return "Next: run odfa11y plan create SOURCE and review fresh answers."
+            return "Next: create a fresh plan with a named output and review its answers."
         case api.RemedyAction.CHOOSE_OUTPUT:
             return "Next: choose an available destination or explicitly replace a regular file."
+        case api.RemedyAction.VERIFY_OUTPUT | api.RemedyAction.RESUME_BATCH:
+            return "Next: " + remedy.action.meaning
         case api.RemedyAction.INSTALL_TOOL:
             return f"Next: install or select {target}."
         case api.RemedyAction.EMBED_RESOURCE:
@@ -205,12 +222,10 @@ def _recovery_lines(problems: Iterable[str], remedy: api.Remedy | None) -> list[
 def audit_next_step(result: api.AuditResult) -> str | None:
     for item in result.inputs:
         if item.plannable and any(report.decisions for report in item.reports):
-            source = str(item.source)
-            if terminal_text(source) == source:
-                return (
-                    f"Next: odfa11y plan create -- {shlex.quote(source)}\n"
-                    "Review the questions before supplying answers."
-                )
+            return (
+                "Next: create a plan with a named output and review its questions.\n"
+                f"Plan source: {terminal_text(item.source)}"
+            )
     return None
 
 
@@ -247,7 +262,9 @@ def render_remediation(result: api.RemediationResult) -> str:
             lines.append("Preview; nothing written.")
         case api.PublicationState.REFUSED:
             lines.append("Not published; review the failed guards.")
-    lines.append(render_verdict(result.outcome_kind))
+    if result.output_failure:
+        lines += _field("Output: ", result.output_failure.message)
+    lines.append(f"Remediation exit {command_exit(result.outcome_kind)}.")
     return "\n".join(lines)
 
 
@@ -285,8 +302,13 @@ def render_run(
     *,
     output_failure: api.RunOutputFailure | api.RunInterrupted | None = None,
 ) -> str:
-    lines = [f"Profile: {record.profile.value}", *_stage_lines(record.stages)]
-    lines += _field("Evidence: ", directory)
+    status = (
+        f"{record.failed_stage.label} failed."
+        if record.failed_stage
+        else "The selected run stages completed."
+    )
+    lines = [status, *_field("Evidence saved at ", directory), f"Profile: {record.profile.value}"]
+    lines += _stage_lines(record.stages)
     lines += _field("Review: ", str(directory) + "/REVIEW.html")
     result = record.outcome_kind
     if output_failure is not None:
@@ -294,7 +316,9 @@ def render_run(
             f"Primary evidence: sealed (exit {command_exit(output_failure.evidence_outcome)})."
         )
         result = output_failure.outcome_kind
-    lines.append(render_verdict(result, strict=record.strict))
+    lines.append(
+        f"Run exit {command_exit(result)}. Use evidence verify to inspect distribution readiness."
+    )
     return "\n".join(lines)
 
 
@@ -310,6 +334,14 @@ def render_batch(record: api.BatchRecord, directory) -> str:
             lines += _field("  Reason: ", item.error.message)
             lines += _recovery_lines(item.error.problems, item.error.remedy)
         lines += _stage_lines(item.stages, indent="  ")
+    if record.failure:
+        lines += _field("Batch stopped: ", record.failure.message)
+    if record.summary_failure:
+        lines += _field("Summary publication: ", record.summary_failure.message)
+    if record.remaining_ids:
+        lines += _field("Remaining: ", ", ".join(record.remaining_ids))
+    if record.recovery:
+        lines.append(remedy_hint(record.recovery))
     lines += _field("Evidence: ", directory)
     lines.append(render_verdict(record.outcome_kind, strict=record.strict))
     return "\n".join(lines)

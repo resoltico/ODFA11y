@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """CLI input refusals terminate promptly and preserve independent audit results."""
 
-import json
 import os
 import subprocess
 import sys
@@ -17,6 +16,7 @@ from odfa11y.cli import main
 from odfa11y.rules import registry as rules
 from tests.fixtures.native import refusing
 from tests.fixtures.pdf import register, tagged_writer, text_pdf
+from tests.fixtures.schema import cli_payload
 from tests.fixtures.writer import make_minimal_odt
 
 
@@ -69,13 +69,20 @@ def test_audit_retains_before_and_after_results_with_strongest_status(
     last = make_minimal_odt(tmp_path / "last.odt", features={"with_image_without_alt": True})
     missing = tmp_path / "missing.odt"
     assert (
-        main(["audit", str(first), str(missing), str(last), "--format", output_format, "--strict"])
+        main([
+            *(["--json"] if output_format == "json" else []),
+            "audit",
+            str(first),
+            str(missing),
+            str(last),
+            "--strict",
+        ])
         == 3
     )
     output = capsys.readouterr()
-    assert str(missing) in output.err
     if output_format == "json":
-        payload = json.loads(output.out)
+        assert not output.err
+        payload = cli_payload(output.out)
         assert payload["outcome_kind"] == "execution-failure"
         assert payload["inputs"][1]["failure"]["code"] == "io-failure"
         reports = [report for item in payload["inputs"] for report in item["reports"]]
@@ -83,6 +90,7 @@ def test_audit_retains_before_and_after_results_with_strongest_status(
         assert reports[0]["summary"]["errors"] == 0
         assert reports[1]["summary"]["errors"] > 0
     else:
+        assert str(missing) in output.err
         assert "Result: failed (exit 3" in output.out
         assert str(first) in output.out
         assert str(last) in output.out
@@ -109,9 +117,9 @@ def test_strict_gate_is_separate_from_json_report(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = make_minimal_odt(tmp_path / "warning.odt", features={"with_plain_email": True})
-    assert main(["audit", str(source), "--strict", "--format", "json"]) == 1
+    assert main(["--json", "audit", str(source), "--strict"]) == 1
     output = capsys.readouterr()
-    payload = json.loads(output.out)
+    payload = cli_payload(output.out)
     assert payload["inputs"][0]["reports"][0]["summary"]["errors"] == 0
     assert payload["outcome_kind"] == "strict-warnings"
     assert not output.err
@@ -128,9 +136,9 @@ def test_real_unsupported_stream_is_a_structured_audit_and_controlled_compare_fa
     source = tmp_path / "unsupported.pdf"
     writer.write(source)
     before = source.read_bytes()
-    assert main(["audit", str(source), "--format", "json"]) == 2
+    assert main(["--json", "audit", str(source)]) == 2
     output = capsys.readouterr()
-    report = json.loads(output.out)["inputs"][0]["reports"][0]
+    report = cli_payload(output.out)["inputs"][0]["reports"][0]
     assert [finding["rule_id"] for finding in report["findings"]] == [rules.PDF001.id]
     assert "Unsupported PDF stream decoding" in report["findings"][0]["message"]
     assert not output.err
@@ -166,20 +174,18 @@ def test_unreadable_input_continues_to_next_audit(
         return opener(path, flags, mode, dir_fd=dir_fd)
 
     monkeypatch.setattr(os, "open", open_input)
-    assert main(["audit", str(blocked), str(good), "--format", "json"]) == 3
+    assert main(["--json", "audit", str(blocked), str(good)]) == 3
     output = capsys.readouterr()
-    assert "Permission denied" in output.err
-    assert str(blocked) in output.err
-    assert json.loads(output.out)["inputs"][1]["reports"][0]["subject"] == str(good)
+    assert not output.err
+    assert "Permission denied" in cli_payload(output.out)["inputs"][0]["failure"]["message"]
+    assert cli_payload(output.out)["inputs"][1]["reports"][0]["subject"] == str(good)
 
 
 @pytest.mark.parametrize("command", ["run", "batch"])
 def test_help_explains_profiles_and_timeout(
     capsys: pytest.CaptureFixture[str], command: str
 ) -> None:
-    with pytest.raises(SystemExit) as exited:
-        main([command, "--help"])
-    assert exited.value.code == 0
+    assert main([command, "--help"]) == 0
     output = " ".join(capsys.readouterr().out.split())
     assert "default: pdf" in output
     assert "Include independent PDF validation for publication evidence." in output

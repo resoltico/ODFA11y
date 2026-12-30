@@ -24,7 +24,12 @@ from odfa11y.native.tools import ResolvedTools
 from odfa11y.pdf.validation import PdfTarget
 from odfa11y.plans import Plan
 from odfa11y.progress import ProgressDelivery, ProgressObserver
-from odfa11y.publish import publish_directory, staging_sibling
+from odfa11y.publish import (
+    CommittedOutputFailure,
+    PublicationInterruption,
+    publish_directory,
+    staging_sibling,
+)
 from odfa11y.remediate.catalogue import load_plan
 from odfa11y.report.command import invocation_failure
 from odfa11y.run.record import RUN_CONTRACT, RunProvenance
@@ -147,11 +152,14 @@ class BulkPlan:
 
     written: tuple[str, ...]
     refused: tuple[str, ...]
-    schema_version: Literal[1] = field(default=1, init=False)
+    failure: Failure | None = None
+    schema_version: Literal[2] = field(default=2, init=False)
 
-    @property
+    @JsonProperty
     def outcome_kind(self) -> OutcomeKind:
         """Return a refusal status when a source could not be planned."""
+        if self.failure is not None:
+            return self.failure.outcome_kind
         return OutcomeKind.ERRORS if self.refused else OutcomeKind.PASSED
 
     def as_dict(self) -> JsonObject:
@@ -175,7 +183,13 @@ def bulk_plan(batch_file: Path, destination: Path) -> BulkPlan:
             output = stage / f"{item.id}.toml"
             result = plan(item.source, destination=output)
             (written if result.template is not None else refused).append(item.id)
-        publish_directory(stage, destination)
+        try:
+            publish_directory(stage, destination)
+        except CommittedOutputFailure as error:
+            return BulkPlan(tuple(written), tuple(refused), error.as_record())
+        except PublicationInterruption as error:
+            failure = Failure("bulk-plan-interrupted", str(error), OutcomeKind.EXECUTION_FAILURE)
+            return BulkPlan(tuple(written), tuple(refused), failure)
     finally:
         if stage.exists():
             shutil.rmtree(stage)

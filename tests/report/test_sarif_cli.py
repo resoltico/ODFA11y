@@ -8,12 +8,14 @@ lazy from pathlib import Path
 import pytest
 from jsonschema import Draft7Validator
 
+from odfa11y import publish
 from odfa11y.application.native import NativeTools
 from odfa11y.cli import main
 from odfa11y.errors import ToolFailure
 from odfa11y.rules import registry as rules
 from tests.fixtures.native import native_fakes, validation_result
 from tests.fixtures.pdf import tagged_writer, text_pdf
+from tests.fixtures.schema import assert_cli_schema
 from tests.fixtures.writer import make_minimal_odt
 from tests.report.test_sarif import SCHEMA
 lazy from odfa11y.native.libreoffice import ExportSettings
@@ -37,8 +39,8 @@ def test_audit_sarif_mixes_odf_pdf_and_validation_reports_without_local_paths(
         "audit",
         str(odf),
         str(pdf),
-        "--format",
-        "sarif",
+        "--sarif",
+        "-",
         "--source-root",
         str(tmp_path),
         "--pdf-target",
@@ -102,8 +104,8 @@ def test_compare_odf_sarif_refers_to_original_inputs_after_temporary_pdfs_are_de
                 "compare",
                 str(source),
                 str(candidate),
-                "--format",
-                "sarif",
+                "--sarif",
+                "-",
                 "--source-root",
                 str(tmp_path),
             ],
@@ -138,8 +140,8 @@ def test_compare_real_pdfs_has_candidate_then_source_artifact_identity(
             "compare",
             str(source),
             str(candidate),
-            "--format",
-            "sarif",
+            "--sarif",
+            "-",
             "--source-root",
             str(tmp_path),
         ])
@@ -161,8 +163,8 @@ def test_malformed_existing_inputs_still_produce_valid_private_sarif(
         main([
             "audit",
             str(source),
-            "--format",
-            "sarif",
+            "--sarif",
+            "-",
             "--source-root",
             str(tmp_path),
         ])
@@ -185,14 +187,17 @@ def test_missing_explicit_root_and_outside_sources_fail_without_emitting_partial
     root = tmp_path / "confined"
     root.mkdir()
     for extra in ([], ["--source-root", str(root)]):
-        assert main(["audit", str(source), "--format", "sarif", *extra]) == 4
+        assert main(["audit", str(source), "--sarif", "-", *extra]) == 4
         output = capsys.readouterr()
-        log = _run_log(output.out)
-        assert not log["results"]
-        assert log["invocations"][0]["exitCode"] == 4
-        assert not log["invocations"][0]["executionSuccessful"]
-        assert "error:" in output.err
-        assert str(tmp_path) not in output.err
+        if extra:
+            log = _run_log(output.out)
+            assert not log["results"]
+            assert log["invocations"][0]["exitCode"] == 4
+            assert not log["invocations"][0]["executionSuccessful"]
+            assert not output.err
+        else:
+            assert not output.out
+            assert "Select --source-root together with --sarif" in output.err
 
 
 def test_missing_source_fails_without_fake_findings_or_traceback(
@@ -202,8 +207,8 @@ def test_missing_source_fails_without_fake_findings_or_traceback(
         main([
             "audit",
             str(tmp_path / "missing.odt"),
-            "--format",
-            "sarif",
+            "--sarif",
+            "-",
             "--source-root",
             str(tmp_path),
         ])
@@ -213,8 +218,8 @@ def test_missing_source_fails_without_fake_findings_or_traceback(
     log = _run_log(output.out)
     assert not log["results"]
     assert log["invocations"][0]["exitCode"] == 3
-    assert "error:" in output.err
-    assert "Traceback" not in output.err
+    assert not output.err
+    assert "Traceback" not in output.out
     assert str(tmp_path) not in output.err
 
 
@@ -231,18 +236,20 @@ def test_missing_source_fails_without_fake_findings_or_traceback(
 def test_nonreport_commands_reject_sarif_instead_of_printing_other_format(
     arguments: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with pytest.raises(SystemExit) as exited:
-        main([*arguments, "--format", "sarif"])
-    assert exited.value.code == 4
-    message = capsys.readouterr().err
-    assert "invalid choice: 'sarif'" in message or "invalid choice: 'styles'" in message
+    assert main([*arguments, "--sarif", "-"]) == 4
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert (
+        "unrecognized arguments: --sarif" in captured.err
+        or "invalid choice: 'styles'" in captured.err
+    )
 
 
 def test_sarif_preserves_strict_warning_exit_status(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = make_minimal_odt(tmp_path / "warnings.odt", features={"with_plain_email": True})
-    arguments = ["audit", str(source), "--format", "sarif", "--source-root", str(tmp_path)]
+    arguments = ["audit", str(source), "--sarif", "-", "--source-root", str(tmp_path)]
     assert main(arguments) == 0
     baseline = _run_log(capsys.readouterr().out)
     assert main([*arguments, "--strict"]) == 1
@@ -279,8 +286,8 @@ def test_invalid_sarif_root_is_rejected_before_export_or_diff_output(
                 "compare",
                 str(source),
                 str(candidate),
-                "--format",
-                "sarif",
+                "--sarif",
+                "-",
                 "--diff-dir",
                 str(diff),
                 *extra,
@@ -291,7 +298,12 @@ def test_invalid_sarif_root_is_rejected_before_export_or_diff_output(
     )
     assert not calls
     assert not diff.exists()
-    assert _run_log(capsys.readouterr().out)["invocations"][0]["exitCode"] == 4
+    output = capsys.readouterr()
+    if outside:
+        assert _run_log(output.out)["invocations"][0]["exitCode"] == 4
+    else:
+        assert not output.out
+        assert "Select --source-root" in output.err
 
 
 def test_sarif_tool_failure_omits_private_diagnostics_but_text_keeps_them(
@@ -312,7 +324,7 @@ def test_sarif_tool_failure_omits_private_diagnostics_but_text_keeps_them(
     arguments = ["compare", str(source), str(candidate)]
     assert (
         main(
-            [*arguments, "--format", "sarif", "--source-root", str(tmp_path)],
+            [*arguments, "--sarif", "-", "--source-root", str(tmp_path)],
             native_tools=native_tools,
         )
         == 3
@@ -325,3 +337,83 @@ def test_sarif_tool_failure_omits_private_diagnostics_but_text_keeps_them(
     assert str(tmp_path) not in sarif_output.err
     assert main(arguments, native_tools=native_tools) == 3
     assert diagnostic in capsys.readouterr().err
+
+
+def test_named_sarif_is_a_receipt_and_keeps_findings_on_a_gate_failure(tmp_path, capsys) -> None:
+    source = make_minimal_odt(tmp_path / "warnings.odt", features={"with_plain_email": True})
+    report = tmp_path / "report.sarif"
+    args = [
+        "--json",
+        "audit",
+        str(source),
+        "--source-root",
+        str(tmp_path),
+        "--sarif",
+        str(report),
+        "--strict",
+    ]
+    assert main(args) == 1
+    response = assert_cli_schema(capsys.readouterr().out)
+    assert response["payload"]["output"]["state"] == "published"
+    assert response["payload"]["failure"] is None
+    original = report.read_bytes()
+    assert _run_log(original.decode("utf-8"))["results"]
+
+    assert main(args) == 4
+    response = assert_cli_schema(capsys.readouterr().out)
+    assert response["payload"]["output"]["state"] == "refused"
+    assert response["payload"]["report"] is None
+    assert report.read_bytes() == original
+
+
+def test_sarif_write_failure_keeps_available_audit_result(tmp_path, capsys, monkeypatch) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    report = tmp_path / "report.sarif"
+
+    def denied(*_args, **_kwargs):
+        message = "Synthetic output permission failure"
+        raise PermissionError(message)
+
+    monkeypatch.setattr(publish, "_commit_file", denied)
+    assert (
+        main([
+            "--json",
+            "audit",
+            str(source),
+            "--source-root",
+            str(tmp_path),
+            "--sarif",
+            str(report),
+        ])
+        == 3
+    )
+    captured = capsys.readouterr()
+    response = assert_cli_schema(captured.out)
+    assert response["payload"]["report"]["inputs"][0]["source_name"] == source.name
+    assert response["payload"]["output"]["state"] == "failed"
+    assert not captured.err
+    assert not report.exists()
+
+
+def test_partial_raw_sarif_contains_only_aggregate_failure(tmp_path, capsys) -> None:
+    good = make_minimal_odt(tmp_path / "warnings.odt", features={"with_plain_email": True})
+    bad = tmp_path / "bad.bin"
+    bad.write_bytes(b"Unsupported synthetic source")
+    assert (
+        main([
+            "audit",
+            str(good),
+            str(bad),
+            "--strict",
+            "--sarif",
+            "-",
+            "--source-root",
+            str(tmp_path),
+        ])
+        == 2
+    )
+    captured = capsys.readouterr()
+    run = _run_log(captured.out)
+    assert run["results"] == []
+    assert run["invocations"][0]["exitCode"] == 2
+    assert not captured.err

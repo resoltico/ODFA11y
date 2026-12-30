@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Versioned scope of accessibility evidence, independent of conformance claims."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from odfa11y.concepts.review import ReviewTopic
@@ -231,6 +231,7 @@ def coverage_map() -> JsonObject:
 
 @dataclass(frozen=True, slots=True)
 class RuleExplanation:
+    schema_version: Literal[1] = field(default=1, init=False)
     id: str
     title: str
     severity: str

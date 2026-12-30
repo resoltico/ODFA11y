@@ -26,6 +26,7 @@ def check_source(root: Path) -> Path:
     facade = _check_minimum_policy(config)
     owners = _owners(config["modules"])
     presentation = _check_presentation_policy(config["modules"], facade)
+    _check_review_sheet_policy(config["modules"], facade)
     source_root = root / config["source_roots"][0]
     package = source_root / facade
     exports = _check_interfaces(source_root, config, facade)
@@ -130,6 +131,14 @@ def _owners(modules: list[dict]) -> set[str]:
     return owners
 
 
+def _check_review_sheet_policy(modules: list[dict], facade: str) -> None:
+    sheet = f"{facade}.evidence.review_sheet"
+    owner = next((item for item in modules if item["path"] == sheet), None)
+    if owner is None or owner.get("visibility") != [f"{facade}.application"]:
+        message = "Only application composition may depend on the offline review sheet."
+        raise BoundaryError(message)
+
+
 def _checked_sources(
     source_root: Path, package: Path, owners: set[str], facade: str
 ) -> Iterator[tuple[Path, str]]:
@@ -204,13 +213,14 @@ def _check_interfaces(source_root: Path, config: dict, facade: str) -> set[str]:
         ):
             message = f"{pattern} must identify exactly one named interface owner."
             raise BoundaryError(message)
-        path = source_root.joinpath(*owner.split("."), "__init__.py")
+        base = source_root.joinpath(*owner.split("."))
+        path = base / "__init__.py" if base.is_dir() else base.with_suffix(".py")
         exports = _declared_exports(path)
         if exports != set(entry["expose"]) or len(exports) != len(entry["expose"]):
             message = f"Tach interface for {owner} differs from its __all__."
             raise BoundaryError(message)
         interfaces[owner] = exports
-    expected = {facade, f"{facade}.plans"} | {
+    expected = {facade, f"{facade}.plans", f"{facade}.evidence.review_sheet"} | {
         item["path"]
         for item in config["modules"]
         if item["layer"] == "families"

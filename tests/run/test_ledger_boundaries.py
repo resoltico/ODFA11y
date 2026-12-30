@@ -200,8 +200,9 @@ def test_batch_observation_at_commit_preserves_the_item_receipt(
             raise OSError(message)
 
     if interrupt:
-        with pytest.raises(KeyboardInterrupt):
-            api.batch(manifest, target, profile=api.Profile.SOURCE, observer=observe)
+        stopped = api.batch(manifest, target, profile=api.Profile.SOURCE, observer=observe)
+        assert stopped.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
+        assert stopped.remaining_ids == ("item",)
         bundle = target / ".journal" / "item.work" / "bundle"
     else:
         batch = api.batch(manifest, target, profile=api.Profile.SOURCE, observer=observe)

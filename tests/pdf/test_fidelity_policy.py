@@ -29,6 +29,7 @@ def test_nonfinite_policy_refuses_cli_before_publication(
     output = tmp_path / "evidence"
     assert (
         main([
+            "--json",
             "run",
             str(source),
             "--plan",
@@ -37,17 +38,16 @@ def test_nonfinite_policy_refuses_cli_before_publication(
             str(output),
             "--profile",
             "source",
-            "--format",
-            "json",
         ])
         == 4
     )
     result = capsys.readouterr()
     invocation = json.loads(result.out)
-    assert invocation["kind"] == "invocation-failure"
-    assert invocation["error"]["outcome_kind"] == "usage-error"
-    assert "fidelity.raster_tolerance" in result.err
-    assert "finite" in result.err
+    assert invocation["kind"] == "invocation-error"
+    assert invocation["failure"]["outcome_kind"] == "usage-error"
+    assert "fidelity.raster_tolerance" in result.out
+    assert "finite" in result.out
+    assert not result.err
     assert not output.exists()
     assert source.read_bytes() == before
     with pytest.raises(PlanError, match="raster_tolerance"):

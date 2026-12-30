@@ -1,0 +1,914 @@
+{
+  "$id": "urn:odfa11y:schema:cli",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "audit"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "$ref": "urn:odfa11y:schema:audit"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "failure": {
+                  "oneOf": [
+                    {
+                      "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "output": {
+                  "$ref": "urn:odfa11y:schema:output-receipt"
+                },
+                "report": {
+                  "oneOf": [
+                    {
+                      "$ref": "urn:odfa11y:schema:audit"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "report",
+                "output",
+                "failure"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "compare"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "$ref": "urn:odfa11y:schema:comparison"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "failure": {
+                  "oneOf": [
+                    {
+                      "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "output": {
+                  "$ref": "urn:odfa11y:schema:output-receipt"
+                },
+                "report": {
+                  "oneOf": [
+                    {
+                      "$ref": "urn:odfa11y:schema:comparison"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "report",
+                "output",
+                "failure"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "plan create"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "additionalProperties": false,
+          "properties": {
+            "output": {
+              "oneOf": [
+                {
+                  "$ref": "urn:odfa11y:schema:output-receipt"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "plan": {
+              "$ref": "urn:odfa11y:schema:plan"
+            }
+          },
+          "required": [
+            "plan",
+            "output"
+          ],
+          "type": "object"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "plan format"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:output-receipt"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "plan check"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:plan-check"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "plan diff"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:plan-diff"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "remediate"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:remediation"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "export"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:export"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "run"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "evidence_directory": {
+                  "type": "string"
+                },
+                "record": {
+                  "$ref": "urn:odfa11y:schema:run-result"
+                }
+              },
+              "required": [
+                "record",
+                "evidence_directory"
+              ],
+              "type": "object"
+            },
+            {
+              "$ref": "urn:odfa11y:schema:run-interrupted"
+            },
+            {
+              "$ref": "urn:odfa11y:schema:run-output-failure"
+            }
+          ]
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "batch"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:batch"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "batch preview"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:batch-preview"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "batch generate-plans"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:bulk-plan"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "evidence verify"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:evidence-verification"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "evidence prepare-review"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:output-receipt"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "evidence finalize-review"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:output-receipt"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "evidence prepare-attachment"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:output-receipt"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "doctor"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:doctor"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "config show"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:workflow-settings"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "explain"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:rule-explanation"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "const": "example copy"
+        },
+        "kind": {
+          "const": "result"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "payload": {
+          "$ref": "urn:odfa11y:schema:output-receipt"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "failure": {
+          "$ref": "urn:odfa11y:schema:invocation-failure#/properties/error"
+        },
+        "kind": {
+          "const": "invocation-error"
+        },
+        "outcome_kind": {
+          "enum": [
+            "passed",
+            "strict-warnings",
+            "errors",
+            "execution-failure",
+            "usage-error"
+          ]
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "outcome_kind",
+        "failure"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "const": "help"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "command",
+        "text"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "additionalProperties": false,
+          "properties": {
+            "batch": {
+              "const": "batch-summary/3"
+            },
+            "evidence": {
+              "const": "detached-evidence/1"
+            },
+            "sarif": {
+              "const": "sarif-stdout/1"
+            }
+          },
+          "required": [
+            "sarif",
+            "evidence",
+            "batch"
+          ],
+          "type": "object"
+        },
+        "cli_contract": {
+          "const": "odfa11y-cli/1"
+        },
+        "kind": {
+          "const": "version"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "version",
+        "cli_contract",
+        "capabilities"
+      ],
+      "type": "object"
+    }
+  ]
+}

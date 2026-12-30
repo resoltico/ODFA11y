@@ -23,6 +23,7 @@ from tests.fixtures.native import export_settings, validate_pdfua
 from tests.fixtures.paths import TESTS
 from tests.fixtures.plans import reviewed_plan
 from tests.fixtures.runs import RunSettings, execute
+from tests.fixtures.schema import cli_payload
 from tests.fixtures.writer import make_minimal_odt
 
 
@@ -45,8 +46,8 @@ def test_doctor_agrees_with_the_audit_of_a_real_export(
     link_failures = {("7.18.1", "2"), ("7.18.5", "2")}
     assert {(f.clause, f.test_number) for f in result.failures} == link_failures
 
-    assert main(["doctor", "--soffice", soffice, "--format", "json"]) == 0
-    doctor = json.loads(capsys.readouterr().out)
+    assert main(["--json", "doctor", "--soffice", soffice]) == 0
+    doctor = cli_payload(capsys.readouterr().out)
     assert doctor["toolchain"]["libreoffice"]["version"] == identify_soffice(soffice).version
     reported = next(
         item["status"] for item in doctor["capabilities"] if item["id"] == "link-descriptions"

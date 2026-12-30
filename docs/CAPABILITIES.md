@@ -1,6 +1,6 @@
 # Native capability probes
 
-Run `odfa11y doctor --format json` to measure the installed tools and retain their
+Run `odfa11y --json doctor` to measure the installed tools and retain their
 identities, observed capabilities and reasons for unmeasured results.
 
 | Probe | Family | Meaning | Related rules | Requires veraPDF |

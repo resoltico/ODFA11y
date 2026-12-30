@@ -2,16 +2,13 @@
 """Redaction keeps local paths out of everything a bundle publishes."""
 
 import json
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from lxml import etree
 
-from odfa11y.errors import DocumentRefusal
 from odfa11y.evidence import Redactor, check_bundle
 from odfa11y.families.text import SPEC
-from odfa11y.status import Refused
 from tests.fixtures.bundles import write_run_bundle
 from tests.fixtures.records import record
 
@@ -128,31 +125,3 @@ def test_a_location_matches_whatever_separators_the_text_uses(tmp_path: Path) ->
     backslashed = posix.replace("/", "\\")
     for spelling in (posix, backslashed):
         assert redactor.record({"k": f"{spelling}/x.pdf"})["k"] == "<run>/x.pdf"
-
-
-@pytest.mark.parametrize(
-    "private_path",
-    [
-        r"C:\Users\zz-private-person-zz\Documents\no-such-soffice",
-        r"\\server\zz-private-person-zz\Documents\no-such-soffice",
-    ],
-)
-def test_review_redacts_paths_before_html_escaping(tmp_path: Path, private_path: str) -> None:
-    failed = record(status="failed", failed_stage="export-source")
-    failed = replace(
-        failed,
-        stages=(
-            *failed.stages[:-1],
-            replace(
-                failed.stages[-1],
-                outcome=Refused(DocumentRefusal(f"Executable not found: {private_path} | failed")),
-            ),
-        ),
-    )
-    target = tmp_path / "evidence"
-    write_run_bundle(target, failed, {}, Redactor(()))
-    review = (target / "REVIEW.html").read_text()
-    assert "zz-private-person-zz" not in review
-    assert "&lt;path&gt;/no-such-soffice" in review
-    assert "| failed" in review
-    assert check_bundle(target) == []

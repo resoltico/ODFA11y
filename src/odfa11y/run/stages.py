@@ -190,7 +190,7 @@ def _audit_pdf(state: RunState) -> tuple[RunState, StageResult]:
     trace = observe_trace(state, inspection.semantics)
     for observation in trace:
         if observation.state == "mismatch":
-            inspection.report.raise_(rules.PDF029, f"{observation.location}: {observation.detail}")
+            inspection.report.raise_(rules.PDF029, observation.mismatch_message)
     return replace(
         state,
         pdf_report=inspection.report,

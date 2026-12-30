@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Finding locations are logical: the same document audits alike as a package or flat XML."""
 
-import json
 import zipfile
 lazy from collections.abc import Callable
 lazy from pathlib import Path
@@ -12,6 +11,7 @@ from odfa11y.audit import audit_odf
 from odfa11y.cli import main
 from odfa11y.rules import registry as rules
 from tests.fixtures.documents import Variant, make_flat, make_package
+from tests.fixtures.schema import cli_payload
 
 BODY = (
     "<office:text>"
@@ -124,8 +124,8 @@ def test_json_report_serializes_the_path_and_the_member(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = make_package(tmp_path, "text", Variant(body=BODY, manifest_media_type="text/plain"))
-    main(["audit", str(source), "--format", "json"])
-    report = json.loads(capsys.readouterr().out)["inputs"][0]["reports"][0]
+    main(["--json", "audit", str(source)])
+    report = cli_payload(capsys.readouterr().out)["inputs"][0]["reports"][0]
     locations = {f["rule_id"]: f["location"] for f in reversed(report["findings"])}
     assert report["schema_version"] == 1
     assert locations[rules.LINK001.id] == {"path": "content/paragraph[1]", "member": None}

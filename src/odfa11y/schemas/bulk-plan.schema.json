@@ -3,6 +3,108 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "failure": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "outcome_kind": {
+              "enum": [
+                "errors",
+                "execution-failure",
+                "usage-error"
+              ]
+            },
+            "problems": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "remedy": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "enum": [
+                        "regenerate-plan",
+                        "rebind-plan",
+                        "choose-output",
+                        "verify-output",
+                        "resume-batch",
+                        "install-tool",
+                        "edit-in-application",
+                        "embed-resource"
+                      ]
+                    },
+                    "detail": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "target": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "action",
+                    "target",
+                    "detail"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "outcome_kind",
+            "remedy",
+            "problems",
+            "details"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome_kind": {
+      "enum": [
+        "passed",
+        "strict-warnings",
+        "errors",
+        "execution-failure",
+        "usage-error"
+      ]
+    },
     "refused": {
       "items": {
         "type": "string"
@@ -11,7 +113,7 @@
     },
     "schema_version": {
       "enum": [
-        1
+        2
       ]
     },
     "written": {
@@ -24,7 +126,9 @@
   "required": [
     "written",
     "refused",
-    "schema_version"
+    "failure",
+    "schema_version",
+    "outcome_kind"
   ],
   "type": "object"
 }

@@ -2,7 +2,6 @@
 """Define the final command surface with one help text per shared option."""
 
 import argparse
-import sys
 from pathlib import Path
 from typing import Never
 
@@ -13,15 +12,12 @@ from odfa11y import (
     Profile,
     Tools,
     WarningPolicy,
-    __version__,
 )
 
-from . import writer
 from .exit_codes import command_exit
 
 HELP = {
     "dry_run": "Preview without writing output.",
-    "format": "Output representation (default: text).",
     "source": "Input document.",
     "destination": "Output file, distinct from the source.",
     "plan": "TOML plan with reviewed answers and a fidelity policy.",
@@ -46,41 +42,30 @@ class ArgumentFailure(SystemExit):
 class TerminalParser(argparse.ArgumentParser):
     def __init__(self, *args, **kwargs) -> None:
         kwargs.setdefault("allow_abbrev", False)
+        kwargs.setdefault("add_help", False)
         super().__init__(*args, **kwargs)
-
-    def _print_message(self, message, file=None) -> None:
-        if message:
-            if file is sys.stderr:
-                writer.err(message, end="")
-            else:
-                writer.out(message, end="")
 
     def error(self, message: str) -> Never:
         raise ArgumentFailure(self, message)
 
-    @property
-    def output_modes(self) -> tuple[str, ...]:
-        option = next((action for action in self._actions if action.dest == "format"), None)
-        return tuple(option.choices or ()) if option is not None else ()
 
-    def mode_for(self, arguments: list[str]) -> str:
-        """Recognize an explicit format before a failed invocation can be dispatched."""
-        for action in self._actions:
-            if isinstance(action.choices, dict):
-                child = action.choices.get(arguments[0]) if arguments else None
-                if isinstance(child, TerminalParser):
-                    return child.mode_for(arguments[1:])
-        recognized = "text"
-        tokens = iter(arguments)
-        for argument in tokens:
-            if argument == "--":
-                break
-            name, equals, attached = argument.partition("=")
-            if name == "--format":
-                value = attached if equals else next(tokens, "")
-                if value in self.output_modes:
-                    recognized = value
-        return recognized
+class DisplayRequest(Exception):
+    def __init__(self, parser: TerminalParser, *, version: bool = False) -> None:
+        self.parser = parser
+        self.version = version
+
+
+class _Show(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None) -> Never:
+        raise DisplayRequest(parser, version=option_string == "--version")
+
+
+CLI_CONTRACT = "odfa11y-cli/1"
+
+
+def _display_options(parser: TerminalParser) -> None:
+    parser.add_argument("-h", "--help", action=_Show, nargs=0, help="Show this help and exit.")
+    parser.add_argument("--version", action=_Show, nargs=0, help="Show version and CLI contract.")
 
 
 def build_parser() -> TerminalParser:
@@ -92,11 +77,18 @@ def build_parser() -> TerminalParser:
         color=False,
         epilog=(
             "Workflow: audit, prepare a plan, review answers, remediate, run and verify evidence.\n"
+            "Inspect: audit, compare, doctor, explain.\n"
+            "Prepare and publish: example, plan, remediate, export, run, batch.\n"
+            "Verify and configure: evidence, config.\n"
+            "Use --json only as the first token for one UTF-8 envelope. Use -- for literal paths.\n"
             "Exit statuses: "
         )
         + "; ".join(f"{command_exit(value)}: {value.meaning}" for value in OutcomeKind),
     )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    _display_options(parser)
+    parser.add_argument(
+        "--json", action="store_true", help="Select machine transport as the first token."
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     p = _command(
         sub,
@@ -134,7 +126,7 @@ def build_parser() -> TerminalParser:
         "odfa11y plan create source.odt --output plan.toml",
     )
     _source(p)
-    p.add_argument("--output", type=Path, help="Write to a named output file.")
+    p.add_argument("--output", required=True, help="Write to FILE, or use - for raw TOML stdout.")
     _replace(p)
     p.add_argument(
         "--all",
@@ -142,7 +134,6 @@ def build_parser() -> TerminalParser:
         action="store_true",
         help="Include optional overrides not raised by findings.",
     )
-    _format(p)
     p = _command(
         planning,
         "check",
@@ -151,7 +142,6 @@ def build_parser() -> TerminalParser:
     )
     _source(p)
     p.add_argument("review", type=Path, help="Source-bound plan to check.")
-    _format(p)
 
     p = _command(
         planning,
@@ -161,7 +151,6 @@ def build_parser() -> TerminalParser:
     )
     p.add_argument("before", type=Path, help="First current-format plan.")
     p.add_argument("after", type=Path, help="Second current-format plan.")
-    _format(p)
     p = _command(
         planning,
         "format",
@@ -169,7 +158,7 @@ def build_parser() -> TerminalParser:
         "odfa11y plan format reviewed.toml --output canonical.toml",
     )
     p.add_argument("review", type=Path, help="Current-format plan to render.")
-    p.add_argument("--output", type=Path, help="Write to a named output file.")
+    p.add_argument("--output", required=True, help="Write to FILE, or use - for raw TOML stdout.")
     _replace(p)
 
     p = _command(
@@ -187,7 +176,6 @@ def build_parser() -> TerminalParser:
         help=HELP["dry_run"],
     )
     _replace(p)
-    _format(p)
 
     p = _command(
         sub,
@@ -200,7 +188,6 @@ def build_parser() -> TerminalParser:
     p.add_argument("destination", type=Path, help=HELP["destination"])
     _tools(p)
     _replace(p)
-    _format(p)
 
     p = _command(
         sub,
@@ -242,46 +229,93 @@ def build_parser() -> TerminalParser:
 
     p = _command(
         sub,
-        "verify-evidence",
-        "Check recorded-file integrity without asserting accessibility.",
-        "odfa11y verify-evidence evidence",
+        "evidence",
+        "Verify and review a sealed evidence bundle.",
+        "odfa11y evidence verify evidence",
     )
-    p.add_argument("directory", type=Path, help="Evidence bundle directory to verify.")
-    p.add_argument("--review", type=Path, help="Evaluate a detached publication review.")
+    evidence = p.add_subparsers(
+        dest="evidence_command", required=True, help="Select an evidence operation."
+    )
+    p = _command(
+        evidence,
+        "verify",
+        "Inspect bundle integrity, review and distribution disposition.",
+        "odfa11y evidence verify evidence",
+    )
+    p.add_argument("directory", type=Path, help="Evidence bundle directory.")
+    p.add_argument("--review", type=Path, help="Evaluate a detached final review.")
     p.add_argument(
         "--external-validator",
         type=Path,
         nargs=2,
         metavar=("DECLARATION", "REPORT"),
-        help="Bind a detached external validator attachment without granting approval.",
+        help="Inspect a detached report binding.",
     )
-    _format(p)
+    p = _command(
+        evidence,
+        "prepare-review",
+        "Prepare an unanswered review draft.",
+        "odfa11y evidence prepare-review evidence --output draft.json",
+    )
+    p.add_argument("directory", type=Path)
+    p.add_argument("--output", type=Path, required=True)
+    p = _command(
+        evidence,
+        "finalize-review",
+        "Validate a draft and write a detached final decision.",
+        "odfa11y evidence finalize-review evidence draft.json --output review.json",
+    )
+    p.add_argument("directory", type=Path)
+    p.add_argument("draft", type=Path)
+    p.add_argument("--output", type=Path, required=True)
+    p = _command(
+        evidence,
+        "prepare-attachment",
+        "Bind an external report to an exact candidate PDF.",
+        "odfa11y evidence prepare-attachment evidence report.pdf --tool PAC "
+        "--scope accessibility --privacy reviewed --output declaration.json",
+    )
+    p.add_argument("directory", type=Path)
+    p.add_argument("report", type=Path)
+    for option in ("tool", "scope", "privacy"):
+        p.add_argument("--" + option, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p = _command(
+        sub, "example", "Use the bundled first-run source.", "odfa11y example copy first-run.fodt"
+    )
+    example = p.add_subparsers(
+        dest="example_command", required=True, help="Select an example operation."
+    )
+    p = _command(
+        example,
+        "copy",
+        "Copy the bundled Writer example to a fresh file.",
+        "odfa11y example copy first-run.fodt",
+    )
+    p.add_argument("destination", type=Path)
 
     p = _command(
         sub,
         "doctor",
         "Measure native tool identities and scoped capability experiments.",
-        "odfa11y doctor --format json",
+        "odfa11y --json doctor",
     )
     _tools(p)
     _verapdf(p)
-    _format(p)
     p = _command(sub, "config", "Show effective workflow settings.", "odfa11y config show")
     p.add_argument(
         "operation", choices=("show",), help="Inspect resolved options and their origins."
     )
     _workflow_settings(p)
-    _format(p)
 
     p = _command(sub, "explain", "Explain a registered audit rule.", "odfa11y explain PDF007")
     p.add_argument("rule_id", help="Rule identifier from an audit report.")
-    _format(p)
 
     return parser
 
 
 def _command(sub, name: str, description: str, examples: str):
-    return sub.add_parser(
+    parser = sub.add_parser(
         name,
         help=description,
         description=description,
@@ -290,26 +324,21 @@ def _command(sub, name: str, description: str, examples: str):
         suggest_on_error=True,
         color=False,
     )
+    _display_options(parser)
+    return parser
 
 
 def _source(parser) -> None:
     parser.add_argument("source", type=Path, help=HELP["source"])
 
 
-def _format(parser, *, findings: bool = False) -> None:
-    parser.add_argument(
-        "--format",
-        choices=("text", "json", "sarif") if findings else ("text", "json"),
-        default="text",
-        help=HELP["format"],
-    )
-
-
 def _report_options(parser) -> None:
-    _format(parser, findings=True)
     parser.add_argument("--strict", action="store_true", help=HELP["strict"])
     parser.add_argument("--source-root", type=Path, help=HELP["source_root"])
-    parser.add_argument("--output", type=Path, help="Write to a named output file.")
+    parser.add_argument(
+        "--sarif", metavar="FILE", help="Write SARIF to FILE, or use - for raw stdout."
+    )
+    parser.add_argument("--details", action="store_true", help="Include detailed observations.")
     _replace(parser)
     parser.add_argument("--quiet", action="store_true", help="Suppress progress updates.")
     parser.add_argument(
@@ -388,7 +417,6 @@ def _profile_value(value: str) -> Profile:
 def _run_options(parser, *, require_output: bool = True) -> None:
     parser.add_argument("--output-dir", type=Path, required=require_output, help=HELP["output_dir"])
     _workflow_settings(parser)
-    _format(parser)
 
 
 def _workflow_settings(parser) -> None:

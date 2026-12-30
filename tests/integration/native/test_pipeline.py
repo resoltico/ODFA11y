@@ -73,7 +73,7 @@ def test_end_to_end_run_with_libreoffice_and_verapdf_produces_verified_evidence(
         "source.pdf",
         "verapdf.xml",
     }
-    assert 'id="review-questions"' in (tmp_path / "out" / "REVIEW.html").read_text()
+    assert 'id="checklist"' in (tmp_path / "out" / "REVIEW.html").read_text()
 
 
 def test_layout_shifting_operations_fail_the_default_fidelity_gate_and_leave_diff_images(

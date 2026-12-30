@@ -37,7 +37,7 @@ from odfa11y.plans import MAX_PLAN_BYTES
 from odfa11y.progress import ProgressObserver, Step, StepState, step
 from odfa11y.publish import publish_directory
 from odfa11y.run.record import RunRecord
-from odfa11y.status import Profile, WarningPolicy
+from odfa11y.status import OutcomeKind, Profile, WarningPolicy
 
 MAX_CAPTURE_BYTES = 1024 * 1024 * 1024
 JOURNAL_CONTRACT = "schema-diagnostics-journal"
@@ -203,9 +203,12 @@ def _execute_items(
     identity = digest_of(run.shape)
     completed = []
     if not resume:
-        replace(record, items=tuple(BatchItemResult(item.item.id) for item in prepared)).publish(
-            run.output
+        initial = _publish_summary(
+            replace(record, items=tuple(BatchItemResult(item.item.id) for item in prepared)),
+            run.output,
         )
+        if initial.summary_failure is not None:
+            return initial
     notify = run.observer
     try:
         for item in prepared:
@@ -223,13 +226,37 @@ def _execute_items(
                 completed.append(BatchItemResult(id_, result, _started=True))
                 if result.outcome_kind:
                     progress.state = StepState.FAILED
-    except KeyboardInterrupt, BudgetExceeded:
+    except (KeyboardInterrupt, BudgetExceeded, IoFailure, OSError) as error:
         remaining = _project_remaining(run, identity, prepared[len(completed) :])
-        replace(record, items=(*completed, *remaining), _interrupted=True).publish(run.output)
-        raise
-    result = replace(record, items=tuple(completed), _complete=True)
-    result.publish(run.output)
-    return result
+        result = replace(
+            record,
+            items=(*completed, *remaining),
+            failure=_stop_failure(error),
+            _interrupted=isinstance(error, KeyboardInterrupt | BudgetExceeded),
+        )
+    else:
+        result = replace(record, items=tuple(completed), _complete=True)
+    return _publish_summary(result, run.output)
+
+
+def _publish_summary(record: BatchRecord, output: Path) -> BatchRecord:
+    try:
+        record.publish(output)
+    except (KeyboardInterrupt, OSError, OdfA11yError) as error:
+        return replace(record, summary_failure=_stop_failure(error))
+    return record
+
+
+def _stop_failure(error: KeyboardInterrupt | OSError | OdfA11yError) -> Failure:
+    if isinstance(error, KeyboardInterrupt):
+        return Failure(
+            "batch-interrupted",
+            "The batch was interrupted. Verify recorded evidence before resuming.",
+            OutcomeKind.EXECUTION_FAILURE,
+        )
+    if isinstance(error, OSError):
+        return IoFailure.from_oserror(error).as_record()
+    return error.as_record()
 
 
 def _project_remaining(

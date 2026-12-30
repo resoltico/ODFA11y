@@ -8,6 +8,7 @@ lazy from pathlib import Path
 
 from odfa11y.contracts import JsonProperty, record_dict
 from odfa11y.decisions.edit import Outcome, Status
+from odfa11y.errors import Failure
 from odfa11y.status import OutcomeKind
 lazy from odfa11y.contracts import JsonObject
 lazy from odfa11y.decisions import Decision
@@ -95,8 +96,9 @@ class RemediationResult:
     _destination: Path | None
     outcomes: tuple[Outcome, ...]
     _schema: SchemaTransition
-    schema_version: Literal[2] = field(default=2, init=False)
+    schema_version: Literal[3] = field(default=3, init=False)
     publication: PublicationState = PublicationState.REFUSED
+    output_failure: Failure | None = None
     violations: tuple[Violation, ...] = ()
     decisions: tuple[Decision, ...] = ()
     predictions: tuple[DecisionPrediction, ...] = ()
@@ -132,6 +134,8 @@ class RemediationResult:
     @JsonProperty
     def outcome_kind(self) -> OutcomeKind:
         """Whether the requested checks succeeded, including valid unpublished previews."""
+        if self.output_failure is not None:
+            return self.output_failure.outcome_kind
         return (
             OutcomeKind.PASSED
             if not self.violations and self.publication is not PublicationState.REFUSED

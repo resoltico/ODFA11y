@@ -59,6 +59,21 @@ class _StageMeaning:
     def meaning(self) -> str:
         return Step(self.value).meaning
 
+    @property
+    def label(self) -> str:
+        """A short name for the stage used in summaries and result headings."""
+        return {
+            Step.AUDIT_SOURCE: "Source audit",
+            Step.REMEDIATE: "Remediation",
+            Step.AUDIT_REMEDIATED: "Candidate audit",
+            Step.EXPORT_SOURCE: "Source PDF export",
+            Step.EXPORT_REMEDIATED: "Candidate PDF export",
+            Step.AUDIT_PDF: "PDF audit",
+            Step.VALIDATE_PDF: "veraPDF validation",
+            Step.FIDELITY: "Fidelity comparison",
+            Step.PUBLISH_EVIDENCE: "Evidence publication",
+        }[Step(self.value)]
+
 
 _NON_STAGE_STEPS = {
     Step.PREPARE,

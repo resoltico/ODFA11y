@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Batch continuation, strict inputs, confined publication and privacy."""
 
+import errno
 import importlib
 import json
 import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -13,10 +16,11 @@ import pytest
 from filelock import FileLock
 
 import odfa11y as api
+from odfa11y import publish
 from odfa11y.batch import load_batch_file
 from odfa11y.batch.batch_file import preflight
 from odfa11y.batch.record import BatchRecord
-from odfa11y.budget import Budget, BudgetExceeded
+from odfa11y.budget import Budget
 from odfa11y.cli import main
 from odfa11y.errors import IoFailure, OutputOccupied, PlanError
 from odfa11y.evidence import check_bundle
@@ -77,7 +81,9 @@ def test_batch_continues_after_bad_plan_missing_source_and_gate_failure(tmp_path
         "errors",
         "passed",
     ]
-    assert record.items[-1].status == "completed"
+    assert [item.status for item in record.items] == ["refused", "refused", "refused", "recorded"]
+    assert record.items[-1].evidence == "valid"
+    assert record.remaining_ids == ()
     summary = (tmp_path / "out" / "batch.json").read_text()
     assert str(tmp_path) not in summary
     assert "doc.odt" not in summary
@@ -186,11 +192,11 @@ def test_execution_and_publication_failures_do_not_stop_later_items(
         tmp_path, [(name, "doc.odt", "plan.toml") for name in ("broken", "valid")]
     )
 
-    def failing_pipeline(state, output_dir):
+    def failing_pipeline(state, output_dir, **kwargs):
         if output_dir.parent.name == "broken.work":
             message = "PRIVATE /private/host/path"
             raise OSError(message)
-        return original(state, output_dir)
+        return original(state, output_dir, **kwargs)
 
     monkeypatch.setattr(runner, "execute", failing_pipeline)
     record = run_batch(manifest, tmp_path / "out", RunSettings(profile=Profile.parse("source")))
@@ -270,8 +276,9 @@ def test_resume_reconciles_a_bundle_published_before_its_terminal_record(
 
     with monkeypatch.context() as patch:
         patch.setattr(runner, "terminal", stop_after_bundle)
-        with pytest.raises(KeyboardInterrupt):
-            api.batch(manifest, output, profile=Profile.SOURCE)
+        stopped = api.batch(manifest, output, profile=Profile.SOURCE)
+        assert stopped.failure is not None
+        assert stopped.failure.code == "batch-interrupted"
     previous = (output / "one" / "manifest.json").read_bytes()
     assert not (output / ".journal" / "one.terminal.json").exists()
     monkeypatch.setattr(runner, "terminal", original)
@@ -316,16 +323,17 @@ def test_resume_budget_stop_projects_completed_terminal_facts(
         if event.step == Step.BATCH_ITEM and event.state == StepState.RUNNING:
             now = 2.0
 
-    with pytest.raises(BudgetExceeded):
-        api.batch(
-            manifest,
-            output,
-            profile=Profile.SOURCE,
-            resume=True,
-            observer=observe,
-            evidence_bytes=1 if limit == "bytes" else None,
-            wall_time=1 if limit == "deadline" else None,
-        )
+    result = api.batch(
+        manifest,
+        output,
+        profile=Profile.SOURCE,
+        resume=True,
+        observer=observe,
+        evidence_bytes=1 if limit == "bytes" else None,
+        wall_time=1 if limit == "deadline" else None,
+    )
+    assert result.failure is not None
+    assert result.failure.code == "budget-exceeded"
     stopped = json.loads((output / "batch.json").read_text())
     assert stopped["status"] == "interrupted"
     assert stopped["items"] == final.as_dict()["items"]
@@ -356,14 +364,15 @@ def test_native_resume_refuses_changed_provenance_and_restores_matching_context(
         if (event.step, event.state, event.item) == (Step.BATCH_ITEM, StepState.RUNNING, "two"):
             raise KeyboardInterrupt
 
-    with pytest.raises(KeyboardInterrupt):
-        api.batch(
-            manifest,
-            output,
-            profile=Profile.PDF,
-            native_tools=operations,
-            observer=stop_after_first,
-        )
+    stopped = api.batch(
+        manifest,
+        output,
+        profile=Profile.PDF,
+        native_tools=operations,
+        observer=stop_after_first,
+    )
+    assert stopped.failure is not None
+    assert stopped.failure.code == "batch-interrupted"
     saved = {path: path.read_bytes() for path in output.rglob("*") if path.is_file()}
     monkeypatch.setenv("LANG", "C")
     with pytest.raises(OutputOccupied, match="execution context changed"):
@@ -425,11 +434,29 @@ def test_resume_fails_with_the_same_held_journal_lock(tmp_path: Path) -> None:
     output = tmp_path / "out"
     api.batch(manifest, output, profile=Profile.SOURCE)
     summary = (output / "batch.json").read_bytes()
-    with (
-        FileLock(output / ".journal" / "owner.lock", timeout=0),
-        pytest.raises(OutputOccupied, match="owns this batch"),
-    ):
-        api.batch(manifest, output, profile=Profile.SOURCE, resume=True)
+    with FileLock(output / ".journal" / "owner.lock", timeout=0):
+        child = subprocess.run(  # noqa: S603 Explicit interpreter and fixed command.
+            [
+                sys.executable,
+                "-m",
+                "odfa11y",
+                "--json",
+                "batch",
+                str(manifest),
+                "--output-dir",
+                str(output),
+                "--profile",
+                "source",
+                "--resume",
+            ],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    assert child.returncode == 4, child.stderr
+    refusal = json.loads(child.stdout)
+    assert refusal["failure"]["code"] == "output-occupied"
+    assert "owns this batch" in refusal["failure"]["message"]
     assert (output / "batch.json").read_bytes() == summary
     assert check_bundle(output / "one") == []
 
@@ -442,8 +469,8 @@ def test_batch_dry_run_checks_source_and_shows_answers_without_output(
         plan_header(source) + '[decisions."document.metadata"]\ntitle = "Reviewed batch title"\n'
     )
     manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
-    assert main(["batch", str(manifest), "--dry-run", "--format", "json"]) == 0
-    preview = json.loads(capsys.readouterr().out)
+    assert main(["--json", "batch", str(manifest), "--dry-run"]) == 0
+    preview = json.loads(capsys.readouterr().out)["payload"]
     assert "Reviewed batch title" in preview["items"][0]["delta"]["answer_diff"]
     assert preview["items"][0]["failure"] is None
     assert sorted(path.name for path in tmp_path.iterdir()) == [
@@ -517,7 +544,7 @@ def test_resume_preserves_sealed_item_at_promotion_boundaries(
         assert {file.name: file.read_bytes() for file in evidence.iterdir()} == original
         source.write_bytes(old_source)
     resumed = api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observe)
-    assert resumed.items[0].status == "completed"
+    assert resumed.items[0].status == "recorded"
     assert prepares == []
     assert not workspace.exists()
     assert {file.name: file.read_bytes() for file in final.iterdir()} == original
@@ -541,8 +568,9 @@ def _interrupt_at_batch_promotion(manifest, output, staged, boundary, monkeypatc
             patch.setattr(runner, "_verified", stop_during_verification)
         else:
             patch.setattr(runner, "publish_directory", stop_at_promotion)
-        with pytest.raises(KeyboardInterrupt):
-            api.batch(manifest, output, profile=Profile.SOURCE)
+        stopped = api.batch(manifest, output, profile=Profile.SOURCE)
+        assert stopped.failure is not None
+        assert stopped.failure.code == "batch-interrupted"
 
 
 def _refused_without_promotion_receipt(manifest, output, receipt, observer) -> None:
@@ -551,3 +579,91 @@ def _refused_without_promotion_receipt(manifest, output, receipt, observer) -> N
     with pytest.raises(OutputOccupied, match="missing its promotion receipt"):
         api.batch(manifest, output, profile=Profile.SOURCE, resume=True, observer=observer)
     receipt.write_bytes(receipt_bytes)
+
+
+def test_failed_gate_remains_a_recorded_run(tmp_path: Path) -> None:
+    source = make_minimal_odt(tmp_path / "doc.odt", title="")
+    (tmp_path / "plan.toml").write_text(plan_header(source))
+    manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
+    output = tmp_path / "out"
+    result = api.batch(manifest, output, profile=api.Profile.SOURCE)
+    item = result.items[0]
+    assert item.status == "recorded"
+    assert item.evidence == "one"
+    assert item.failed_stage is api.Stage.AUDIT_REMEDIATED
+    assert item.outcome_kind is api.OutcomeKind.ERRORS
+    assert result.remaining_ids == ()
+    assert check_bundle(output / "one") == []
+
+
+def test_promotion_sync_failure_projects_item_and_resumes_without_charging_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = make_minimal_odt(tmp_path / "doc.odt")
+    (tmp_path / "plan.toml").write_text(plan_header(source))
+    manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
+    output = tmp_path / "out"
+    evidence = output / "one"
+    triggered = False
+    original = publish._sync_directory
+
+    def stop_after_promotion(path: Path) -> None:
+        nonlocal triggered
+        if not triggered and path == output and evidence.is_dir():
+            triggered = True
+            raise OSError(errno.EIO, "Batch promotion directory sync fault.")
+        original(path)
+
+    monkeypatch.setattr(publish, "_sync_directory", stop_after_promotion)
+    stopped = api.batch(manifest, output, profile=Profile.SOURCE)
+    assert stopped.failure is not None
+    assert stopped.failure.code == "publication-sync-failed"
+    assert stopped.items[0].status == "recorded"
+    assert stopped.items[0].evidence == "one"
+    assert stopped.remaining_ids == ()
+    assert stopped.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
+    assert check_bundle(evidence) == []
+    previous = {path: path.read_bytes() for path in evidence.rglob("*") if path.is_file()}
+    retained_bytes = sum(map(len, previous.values()))
+    observed = []
+
+    resumed = api.batch(
+        manifest,
+        output,
+        profile=Profile.SOURCE,
+        resume=True,
+        observer=observed.append,
+        evidence_bytes=retained_bytes,
+    )
+    assert resumed.outcome_kind is api.OutcomeKind.PASSED
+    assert not any(event.step == api.Step.PREPARE for event in observed)
+    assert {path: path.read_bytes() for path in previous} == previous
+
+
+def test_summary_write_failure_does_not_replace_previous_snapshot_or_hide_item(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = make_minimal_odt(tmp_path / "doc.odt")
+    (tmp_path / "plan.toml").write_text(plan_header(source))
+    manifest = write_batch_file(tmp_path, [("one", "doc.odt", "plan.toml")])
+    output = tmp_path / "out"
+    summary = output / "batch.json"
+    original = Path.replace
+    initial = None
+
+    def stop_final_update(path: Path, destination: Path) -> Path:
+        nonlocal initial
+        if destination == summary and (output / "one").is_dir():
+            initial = summary.read_bytes()
+            raise PermissionError(errno.EACCES, "Summary update permission fault.")
+        return original(path, destination)
+
+    monkeypatch.setattr(Path, "replace", stop_final_update)
+    result = api.batch(manifest, output, profile=Profile.SOURCE)
+    assert result.summary_failure is not None
+    assert result.summary_failure.code == "io-failure"
+    assert result.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
+    assert result.items[0].status == "recorded"
+    assert check_bundle(output / "one") == []
+    assert summary.read_bytes() == initial
+    assert json.loads(summary.read_bytes())["items"][0]["status"] == "pending"

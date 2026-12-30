@@ -12,10 +12,15 @@ from odfa11y.application.tools import Tools
 from odfa11y.audit.export import acquire_export, native_export_settings
 from odfa11y.capture import capture_source
 from odfa11y.contracts import JsonObject, JsonProperty, record_dict
-from odfa11y.errors import IoFailure
+from odfa11y.errors import Failure, IoFailure
 from odfa11y.odf import OdfDocument
 from odfa11y.progress import ProgressObserver, Step, step
-from odfa11y.publish import require_distinct, require_file_destination
+from odfa11y.publish import (
+    CommittedOutputFailure,
+    PublicationInterruption,
+    require_distinct,
+    require_file_destination,
+)
 from odfa11y.status import OutcomeKind
 
 
@@ -61,9 +66,10 @@ def export_document(
 class ExportResult:
     """The published PDF path and effective export status."""
 
-    schema_version: Literal[2] = field(default=2, init=False)
+    schema_version: Literal[3] = field(default=3, init=False)
 
     _output: Path
+    failure: Failure | None = None
 
     @property
     def output(self) -> Path:
@@ -78,7 +84,7 @@ class ExportResult:
     @JsonProperty
     def outcome_kind(self) -> OutcomeKind:
         """Return the completed export's effective status."""
-        return OutcomeKind.PASSED
+        return self.failure.outcome_kind if self.failure is not None else OutcomeKind.PASSED
 
     def as_dict(self) -> JsonObject:
         """Serialize the use case's result contract."""
@@ -96,13 +102,24 @@ def export(
     native_tools: NativeTools | None = None,
 ) -> ExportResult:
     """Publish a guarded native export with caller-selected tools."""
-    return ExportResult(
+    path = Path(destination)
+    try:
         export_document(
             source,
-            destination,
+            path,
             tools or Tools(),
             replace=replace,
             on_progress=observer,
             native_tools=native_tools,
         )
-    )
+    except CommittedOutputFailure as error:
+        if error.destination != path:
+            raise
+        return ExportResult(path, error.as_record())
+    except PublicationInterruption as error:
+        if error.destination != path:
+            raise
+        return ExportResult(
+            path, Failure("export-interrupted", str(error), OutcomeKind.EXECUTION_FAILURE)
+        )
+    return ExportResult(path)

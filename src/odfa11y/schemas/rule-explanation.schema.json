@@ -1,0 +1,85 @@
+{
+  "$id": "urn:odfa11y:schema:rule-explanation",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "category": {
+      "type": "string"
+    },
+    "coverage": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "enum": [
+              "source",
+              "pdf",
+              "both"
+            ]
+          },
+          "assurance": {
+            "enum": [
+              "machine",
+              "human",
+              "advisory",
+              "outside-scope",
+              "unassessed"
+            ]
+          },
+          "criterion": {
+            "type": "string"
+          },
+          "edition": {
+            "type": "string"
+          },
+          "establishes": {
+            "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "edition",
+          "criterion",
+          "artifact",
+          "assurance",
+          "owner",
+          "establishes"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "id": {
+      "type": "string"
+    },
+    "schema_version": {
+      "enum": [
+        1
+      ]
+    },
+    "severity": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "severity",
+    "category",
+    "coverage"
+  ],
+  "type": "object"
+}

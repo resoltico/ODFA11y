@@ -3,51 +3,91 @@
 odfa11y \- audit and remediate accessibility
 .SH SYNOPSIS
 .B odfa11y
-.I command [options]
+.I [--json] command [options]
 .SH COMMANDS
 .TP
 .B audit
 Inspect ODF or PDF inputs without changing them.
-\-h, \-\-help, \-\-schema, \-\-pdf\-target, \-\-verapdf, \-\-timeout, \-\-format, \-\-strict, \-\-source\-root, \-\-output, \-\-replace, \-\-quiet, \-\-width, \-\-severity, \-\-rule, \-\-limit, \-\-group
+\-h, \-\-help, \-\-version, \-\-schema, \-\-pdf\-target, \-\-verapdf, \-\-timeout, \-\-strict, \-\-source\-root, \-\-sarif, \-\-details, \-\-replace, \-\-quiet, \-\-width, \-\-severity, \-\-rule, \-\-limit, \-\-group
 .TP
 .B plan
 Create or check a source-bound plan.
-\-h, \-\-help
+\-h, \-\-help, \-\-version
+.TP
+.B plan create
+Prepare source-bound questions with explicit unanswered states.
+\-h, \-\-help, \-\-version, \-\-output, \-\-replace, \-\-all
+.TP
+.B plan check
+Compile reviewed answers without editing the source.
+\-h, \-\-help, \-\-version
+.TP
+.B plan diff
+Compare two sets of explicit plan answers.
+\-h, \-\-help, \-\-version
+.TP
+.B plan format
+Render a current-format plan canonically.
+\-h, \-\-help, \-\-version, \-\-output, \-\-replace
 .TP
 .B remediate
 Apply reviewed answers under preservation and schema guards.
-\-h, \-\-help, \-\-plan, \-\-dry\-run, \-\-replace, \-\-format
+\-h, \-\-help, \-\-version, \-\-plan, \-\-dry\-run, \-\-replace
 .TP
 .B export
 Publish a guarded native PDF export.
-\-h, \-\-help, \-\-soffice, \-\-timeout, \-\-replace, \-\-format
+\-h, \-\-help, \-\-version, \-\-soffice, \-\-timeout, \-\-replace
 .TP
 .B compare
 Compare source and candidate fidelity under an explicit policy.
-\-h, \-\-help, \-\-plan, \-\-diff\-dir, \-\-soffice, \-\-timeout, \-\-format, \-\-strict, \-\-source\-root, \-\-output, \-\-replace, \-\-quiet, \-\-width, \-\-severity, \-\-rule, \-\-limit, \-\-group
+\-h, \-\-help, \-\-version, \-\-plan, \-\-diff\-dir, \-\-soffice, \-\-timeout, \-\-strict, \-\-source\-root, \-\-sarif, \-\-details, \-\-replace, \-\-quiet, \-\-width, \-\-severity, \-\-rule, \-\-limit, \-\-group
 .TP
 .B run
 Prepare, remediate and retain selected assurance evidence.
-\-h, \-\-help, \-\-plan, \-\-output\-dir, \-\-config, \-\-profile, \-\-warning\-policy, \-\-pdf\-target, \-\-quiet, \-\-wall\-time, \-\-evidence\-bytes, \-\-soffice, \-\-verapdf, \-\-timeout, \-\-format, \-\-private\-validator\-report
+\-h, \-\-help, \-\-version, \-\-plan, \-\-output\-dir, \-\-config, \-\-profile, \-\-warning\-policy, \-\-pdf\-target, \-\-quiet, \-\-wall\-time, \-\-evidence\-bytes, \-\-soffice, \-\-verapdf, \-\-timeout, \-\-private\-validator\-report
 .TP
 .B batch
 Execute independent batch-file items and retain progress.
-\-h, \-\-help, \-\-output\-dir, \-\-config, \-\-profile, \-\-warning\-policy, \-\-pdf\-target, \-\-quiet, \-\-wall\-time, \-\-evidence\-bytes, \-\-soffice, \-\-verapdf, \-\-timeout, \-\-format, \-\-dry\-run, \-\-resume, \-\-generate\-plans
+\-h, \-\-help, \-\-version, \-\-output\-dir, \-\-config, \-\-profile, \-\-warning\-policy, \-\-pdf\-target, \-\-quiet, \-\-wall\-time, \-\-evidence\-bytes, \-\-soffice, \-\-verapdf, \-\-timeout, \-\-dry\-run, \-\-resume, \-\-generate\-plans
 .TP
-.B verify-evidence
-Check recorded-file integrity without asserting accessibility.
-\-h, \-\-help, \-\-review, \-\-external\-validator, \-\-format
+.B evidence
+Verify and review a sealed evidence bundle.
+\-h, \-\-help, \-\-version
+.TP
+.B evidence verify
+Inspect bundle integrity, review and distribution disposition.
+\-h, \-\-help, \-\-version, \-\-review, \-\-external\-validator
+.TP
+.B evidence prepare-review
+Prepare an unanswered review draft.
+\-h, \-\-help, \-\-version, \-\-output
+.TP
+.B evidence finalize-review
+Validate a draft and write a detached final decision.
+\-h, \-\-help, \-\-version, \-\-output
+.TP
+.B evidence prepare-attachment
+Bind an external report to an exact candidate PDF.
+\-h, \-\-help, \-\-version, \-\-tool, \-\-scope, \-\-privacy, \-\-output
+.TP
+.B example
+Use the bundled first-run source.
+\-h, \-\-help, \-\-version
+.TP
+.B example copy
+Copy the bundled Writer example to a fresh file.
+\-h, \-\-help, \-\-version
 .TP
 .B doctor
 Measure native tool identities and scoped capability experiments.
-\-h, \-\-help, \-\-soffice, \-\-timeout, \-\-verapdf, \-\-format
+\-h, \-\-help, \-\-version, \-\-soffice, \-\-timeout, \-\-verapdf
 .TP
 .B config
 Show effective workflow settings.
-\-h, \-\-help, \-\-config, \-\-profile, \-\-warning\-policy, \-\-pdf\-target, \-\-quiet, \-\-wall\-time, \-\-evidence\-bytes, \-\-soffice, \-\-verapdf, \-\-timeout, \-\-format
+\-h, \-\-help, \-\-version, \-\-config, \-\-profile, \-\-warning\-policy, \-\-pdf\-target, \-\-quiet, \-\-wall\-time, \-\-evidence\-bytes, \-\-soffice, \-\-verapdf, \-\-timeout
 .TP
 .B explain
 Explain a registered audit rule.
-\-h, \-\-help, \-\-format
+\-h, \-\-help, \-\-version
 .SH EXIT STATUS
 Use odfa11y --help for the exit status vocabulary.

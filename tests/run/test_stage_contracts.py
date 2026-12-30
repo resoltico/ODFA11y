@@ -120,7 +120,7 @@ def test_human_checklist_tracks_observed_table_presence(tmp_path: Path, tables: 
     assert (ReviewTopic.TABLE_HEADERS in {item.key for item in result.human_review}) is tables
     review = (tmp_path / "bundle" / "REVIEW.html").read_text()
     assert ("Whether table header cells" in review) is tables
-    assert review.index("<h2>Needs a human</h2>") < review.index("<h2>Gates</h2>")
+    assert review.index("Human checklist</h2>") < review.index("Run stages</h2>")
 
 
 def test_run_opens_once_and_reuses_context_analysis_per_document_state(

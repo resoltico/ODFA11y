@@ -16,7 +16,6 @@ from odfa11y.evidence import (
     write_bundle,
 )
 from odfa11y.run.record import RunRecord
-from odfa11y.run.review import render_review
 from odfa11y.safe_xml import parse_secure
 
 
@@ -42,5 +41,7 @@ def write_run_bundle(
         else:
             files[name] = TextArtifact(path.read_text())
     files["run.json"] = JsonArtifact(record.as_dict())
-    files["REVIEW.html"] = TextArtifact(render_review(record, redactor=redactor))
+    files["REVIEW.html"] = TextArtifact(
+        "<!doctype html><title>Synthetic evidence fixture</title>\n"
+    )
     write_bundle(directory, files, redactor)

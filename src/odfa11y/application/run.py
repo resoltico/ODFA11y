@@ -32,6 +32,7 @@ from odfa11y.run.record import (
 )
 from odfa11y.run.state import RunState
 from odfa11y.status import Profile, WarningPolicy
+lazy from odfa11y.evidence.review_sheet import render_review
 
 
 def run(
@@ -154,7 +155,7 @@ def _run_with_tools(
                     batch_binding,
                     budget,
                 )
-            return execute(state, target)
+            return execute(state, target, render_review=render_review)
     except OSError as error:
         raise IoFailure.from_oserror(error) from error
 

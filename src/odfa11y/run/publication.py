@@ -2,6 +2,7 @@
 """Publish only artifacts declared by completed run stages."""
 
 import hashlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -22,7 +23,7 @@ from odfa11y.native.tools import Toolchain
 from odfa11y.odf import Detection
 from odfa11y.pdf.validation import MAX_REPORT_BYTES, label_retained_job
 from odfa11y.progress import Stage, Step, step
-from odfa11y.publish import publish_bytes
+from odfa11y.publish import CommittedOutputFailure, publish_bytes
 from odfa11y.run import record as run_record
 from odfa11y.run.ledger import (
     ArtifactEntry,
@@ -40,25 +41,29 @@ from odfa11y.run.ledger import (
     ValidatedStage,
 )
 from odfa11y.run.measurements import SealedMeasurement
-from odfa11y.run.questions import run_questions
 from odfa11y.run.record import (
     CANDIDATE_PDF_NAME,
     VALIDATOR_REPORT_NAME,
     PrivateValidatorReportError,
     RunRecord,
     SealedRunInterruption,
+    SealedRunSyncFailure,
     StageResult,
     ValidationEvidence,
 )
 from odfa11y.run.remediation import RemediationObservation
-from odfa11y.run.review import render_review
+from odfa11y.run.review_plan import RunReview, project_review
 from odfa11y.run.stage_policy import ledger_problem
 from odfa11y.run.state import CandidateValidation, RunState
 from odfa11y.status import Crashed, NotApplicable, Refused, Skipped
 
 
 def publish_evidence(
-    state: RunState, target: Path, source: Detection, stages: tuple[StageResult, ...]
+    state: RunState,
+    target: Path,
+    source: Detection,
+    stages: tuple[StageResult, ...],
+    render_review: Callable[[RunReview, Redactor], str],
 ) -> RunRecord:
     """Bind the retained validation report and publish the run-owned artifacts."""
     artifacts, inventory, expected_digests = _admitted_artifacts(state)
@@ -76,10 +81,10 @@ def publish_evidence(
         inventory.append(ArtifactEntry(ArtifactRole.VALIDATOR_REPORT, VALIDATOR_REPORT_NAME))
         expected_digests[VALIDATOR_REPORT_NAME] = binding.report_sha256
     ledger = _ledger(state, source, stages, tuple(inventory), binding)
-    if problem := ledger_problem(ledger, {*artifacts, "run.json", "REVIEW.html"}):
+    names = {*artifacts, "run.json", "REVIEW.html"}
+    if problem := ledger_problem(ledger, names):
         raise PackageError(problem)
-    remediation = ledger.stage(Stage.REMEDIATE).outcome
-    questions, groups = run_questions(ledger)
+    review = project_review(ledger, names)
     record = RunRecord(
         document=ledger.document,
         source_name=ledger.source_name,
@@ -99,23 +104,13 @@ def publish_evidence(
         wall_time=ledger.wall_time,
         evidence_bytes=ledger.evidence_bytes,
         validation_evidence=binding,
-        human_review=questions,
+        human_review=review.items,
         _provenance=state.provenance,
         _sealed_outcome=ledger.outcome_kind,
         _sealed_failed_stage=ledger.failed_stage,
     )
     artifacts["run.json"] = JsonArtifact(ledger.as_dict(), byte_limit=run_record.MAX_RUN_BYTES)
-    artifacts["REVIEW.html"] = TextArtifact(
-        lambda: render_review(
-            record,
-            redactor=redactor,
-            images=tuple(image.name for image in state.fidelity.images) if state.fidelity else (),
-            groups=groups,
-            remediation=remediation.observation
-            if isinstance(remediation, RemediatedStage)
-            else None,
-        )
-    )
+    artifacts["REVIEW.html"] = TextArtifact(lambda: render_review(review, redactor))
     sealed = False
     try:
         with step(state.observer, Step.PUBLISH_EVIDENCE):
@@ -125,6 +120,8 @@ def publish_evidence(
             sealed = True
         if path := state.private_validator_report:
             _publish_private_report(state, path, target, record)
+    except CommittedOutputFailure as error:
+        raise SealedRunSyncFailure(record, str(target), error.message) from error
     except KeyboardInterrupt as interruption:
         if sealed or isinstance(interruption, BundleCommitInterrupted):
             raise SealedRunInterruption(record, str(target)) from interruption
@@ -280,6 +277,9 @@ def _publish_private_report(state: RunState, path: Path, target: Path, record: R
         raise PrivateValidatorReportError(record, str(target), message, unavailable=True)
     try:
         publish_bytes(path, state.validation.report.raw_xml.encode("utf-8"), private=True)
+    except CommittedOutputFailure as error:
+        message = "The primary evidence and private validator report were written. " + error.message
+        raise PrivateValidatorReportError(record, str(target), message, committed=True) from error
     except (IoFailure, OutputOccupied) as error:
         message = (
             "The primary evidence is sealed. Private validator report publication failed. "

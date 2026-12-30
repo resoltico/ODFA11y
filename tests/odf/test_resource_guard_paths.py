@@ -39,10 +39,7 @@ def test_cli_guards_both_compare_operands_and_pipeline_keeps_completed_artifacts
         main(["export", str(source), str(tmp_path / "export.pdf")], native_tools=native_tools) == 2
     )
     for left, right in [(source, safe), (safe, source)]:
-        assert (
-            main(["compare", str(left), str(right), "--format", "json"], native_tools=native_tools)
-            == 2
-        )
+        assert main(["--json", "compare", str(left), str(right)], native_tools=native_tools) == 2
     assert launched == []
     output = tmp_path / "evidence"
     record = execute(

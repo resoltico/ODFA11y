@@ -103,7 +103,12 @@ image artifacts. Incomplete or malformed inspection never becomes a clean measur
 `publish.py` owns staged writes, sync and explicit replacement/no-clobber policy. Generic
 evidence publishes declared artifacts and its manifest owns their hashes. The run ledger
 records stage facts and artifact roles. The same review policy derives the obligations shown
-in `REVIEW.html` and used by offline verification. Supported records use the annotated
+in `REVIEW.html` and used by offline verification. The ledger projection joins admitted
+artifact roles, stage outcomes and review obligations. The application supplies the
+[offline HTML adapter](../src/odfa11y/evidence/review_sheet.py) to the run publication
+boundary so the sheet is sealed in the same transaction. The HTML adapter has no access to
+the terminal, and the ledger and question builders have no dependency on either renderer.
+Supported records use the annotated
 contract engine for serialization and [schemas](SCHEMAS.md). The CLI renders projections
 of those records and maps typed outcomes to process exits.
 

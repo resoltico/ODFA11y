@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from odfa11y.errors import InvalidOption, OutputOccupied, PlanError
+from odfa11y.publish import require_usable_destination
 from odfa11y.status import WarningPolicy
 from odfa11y.tool_timeout import Timeout
 
@@ -149,6 +150,7 @@ def preflight(
         The new batch root would touch existing or input data.
 
     """
+    require_usable_destination(output)
     absolute = output.absolute()
     if any(path.is_symlink() for path in (absolute, *absolute.parents)):
         msg = "Batch output and its ancestors must not be symbolic links"

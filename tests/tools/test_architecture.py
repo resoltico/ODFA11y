@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Verify independent package imports and the presentation-free root API."""
 
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -14,6 +15,7 @@ from tools.architecture import (
     _check_minimum_policy,
     _check_presentation,
     _check_presentation_policy,
+    _check_review_sheet_policy,
     _checked_sources,
     _owners,
     check_source,
@@ -37,7 +39,11 @@ def test_package_initializers_allow_independent_import_order(module: str) -> Non
         [
             sys.executable,
             "-c",
-            f"import {module}; import sys; assert 'odfa11y.cli' not in sys.modules",
+            (
+                f"import {module}; import sys; "
+                "assert 'odfa11y.cli' not in sys.modules; "
+                "assert 'odfa11y.evidence.review_sheet' not in sys.modules"
+            ),
         ],
         cwd=ROOT,
         capture_output=True,
@@ -51,6 +57,43 @@ def test_package_initializers_allow_independent_import_order(module: str) -> Non
 
 def test_production_interfaces_match_source_owners() -> None:
     assert check_source(ROOT).as_posix() == "src/odfa11y"
+
+
+def test_offline_review_sheet_visibility_cannot_open_to_pure_run_code() -> None:
+    config = tomllib.loads((ROOT / "tach.toml").read_text())
+    owner = next(
+        item for item in config["modules"] if item["path"] == "odfa11y.evidence.review_sheet"
+    )
+    owner["visibility"].append("odfa11y.run")
+    with pytest.raises(BoundaryError, match="Only application composition"):
+        _check_review_sheet_policy(config["modules"], "odfa11y")
+
+
+def test_tach_rejects_review_adapter_peer_policy_and_private_access(tmp_path) -> None:
+    shutil.copytree(ROOT / "src", tmp_path / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(ROOT / "tach.toml", tmp_path / "tach.toml")
+    shutil.copyfile(ROOT / "pyproject.toml", tmp_path / "pyproject.toml")
+    package = tmp_path / "src" / "odfa11y"
+    paths = {
+        "cli/report_peer.py": "from odfa11y.evidence.review_sheet import render_review",
+        "run/policy_direction.py": "from odfa11y.evidence.review_sheet import render_review",
+        "application/private_access.py": "from odfa11y.evidence.review_sheet import _literal",
+    }
+    for path, content in paths.items():
+        (package / path).write_text(content + "\n", encoding="utf-8")
+    failure = subprocess.run(
+        [sys.executable, "-m", "tach", "check", "--dependencies", "--interfaces"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert failure.returncode != 0
+    diagnostic = failure.stdout + failure.stderr
+    for path in paths:
+        assert path in diagnostic.replace("\\", "/"), diagnostic
+    assert "_literal" in diagnostic
 
 
 @pytest.mark.parametrize("operation", ["audit", "run", "batch", "remediate"])

@@ -17149,6 +17149,8 @@
                                   "regenerate-plan",
                                   "rebind-plan",
                                   "choose-output",
+                                  "verify-output",
+                                  "resume-batch",
                                   "install-tool",
                                   "edit-in-application",
                                   "embed-resource"
@@ -17248,6 +17250,8 @@
                                   "regenerate-plan",
                                   "rebind-plan",
                                   "choose-output",
+                                  "verify-output",
+                                  "resume-batch",
                                   "install-tool",
                                   "edit-in-application",
                                   "embed-resource"
@@ -18463,6 +18467,8 @@
                                             "regenerate-plan",
                                             "rebind-plan",
                                             "choose-output",
+                                            "verify-output",
+                                            "resume-batch",
                                             "install-tool",
                                             "edit-in-application",
                                             "embed-resource"
@@ -18552,6 +18558,99 @@
                       "type": "object"
                     },
                     "type": "array"
+                  },
+                  "output_failure": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "details": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          },
+                          "outcome_kind": {
+                            "enum": [
+                              "errors",
+                              "execution-failure",
+                              "usage-error"
+                            ]
+                          },
+                          "problems": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "remedy": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "action": {
+                                    "enum": [
+                                      "regenerate-plan",
+                                      "rebind-plan",
+                                      "choose-output",
+                                      "verify-output",
+                                      "resume-batch",
+                                      "install-tool",
+                                      "edit-in-application",
+                                      "embed-resource"
+                                    ]
+                                  },
+                                  "detail": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "target": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "action",
+                                  "target",
+                                  "detail"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "message",
+                          "outcome_kind",
+                          "remedy",
+                          "problems",
+                          "details"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "predictions": {
                     "items": {
@@ -18675,7 +18774,7 @@
                   },
                   "schema_version": {
                     "enum": [
-                      2
+                      3
                     ]
                   },
                   "source_name": {
@@ -18780,6 +18879,7 @@
                   "outcomes",
                   "schema_version",
                   "publication",
+                  "output_failure",
                   "violations",
                   "decisions",
                   "predictions",

@@ -24,7 +24,7 @@ from odfa11y.remediate.schema_assurance import (
 from odfa11y.targets import TargetPath
 from tests.evidence.test_detached_review import rewrite_manifest
 from tests.fixtures.plans import plan_header
-from tests.fixtures.schema import read_schema
+from tests.fixtures.schema import cli_payload, read_schema
 from tests.fixtures.writer import make_minimal_odt
 
 
@@ -48,6 +48,7 @@ def test_source_run_records_edit_and_unanswered_facts(tmp_path: Path, capsys, mo
     bundle = tmp_path / "bundle"
     assert (
         main([
+            "--json",
             "run",
             str(source),
             "--plan",
@@ -56,13 +57,11 @@ def test_source_run_records_edit_and_unanswered_facts(tmp_path: Path, capsys, mo
             str(bundle),
             "--profile",
             "source",
-            "--format",
-            "json",
             "--quiet",
         ])
         == 0
     )
-    observed = _stage(json.loads(capsys.readouterr().out))["remediation"]
+    observed = _stage(cli_payload(capsys.readouterr().out)["record"])["remediation"]
     sealed = _stage(json.loads((bundle / "run.json").read_text()))["outcome"]
     assert sealed["kind"] == "remediation"
     evidence = sealed["observation"]
@@ -80,7 +79,7 @@ def test_source_run_records_edit_and_unanswered_facts(tmp_path: Path, capsys, mo
             "stale": False,
         }
         assert observed["unanswered"][0]["declined"] == entry["declined"]
-        assert f"{mode.title()}: document.metadata" in review
+        assert f"{mode.title()} <bdi>document.metadata</bdi>" in review
     else:
         assert evidence["unanswered"] == []
         [edit] = evidence["edits"]
@@ -93,7 +92,7 @@ def test_source_run_records_edit_and_unanswered_facts(tmp_path: Path, capsys, mo
             "attempted": True,
         }
         assert observed["outcomes"][0]["status"] == mode
-        assert f"document.metadata at title: {mode}" in review
+        assert f"<bdi>document.metadata</bdi> at <bdi>title</bdi> · {mode}" in review
     assert api.verify_evidence(bundle).completeness == "passed"
     if mode == "applied":
         path = bundle / "run.json"
