@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from functools import cache
+from hashlib import sha256
 from importlib.metadata import distribution
 from importlib.resources import files
 from pathlib import Path
@@ -19,7 +20,7 @@ CLI_CONTRACT = "odfa11y-cli/4"
 DISCOVERY_VERSION = 1
 ENVELOPE_VERSION = 3
 BATCH_RESULT_VERSION = 4
-BATCH_SUMMARY_VERSION = 3
+BATCH_SUMMARY_VERSION = 4
 FINDINGS = 2
 
 
@@ -163,9 +164,14 @@ def _check_batch(source: str) -> None:
         kind="result",
     )
     live = result["payload"]
-    summary = json.loads((Path("batch-evidence") / "batch.json").read_bytes())
+    root = Path("batch-evidence")
+    summary = json.loads((root / "batch.json").read_bytes())
+    identity = json.loads((root / ".journal" / "batch.json").read_bytes())
+    journal_sha256 = sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()
+    _schema("batch").validate(summary)
     _require(live["schema_version"] == BATCH_RESULT_VERSION, live)
     _require(summary["schema_version"] == BATCH_SUMMARY_VERSION, summary)
+    _require(summary["journal_sha256"] == journal_sha256, summary)
     _require(live["unmeasured_ids"] == [] and live["cleanup_failure"] is None, live)
     _require(live["items"] == summary["items"], result)
 
