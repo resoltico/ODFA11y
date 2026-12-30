@@ -14,6 +14,7 @@ Commit records visibility. Check the output receipt for durability details.
 Verify any committed or unknown output before retrying an internal failure.
 Human and raw response failures report known publication facts on stderr when available.
 Delivery failure can leave a partial response. Stdout is written at most once.
+Interrupted terminal progress can leave a partial line. A separate cancellation notice can still reach usable stderr.
 Help and refusal text can fall back to plain text if layout fails.
 A diagnostic layout failure can use plain stderr while ready raw stdout is delivered.
 Human audit and compare `--width` applies to results, usage and help once parsed.

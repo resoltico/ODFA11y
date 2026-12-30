@@ -9,7 +9,7 @@ lazy from pathlib import Path
 
 import pytest
 
-from odfa11y.cli import main
+from odfa11y.cli import main, writer
 from odfa11y.cli.progress import progress_callback
 from odfa11y.errors import IoFailure, OutputOccupied
 from odfa11y.plans.fidelity import Pagination
@@ -280,6 +280,88 @@ def test_terminal_progress_describes_completion_separately_from_failed_gates(
     assert "Candidate audit. Completion: Completed. Gate: Blocked." in observed.out
     assert "Progress: Candidate audit: completed" in observed.err
     assert "Progress: Candidate PDF export: skipped" in observed.err
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_cancelled_progress_preserves_stderr_for_the_final_notice(
+    tmp_path, capsys, monkeypatch, partial
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    terminal = Terminal()
+    monkeypatch.setattr(sys, "stderr", terminal)
+    complete_write = writer._complete_write
+    progress_writes = []
+
+    def interrupted_write(write, text):
+        if text.startswith("Progress:"):
+            progress_writes.append(text)
+            if partial:
+                write("Progress: Au")
+            raise KeyboardInterrupt
+        return complete_write(write, text)
+
+    monkeypatch.setattr(writer, "_complete_write", interrupted_write)
+    assert main(["audit", str(source)]) == 3
+    assert len(progress_writes) == 1
+    assert not capsys.readouterr().out
+    prefix = "Progress: Au\n" if partial else ""
+    assert terminal.getvalue() == prefix + "error: Command interrupted.\n"
+
+
+def test_buffered_terminal_does_not_replay_interrupted_progress(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    writes = []
+    observed = bytearray()
+
+    class InterruptedTerminal(io.RawIOBase):
+        def writable(self) -> bool:
+            return True
+
+        def isatty(self) -> bool:
+            return True
+
+        def write(self, data) -> int:
+            data = bytes(data)
+            writes.append(data)
+            if len(writes) == 1:
+                observed.extend(data[:12])
+                raise KeyboardInterrupt
+            observed.extend(data)
+            return len(data)
+
+    with io.TextIOWrapper(
+        io.BufferedWriter(InterruptedTerminal()), encoding="utf-8", line_buffering=True
+    ) as terminal:
+        with monkeypatch.context() as environment:
+            environment.setattr(sys, "stderr", terminal)
+            assert main(["audit", str(source)]) == 3
+        assert terminal.isatty()
+    assert not capsys.readouterr().out
+    assert len(writes) == 2
+    assert writes[0].startswith(b"Progress:")
+    normalized = bytes(observed).replace(b"\r\n", b"\n")
+    assert normalized == b"Progress: Au\nerror: Command interrupted.\n"
+
+
+def test_failed_progress_delivery_abandons_stderr_without_stopping_audit(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    terminal = FailedTerminal()
+    attempts = []
+
+    def failed_write(text):
+        attempts.append(text)
+        raise BrokenPipeError
+
+    monkeypatch.setattr(terminal, "write", failed_write)
+    monkeypatch.setattr(sys, "stderr", terminal)
+    assert main(["audit", str(source)]) == 0
+    assert len(attempts) == 1
+    assert attempts[0].startswith("Progress:")
+    assert capsys.readouterr().out.startswith("Audit completed")
 
 
 def test_real_interruption_during_progress_delivery_propagates(monkeypatch) -> None:

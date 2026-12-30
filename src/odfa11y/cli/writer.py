@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The only owner of command stdout and stderr writes."""
 
+import io
 import os
 import sys
 from collections.abc import Callable, Generator
@@ -18,6 +19,7 @@ class OutputUnavailable(Exception):
 class _Delivery:
     owned: tuple[TextIO | None, ...]
     failed: list[TextIO] = field(default_factory=list)
+    interrupted_progress: TextIO | None = None
 
     def abandon(self, target: TextIO) -> None:
         self.failed.append(target)
@@ -61,21 +63,23 @@ def delivery(*, process_owned: bool) -> Generator[None]:
 
 
 @contextmanager
-def _writing(target: TextIO | None) -> Generator[TextIO]:
+def _writing(target: TextIO | None, *, abandon_on_interrupt: bool = True) -> Generator[TextIO]:
     delivery = _delivery.get()
     if target is None or (delivery and any(target is stream for stream in delivery.failed)):
         raise OutputUnavailable
     try:
         yield target
-    except (OSError, ValueError, KeyboardInterrupt, OutputUnavailable) as error:
+    except KeyboardInterrupt:
+        if abandon_on_interrupt and delivery is not None:
+            delivery.abandon(target)
+        raise
+    except (OSError, ValueError, OutputUnavailable) as error:
         if delivery is not None:
             delivery.abandon(target)
-        if isinstance(error, KeyboardInterrupt):
-            raise
         raise OutputUnavailable from error
 
 
-def _complete_write[T: (str, bytes)](write: Callable[[T], int], value: T) -> None:
+def _complete_write[T: (str, bytes)](write: Callable[[T], int | None], value: T) -> None:
     if write(value) != len(value):
         raise OutputUnavailable
 
@@ -91,8 +95,55 @@ def out(text: str, *, end: str = "\n") -> None:
     _write(sys.stdout, text + end, flush=True)
 
 
-def err(text: str, *, end: str = "\n", stream: TextIO | None = None, flush: bool = False) -> None:
-    _write(stream if stream is not None else sys.stderr, text + end, flush=flush)
+def err(text: str, *, end: str = "\n", flush: bool = False) -> None:
+    stream = sys.stderr
+    delivery = _delivery.get()
+    if stream is not None and delivery is not None and delivery.interrupted_progress is stream:
+        delivery.interrupted_progress = None
+        text = "\n" + text
+    _write(stream, text + end, flush=flush)
+
+
+def progress(text: str, *, stream: TextIO) -> None:
+    """Emit one optional line without treating cancellation as failure of stderr."""
+    raw = _unbuffered_terminal_sink(stream)
+    began = False
+
+    def write(value: str) -> int:
+        nonlocal began
+        if raw is None:
+            began = True
+            return stream.write(value)
+        encoded = value.replace("\n", os.linesep).encode(
+            stream.encoding or "utf-8", stream.errors or "strict"
+        )
+        began = True
+        _complete_write(raw.write, encoded)
+        return len(value)
+
+    with _writing(stream, abandon_on_interrupt=False):
+        try:
+            if raw is not None:
+                # Preserve earlier text output without buffering this optional line.
+                stream.flush()
+            _complete_write(write, text + "\n")
+            if raw is None:
+                stream.flush()
+        except KeyboardInterrupt:
+            if began and (delivery := _delivery.get()) is not None:
+                # The interrupted line may be partial. Separate the next diagnostic.
+                delivery.interrupted_progress = stream
+            raise
+
+
+def _unbuffered_terminal_sink(stream: TextIO) -> io.RawIOBase | None:
+    if isinstance(stream, io.TextIOWrapper):
+        buffer = stream.buffer
+        if isinstance(buffer, io.BufferedWriter | io.BufferedRandom):
+            buffer = buffer.raw
+        if isinstance(buffer, io.RawIOBase):
+            return buffer
+    return None
 
 
 def utf8(data: bytes) -> None:
