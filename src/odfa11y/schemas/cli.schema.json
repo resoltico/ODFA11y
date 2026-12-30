@@ -9,6 +9,9 @@
         "inspection_outcome": {
           "$ref": "urn:odfa11y:schema:audit#/properties/inspection_outcome"
         },
+        "interruption": {
+          "$ref": "urn:odfa11y:schema:audit#/properties/interruption"
+        },
         "next_action": {
           "$ref": "urn:odfa11y:schema:audit#/properties/next_action"
         },
@@ -20,6 +23,9 @@
         },
         "strict": {
           "$ref": "urn:odfa11y:schema:audit#/properties/strict"
+        },
+        "unmeasured_inputs": {
+          "$ref": "urn:odfa11y:schema:audit#/properties/unmeasured_inputs"
         }
       },
       "required": [
@@ -27,6 +33,8 @@
         "strict",
         "schema_version",
         "representation",
+        "unmeasured_inputs",
+        "interruption",
         "inspection_outcome",
         "next_action"
       ],

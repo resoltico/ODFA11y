@@ -3,8 +3,6 @@
 
 from pathlib import Path
 
-import pytest
-
 from odfa11y import api
 from odfa11y.budget import Cancelled
 from tests.fixtures.native import native_fakes, refusing
@@ -17,21 +15,33 @@ def test_audit_cancellation_inside_source_copy_does_not_launch_tools(tmp_path: P
     original = source.read_bytes()
     calls = []
     observed = 0
+    started = False
+
+    def begin(event: api.ProgressEvent) -> None:
+        nonlocal started
+        if event.step is api.Step.AUDIT_DOCUMENT and event.state is api.StepState.RUNNING:
+            started = True
 
     def stop_after_chunk() -> None:
         nonlocal observed
-        observed += 1
-        if observed == 3:
-            raise Cancelled
+        if started:
+            observed += 1
+            if observed == 2:
+                raise Cancelled
 
     operations = api.NativeTools(validator=refusing(calls))
-    with pytest.raises(Cancelled):
-        api.audit(
-            source,
-            native_tools=operations,
-            pdf_target=api.PdfTarget.UA1,
-            checkpoint=stop_after_chunk,
-        )
+    result = api.audit(
+        source,
+        native_tools=operations,
+        pdf_target=api.PdfTarget.UA1,
+        checkpoint=stop_after_chunk,
+        observer=begin,
+    )
+    assert result.outcome_kind == "execution-failure"
+    assert result.interruption is not None
+    assert result.interruption.code == "operation-interrupted"
+    assert result.inputs == ()
+    assert result.unmeasured_inputs == (str(source),)
     assert calls == []
     assert source.read_bytes() == original
 

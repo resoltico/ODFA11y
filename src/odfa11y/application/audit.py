@@ -2,19 +2,25 @@
 """Capture and inspect each input with tools resolved by the use case."""
 
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
 from odfa11y.application.compare import is_pdf
 from odfa11y.application.io_errors import translate_io
 from odfa11y.application.native import NativeTools
-from odfa11y.application.report_output import ArtifactRepresentation, SarifRequest, represent_sarif
+from odfa11y.application.report_output import (
+    ArtifactRepresentation,
+    SarifRequest,
+    represent_sarif,
+    withheld_sarif,
+)
 from odfa11y.application.tools import Tools
 from odfa11y.audit import plan_blockers
 from odfa11y.audit.engine import audit_document as audit_odf_document
 from odfa11y.audit.package import PackageMeasurements
 from odfa11y.audit.validation import check_pdfua
+from odfa11y.budget import Cancelled
 from odfa11y.capture import capture_source
 from odfa11y.contracts import JsonObject, JsonProperty, record_dict
 from odfa11y.errors import (
@@ -152,6 +158,7 @@ def _checks(
     *,
     schema: bool,
     target: PdfTarget | None,
+    interrupted: bool = False,
 ) -> tuple[AuditCheck, ...]:
     kind = reports[0].kind if reports else None
     observations = []
@@ -174,6 +181,14 @@ def _checks(
             )
         elif any(report.kind is ReportKind.PDF_VALIDATION for report in reports):
             observations.append(AuditCheck("pdf-validation", "completed"))
+        elif interrupted:
+            observations.append(
+                AuditCheck(
+                    "pdf-validation",
+                    "unmeasured",
+                    "Requested PDF conformance validation did not complete before cancellation.",
+                )
+            )
         else:
             observations.append(AuditCheck("pdf-validation", "failed"))
     return tuple(observations)
@@ -223,8 +238,10 @@ class AuditResult:
 
     inputs: tuple[AuditInput, ...]
     strict: bool = False
-    schema_version: Literal[3] = field(default=3, init=False)
+    schema_version: Literal[4] = field(default=4, init=False)
     representation: ArtifactRepresentation | None = None
+    unmeasured_inputs: tuple[str, ...] = ()
+    interruption: Failure | None = None
 
     @property
     def reports(self) -> tuple[Report, ...]:
@@ -239,14 +256,19 @@ class AuditResult:
     @JsonProperty
     def inspection_outcome(self) -> OutcomeKind:
         """Aggregate inspection execution and findings independently of output."""
-        return combine_statuses([
+        statuses = [
             outcome_kind(self.reports, strict=self.strict),
             *(item.error.outcome_kind for item in self.failures if item.error is not None),
-        ])
+        ]
+        if self.interruption is not None:
+            statuses.append(self.interruption.outcome_kind)
+        return combine_statuses(statuses)
 
     @property
     def inspection_description(self) -> str:
         """Describe the observed inspection independently of delivery."""
+        if self.interruption is not None:
+            return "Audit was interrupted."
         return {
             OutcomeKind.PASSED: "Audit completed without findings rejected by the selected policy.",
             OutcomeKind.STRICT_WARNINGS: "Strict audit found warnings.",
@@ -265,6 +287,8 @@ class AuditResult:
     @JsonProperty
     def next_action(self) -> Remedy | None:
         """Offer a remedy established by the actual inspection or publication."""
+        if self.interruption is not None:
+            return None
         if self.representation is not None:
             output = self.representation.output
             if output is not None and output.failure is not None and output.failure.remedy:
@@ -297,8 +321,6 @@ def audit(
     checkpoint: Callable[[], None] | None = None,
 ) -> AuditResult:
     """Inspect independent inputs, retaining completed checks through later failures."""
-    if checkpoint is not None:
-        checkpoint()
     selected = tuple(map(Path, (sources,) if isinstance(sources, str | Path) else sources))
     if not selected:
         message = "Audit requires at least one source."
@@ -306,28 +328,83 @@ def audit(
     if pdf_target is not None and not isinstance(pdf_target, PdfTarget):
         message = "Select a supported PDF validation target."
         raise InvalidOption(message)
-    if sarif is not None and sarif.output is not None:
-        sarif.output.check(selected)
-    root = preflight_sarif_root(sarif.source_root) if sarif is not None else None
-    operations = (native_tools or NativeTools()).bind(checkpoint)
-    inspect = _audit_inspector(
-        schema, pdf_target, tools or Tools(), operations, observer, checkpoint=checkpoint
+    try:
+        if checkpoint is not None:
+            checkpoint()
+        if sarif is not None and sarif.output is not None:
+            sarif.output.check(selected)
+        root = preflight_sarif_root(sarif.source_root) if sarif is not None else None
+        operations = (native_tools or NativeTools()).bind(checkpoint)
+        inspect = _audit_inspector(
+            schema, pdf_target, tools or Tools(), operations, observer, checkpoint=checkpoint
+        )
+    except Cancelled as error:
+        return _stopped_audit(AuditResult((), strict), selected, error, sarif)
+    result, approved = _observe_inputs(
+        selected,
+        root,
+        inspect,
+        schema=schema,
+        target=pdf_target,
+        strict=strict,
+        checkpoint=checkpoint,
+        sarif=sarif,
     )
-    observed = tuple(_audit_input(source, root, inspect, schema, pdf_target) for source in selected)
-    inputs, entries = zip(*observed, strict=True)
-    result = AuditResult(inputs, strict)
-    if sarif is None:
+    if sarif is None or result.interruption is not None:
         return result
     representation = represent_sarif(
         sarif,
         result.reports,
-        SarifSources(tuple(entry for entry in entries if entry is not None)),
+        approved,
         selected,
         result.inspection_outcome,
         inspection_failure=next((item.error for item in result.failures), None),
         checkpoint=checkpoint,
     )
-    return AuditResult(result.inputs, strict, representation=representation)
+    return replace(result, representation=representation)
+
+
+def _observe_inputs(
+    selected: tuple[Path, ...],
+    root: Path | None,
+    inspect: Callable[[Path, SarifSource | None], Iterator[Report]],
+    *,
+    schema: bool,
+    target: PdfTarget | None,
+    strict: bool,
+    checkpoint: Callable[[], None] | None,
+    sarif: SarifRequest | None,
+) -> tuple[AuditResult, SarifSources]:
+    inputs: list[AuditInput] = []
+    entries: list[SarifSource] = []
+    for source in selected:
+        item, approved, stop = _audit_input(
+            source, root, inspect, schema, target, checkpoint=checkpoint
+        )
+        if approved is not None:
+            entries.append(approved)
+        if stop is not None:
+            if item.reports:
+                inputs.append(item)
+            return (
+                _stopped_audit(
+                    AuditResult(tuple(inputs), strict), selected[len(inputs) :], stop, sarif
+                ),
+                SarifSources(tuple(entries)),
+            )
+        inputs.append(item)
+    return AuditResult(tuple(inputs), strict), SarifSources(tuple(entries))
+
+
+def _stopped_audit(
+    result: AuditResult, unmeasured: tuple[Path, ...], error: Cancelled, sarif: SarifRequest | None
+) -> AuditResult:
+    return replace(
+        result,
+        interruption=error.as_record(),
+        unmeasured_inputs=tuple(map(str, unmeasured)),
+        representation=withheld_sarif(sarif) if sarif is not None else None,
+    )
 
 
 def _audit_inspector(
@@ -374,15 +451,22 @@ def _audit_input(
     inspect: Callable[[Path, SarifSource | None], Iterator[Report]],
     schema: bool,
     target: PdfTarget | None,
-) -> tuple[AuditInput, SarifSource | None]:
+    *,
+    checkpoint: Callable[[], None] | None,
+) -> tuple[AuditInput, SarifSource | None, Cancelled | None]:
     reports = []
     error = None
     approved = None
+    stop = None
     try:
+        if checkpoint is not None:
+            checkpoint()
         approved = approve_sarif_source(source, root) if root is not None else None
         reports.extend(inspect(source, approved))
+    except Cancelled as cancelled:
+        stop = cancelled
     except (OdfA11yError, OSError) as exc:
         error = IoFailure.from_oserror(exc) if isinstance(exc, OSError) else exc
     kept = tuple(reports)
-    observations = _checks(kept, error, schema=schema, target=target)
-    return AuditInput(source, kept, error, observations), approved
+    observations = _checks(kept, error, schema=schema, target=target, interrupted=stop is not None)
+    return AuditInput(source, kept, error, observations), approved, stop

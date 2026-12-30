@@ -230,7 +230,7 @@ def main() -> None:
     value = _envelope(version, code=0, kind="version")
     _require(value["cli_contract"] == CLI_CONTRACT, value)
     _require(value["capabilities"]["batch"] == "batch-result/4", value)
-    _require(value["capabilities"]["audit"] == "audit-result/3", value)
+    _require(value["capabilities"]["audit"] == "audit-result/4", value)
     _require(value["capabilities"]["sarif"] == "sarif-stdout/2", value)
     _require(value["version"] == distribution("odfa11y").version, value)
     _envelope(_invoke("--json", "evidence", "unlisted", "--help"), code=4, kind="invocation-error")

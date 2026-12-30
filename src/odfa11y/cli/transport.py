@@ -21,7 +21,7 @@ _CAPABILITY_NAME = r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 CAPABILITY_NAME_PATTERN = _CAPABILITY_NAME + r"(?![\s\S])"
 CAPABILITY_MARKER_PATTERN = _CAPABILITY_NAME + r"/[1-9][0-9]*(?![\s\S])"
 CAPABILITIES = {
-    "audit": "audit-result/3",
+    "audit": "audit-result/4",
     "sarif": "sarif-stdout/2",
     "evidence": "detached-evidence/4",
     "batch": f"batch-result/{api.BATCH_RESULT_VERSION}",
