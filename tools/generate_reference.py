@@ -444,7 +444,11 @@ def cli_reference() -> str:
         "atomic-write limit, with a conservative POSIX minimum when unavailable. "
         "A concurrent writer can fill the destination after readiness. A write already in the "
         "kernel can complete during suspension or forced termination.",
-        "Windows checks for cancellation before and after a synchronous console write.",
+        "Windows checks for cancellation before and after a synchronous console write. "
+        "A blocked interactive console can delay Ctrl+C or Ctrl+Break delivery. "
+        "An in-progress console write can continue once draining resumes.",
+        "For automation, redirect stdout and stderr, drain both concurrently, "
+        "and check response completeness and the process exit status.",
         "Embedded CLI calls use the host's signal handlers.",
         "Help and refusal text can fall back to plain text if layout fails.",
         "A diagnostic layout failure can use plain stderr while ready raw stdout is delivered.",

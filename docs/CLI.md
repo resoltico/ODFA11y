@@ -24,7 +24,8 @@ After confirmed response delivery, a later cooperative stop preserves the exit s
 On POSIX, an invocation-owned worker isolates blocking terminal, pipe and socket writes. It preserves inherited descriptor modes and timers, remains in the CLI job, and lets the CLI handle SIGINT and SIGTERM.
 The worker exits on loss of the CLI when it can run. A stopped worker can observe owner death only after the operating system resumes or terminates it.
 The worker waits for readiness and sizes FIFO writes using the descriptor's atomic-write limit, with a conservative POSIX minimum when unavailable. A concurrent writer can fill the destination after readiness. A write already in the kernel can complete during suspension or forced termination.
-Windows checks for cancellation before and after a synchronous console write.
+Windows checks for cancellation before and after a synchronous console write. A blocked interactive console can delay Ctrl+C or Ctrl+Break delivery. An in-progress console write can continue once draining resumes.
+For automation, redirect stdout and stderr, drain both concurrently, and check response completeness and the process exit status.
 Embedded CLI calls use the host's signal handlers.
 Help and refusal text can fall back to plain text if layout fails.
 A diagnostic layout failure can use plain stderr while ready raw stdout is delivered.
