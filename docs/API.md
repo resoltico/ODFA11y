@@ -64,5 +64,7 @@ version 4 result. Read `BatchRecord.summary` for the typed
 [`BatchSummary`](BATCH.md#current-batch-manifest-and-recovery) that the invocation
 committed or confirmed current. Its identity comes from the established journal,
 and its item fields are the durable checkpoint facts in `batch.json`.
-The property is `None` if no such summary was established, including blocked
-resumes and incomplete checkpoint scans.
+A post-commit failure retains the typed snapshot for that write, including
+the running snapshot when startup stops. A failed final write exposes no
+summary if it did not commit, even if an earlier running checkpoint stays on
+disk. Blocked resumes and incomplete checkpoint scans also return `None`.
