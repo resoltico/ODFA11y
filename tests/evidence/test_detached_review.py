@@ -285,6 +285,7 @@ def test_bound_review_checks_assessor_fields_in_verify_and_finalize(
     with pytest.raises(PackageError) as error:
         api.finalize_review(production, draft, output)
     failure = assert_record_schema(api.invocation_failure(error.value))["error"]
+    assert isinstance(failure, dict)
     assert failure["code"] == code
     assert failure["action"] == action
     assert not output.exists()
