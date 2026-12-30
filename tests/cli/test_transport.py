@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from wcwidth import wcswidth
 
 from odfa11y.cli import main
 from tests.fixtures.schema import assert_cli_schema
@@ -27,6 +28,15 @@ from tests.fixtures.writer import make_minimal_odt
         (["unknown", "--help"], 4, "invocation-error", None),
         (["evidence", "unknown", "--help"], 4, "invocation-error", "evidence"),
         (["audit", "--json", "--help"], 4, "invocation-error", None),
+        (["audit"], 4, "invocation-error", "audit"),
+        (["audit", "--bad-option", "file.odt"], 4, "invocation-error", "audit"),
+        (
+            ["evidence", "verify", "bundle", "--bad-option"],
+            4,
+            "invocation-error",
+            "evidence verify",
+        ),
+        (["unknown", "--bad-option"], 4, "invocation-error", None),
         (["audit", "file.odt", "--limit", "0"], 4, "invocation-error", "audit"),
         (["audit", "file.odt", "--rule", "UNKNOWN"], 4, "invocation-error", "audit"),
     ],
@@ -124,3 +134,41 @@ def test_human_root_terminator_does_not_dispatch_literal_options(option, capsys)
     captured = capsys.readouterr()
     assert not captured.out
     assert "error:" in captured.err
+
+
+@pytest.mark.parametrize(
+    ("arguments", "columns", "code", "scope"),
+    [
+        (["audit", "--width", "30", "--bad-option", "source.odt"], "180", 4, "audit"),
+        (["audit", "--width", "30"], "180", 4, "audit"),
+        (["audit", "--bad-option", "source.odt"], "30", 4, "audit"),
+        (["audit", "--width", "30", "--help"], "180", 0, "audit"),
+        (["audit", "--help"], "30", 0, "audit"),
+        (["evidence", "verify", "bundle", "--bad-option"], "30", 4, "evidence verify"),
+        (["evidence", "verify", "--help"], "30", 0, "evidence verify"),
+    ],
+)
+def test_human_usage_and_help_keep_leaf_scope_and_width(
+    arguments, columns, code, scope, capsys, *, monkeypatch
+) -> None:
+    monkeypatch.setenv("COLUMNS", columns)
+    assert main(arguments) == code
+    observed = capsys.readouterr()
+    text, other = (observed.err, observed.out) if code else (observed.out, observed.err)
+    assert not other
+    assert " ".join(text.split()).startswith(f"usage: odfa11y {scope} ")
+    assert all(wcswidth(line) <= 30 for line in text.splitlines())
+    if "--bad-option" in arguments:
+        assert "unrecognized arguments: --bad-option" in " ".join(text.split())
+
+
+def test_option_like_path_after_leaf_terminator_reaches_audit(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    make_minimal_odt(tmp_path / "--bad-option")
+    assert main(["--json", "audit", "--", "--bad-option"]) == 0
+    captured = capsys.readouterr()
+    payload = assert_cli_schema(captured.out)["payload"]
+    assert payload["inputs"][0]["source_name"] == "--bad-option"
+    assert not captured.err

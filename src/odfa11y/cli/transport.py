@@ -36,18 +36,18 @@ class Response:
             writer.utf8(self.raw)
         else:
             if self.text:
-                writer.out(
-                    display_text(self.text(), width, encoding=getattr(sys.stdout, "encoding", None))
-                )
+                write_human(self.text(), width)
             if self.diagnostic:
                 diagnostic = self.diagnostic()
                 if diagnostic:
-                    writer.err(
-                        display_text(
-                            diagnostic, width, encoding=getattr(sys.stderr, "encoding", None)
-                        )
-                    )
+                    write_human(diagnostic, width, stderr=True)
         return command_exit(self.outcome)
+
+
+def write_human(text: str, width: int | None = None, *, stderr: bool = False) -> None:
+    stream = sys.stderr if stderr else sys.stdout
+    render = writer.err if stderr else writer.out
+    render(display_text(text.removesuffix("\n"), width, encoding=getattr(stream, "encoding", None)))
 
 
 def _scalars(value: Any) -> Any:
@@ -99,9 +99,5 @@ def invocation_error(
             failure=serialized["error"],
         )
     else:
-        if usage:
-            writer.err(usage, end="")
-        writer.err(
-            display_text(failure_text(error), width, encoding=getattr(sys.stderr, "encoding", None))
-        )
+        write_human(usage + failure_text(error), width, stderr=True)
     return command_exit(error.outcome_kind)

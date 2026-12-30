@@ -23,7 +23,7 @@ from .text import (
     render_run,
     terminal_text,
 )
-from .transport import Response, envelope, invocation_error, version
+from .transport import Response, envelope, invocation_error, version, write_human
 
 
 def main(argv: list[str] | None = None, *, native_tools: api.NativeTools | None = None) -> int:
@@ -39,7 +39,7 @@ def _dispatch(supplied, native_tools, *, process: bool) -> int:
     command = None
     width = None
     if not supplied:
-        writer.err(build_parser().format_help(), end="")
+        write_human(build_parser().format_help(), stderr=True)
         return command_exit(api.OutcomeKind.USAGE_ERROR)
     try:
         args = _parse(supplied, machine=machine)
@@ -56,6 +56,7 @@ def _dispatch(supplied, native_tools, *, process: bool) -> int:
             machine=machine,
             command=_scope(error.parser.prog),
             usage=error.parser.format_usage(),
+            width=error.width,
         )
     except KeyboardInterrupt:
         error = api.OdfA11yError("Command interrupted.")
@@ -96,7 +97,7 @@ def _display(request: DisplayRequest, *, machine: bool) -> int:
     elif machine:
         envelope("help", command=_scope(request.parser.prog), text=request.parser.format_help())
     else:
-        writer.out(request.parser.format_help(), end="")
+        write_human(request.parser.format_help(), request.width)
     return 0
 
 

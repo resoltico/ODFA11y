@@ -37,7 +37,7 @@
 - Measure registered language membership and bounded text contrast. Supply a versioned standards coverage map and profile-specific publication review.
 - Use the qualified macOS Writer stack for PDF/UA-2 production export. The native exporter omits PDF outline bookmarks in this mode.
 - Show workflow setting sources, rule explanations and concise filtered terminal findings. Use `--details` for additional observations.
-- Keep machine audit output independent of terminal rendering. Human previews lead with proposed changes, and narrow output wraps long paths.
+- Keep machine audit output independent of terminal rendering. Human previews lead with proposed changes, and narrow output wraps long paths, help and command-specific usage.
 
 ### Fixed
 
