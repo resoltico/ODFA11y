@@ -89,12 +89,12 @@ class ReviewDecision:
     manifest_sha256: Annotated[str, Pattern(SOURCE_SHA256_PATTERN)]
     artifact_sha256: Annotated[str, Pattern(SOURCE_SHA256_PATTERN)]
     policy: Literal["production-2"]
-    reviewer: Annotated[str, Length(minimum=1, maximum=300)]
+    reviewer: Annotated[str, Length(maximum=300)]
     reviewed_at: str
     decision: Literal["approve", "reject"]
-    rationale: Annotated[str, Length(minimum=1, maximum=4096)]
+    rationale: Annotated[str, Length(maximum=4096)]
     answers: dict[str, Literal["accept", "reject"]]
-    exceptions: dict[str, Annotated[str, Length(minimum=1, maximum=4096)]]
+    exceptions: dict[str, Annotated[str, Length(maximum=4096)]]
     contract: ReviewContract
 
 
@@ -220,11 +220,18 @@ class ReviewAssessmentProblem(DetachedRecordProblem):
     """The decision binds to the evidence, but its assessment is invalid."""
 
     def __init__(
-        self, code: str, message: str, *, action: str, assessment: ReviewAssessmentIds
+        self,
+        code: str,
+        message: str,
+        *,
+        action: str,
+        assessment: ReviewAssessmentIds | None = None,
+        reviewer_declared: bool = True,
     ) -> None:
-        super().__init__(code, message, action=action, assessment=assessment)
-        self.assessment = assessment
+        self.assessment = assessment if assessment is not None else ReviewAssessmentIds()
+        super().__init__(code, message, action=action, assessment=self.assessment)
         self.action = action
+        self.reviewer_declared = reviewer_declared
 
     def as_record(self) -> ReviewAssessmentFailure:
         """Preserve exact assessment differences in the invocation failure."""
@@ -267,11 +274,11 @@ def evaluate_review(
         )
     try:
         record = decode(ReviewDecision, value, label="review", error=PackageError)
-        timestamp = datetime.fromisoformat(record.reviewed_at)
         declared = entries or ReviewEntryIds(record.answers.keys(), record.exceptions.keys())
         for text in (
             record.reviewer,
             record.rationale,
+            record.reviewed_at,
             *record.exceptions.values(),
             *declared.questions,
             *declared.advisories,
@@ -279,16 +286,8 @@ def evaluate_review(
             text.encode("utf-8")
     except (ValueError, PackageError, RecursionError) as error:
         raise DetachedRecordProblem(
-            "review-malformed", "The detached review has invalid fields or time."
+            "review-malformed", "The detached review has invalid fields."
         ) from error
-    if (
-        timestamp.utcoffset() != timedelta(0)
-        or not record.reviewer.strip()
-        or not record.rationale.strip()
-    ):
-        raise DetachedRecordProblem(
-            "review-assessor", "Declare a reviewer, UTC timestamp and nonblank rationale."
-        )
     if candidate is None:
         raise DetachedRecordProblem(
             "review-prerequisite", "A verified candidate PDF is required to bind a review."
@@ -300,8 +299,39 @@ def evaluate_review(
         raise DetachedRecordProblem(
             "review-binding", "The review does not bind to this manifest and candidate PDF."
         )
+    _assess_decision_fields(record)
     _assess_review(record, projection, declared)
     return record.decision
+
+
+def _assess_decision_fields(record: ReviewDecision) -> None:
+    if not record.reviewer.strip():
+        raise ReviewAssessmentProblem(
+            "review-reviewer-blank",
+            "The bound review has no declared reviewer.",
+            action="Enter a nonblank reviewer name in the review.",
+            reviewer_declared=False,
+        )
+    try:
+        timestamp = datetime.fromisoformat(record.reviewed_at)
+    except ValueError as error:
+        raise ReviewAssessmentProblem(
+            "review-timestamp-invalid",
+            "The bound review has a missing or invalid timestamp.",
+            action="Enter a valid UTC timestamp in the review.",
+        ) from error
+    if timestamp.utcoffset() != timedelta(0):
+        raise ReviewAssessmentProblem(
+            "review-timestamp-not-utc",
+            "The bound review timestamp must be in UTC.",
+            action="Enter the review time in UTC with Z or +00:00.",
+        )
+    if not record.rationale.strip():
+        raise ReviewAssessmentProblem(
+            "review-rationale-blank",
+            "The bound review has a blank rationale.",
+            action="Explain the review decision in the rationale.",
+        )
 
 
 def _assessment_ids(

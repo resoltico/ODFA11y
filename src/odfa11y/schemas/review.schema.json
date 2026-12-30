@@ -30,7 +30,6 @@
     "exceptions": {
       "additionalProperties": {
         "maxLength": 4096,
-        "minLength": 1,
         "type": "string"
       },
       "type": "object"
@@ -46,7 +45,6 @@
     },
     "rationale": {
       "maxLength": 4096,
-      "minLength": 1,
       "type": "string"
     },
     "reviewed_at": {
@@ -54,7 +52,6 @@
     },
     "reviewer": {
       "maxLength": 300,
-      "minLength": 1,
       "type": "string"
     },
     "schema_version": {

@@ -179,7 +179,7 @@ def test_a_matching_manifest_cannot_excuse_missing_run_artifacts(production: Pat
         ({"policy": "retired-policy"}, "review-malformed"),
         ({"answers": {}}, "review-question-unanswered"),
         ({"schema_version": 0}, "review-malformed"),
-        ({"reviewed_at": "2026-12-29"}, "review-assessor"),
+        ({"reviewer": 7}, "review-malformed"),
     ],
 )
 def test_incomplete_or_incompatible_review_refuses(
@@ -196,6 +196,111 @@ def test_incomplete_or_incompatible_review_refuses(
         "passed" if expected == "review-question-unanswered" else "failed"
     )
     assert result.disposition == "incomplete"
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "code", "action", "identity"),
+    [
+        (
+            "reviewer",
+            "",
+            "review-reviewer-blank",
+            "Enter a nonblank reviewer name in the review.",
+            "absent",
+        ),
+        (
+            "reviewer",
+            " ",
+            "review-reviewer-blank",
+            "Enter a nonblank reviewer name in the review.",
+            "absent",
+        ),
+        (
+            "rationale",
+            "",
+            "review-rationale-blank",
+            "Explain the review decision in the rationale.",
+            "declared",
+        ),
+        (
+            "rationale",
+            " ",
+            "review-rationale-blank",
+            "Explain the review decision in the rationale.",
+            "declared",
+        ),
+        (
+            "reviewed_at",
+            "not a date",
+            "review-timestamp-invalid",
+            "Enter a valid UTC timestamp in the review.",
+            "declared",
+        ),
+        (
+            "reviewed_at",
+            "2026-12-29T12:00:00",
+            "review-timestamp-not-utc",
+            "Enter the review time in UTC with Z or +00:00.",
+            "declared",
+        ),
+        (
+            "reviewed_at",
+            "2026-12-29T12:00:00+01:00",
+            "review-timestamp-not-utc",
+            "Enter the review time in UTC with Z or +00:00.",
+            "declared",
+        ),
+    ],
+)
+def test_bound_review_checks_assessor_fields_in_verify_and_finalize(
+    production: Path,
+    *,
+    field: str,
+    value: str,
+    code: str,
+    action: str,
+    identity: str,
+) -> None:
+    record = review_document(api.verify_evidence(production)) | {field: value}
+    final = production.parent / "review.json"
+    final.write_text(json.dumps(record), encoding="utf-8")
+    checked = api.verify_evidence(production, review=final)
+    assert checked.review_binding == "passed"
+    assert checked.review_assessment == "failed"
+    assert checked.reviewer_identity == identity
+    assert checked.disposition == "incomplete"
+    assert checked.outcome_kind == "errors"
+    (problem,) = checked.detached_problems
+    assert problem.code == code
+    assert checked.reason == problem.message
+    assert checked.action == action
+
+    draft = production.parent / "draft.json"
+    api.prepare_review(production, draft)
+    authored = json.loads(draft.read_bytes())
+    for key in ("reviewer", "reviewed_at", "rationale", "decision", "answers", "exceptions"):
+        authored[key] = record[key]
+    draft.write_text(json.dumps(authored), encoding="utf-8")
+    output = production.parent / "refused.json"
+    with pytest.raises(PackageError) as error:
+        api.finalize_review(production, draft, output)
+    failure = assert_record_schema(api.invocation_failure(error.value))["error"]
+    assert failure["code"] == code
+    assert failure["action"] == action
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("mismatched", ["manifest_sha256", "artifact_sha256"])
+def test_review_binding_precedes_assessor_validation(production: Path, mismatched: str) -> None:
+    review = production.parent / "review.json"
+    record = review_document(api.verify_evidence(production))
+    record.update({mismatched: "0" * 64, "reviewer": " ", "reviewed_at": "not a date"})
+    review.write_text(json.dumps(record), encoding="utf-8")
+    observed = api.verify_evidence(production, review=review)
+    assert observed.review_binding == "failed"
+    assert observed.review_assessment == "unmeasured"
+    assert observed.reviewer_identity == "absent"
+    assert [problem.code for problem in observed.detached_problems] == ["review-binding"]
 
 
 def test_resealed_valid_schema_with_contradictory_validation_refuses(production: Path) -> None:
@@ -285,6 +390,21 @@ def test_complete_noncompliance_evidence_remains_verifiable_and_blocked(noncompl
     verified = api.verify_evidence(noncompliant)
     assert verified.integrity == verified.run_format == verified.completeness == "passed"
     assert verified.disposition == "blocked"
+
+
+def test_invalid_assessor_fields_do_not_replace_an_automated_block(noncompliant: Path) -> None:
+    initial = api.verify_evidence(noncompliant)
+    review = noncompliant.parent / "review.json"
+    record = review_document(initial) | {"reviewed_at": "not a date"}
+    review.write_text(json.dumps(record), encoding="utf-8")
+    checked = api.verify_evidence(noncompliant, review=review)
+    assert checked.disposition == initial.disposition == "blocked"
+    assert checked.reason == initial.reason
+    assert checked.action == initial.action
+    assert checked.review_binding == "passed"
+    assert checked.review_assessment == "failed"
+    assert checked.reviewer_identity == "declared"
+    assert [problem.code for problem in checked.detached_problems] == ["review-timestamp-invalid"]
 
 
 @pytest.mark.parametrize(
@@ -412,6 +532,18 @@ def test_only_individually_bound_advisories_can_be_excepted(tmp_path: Path) -> N
     assert problem.assessment is not None
     assert problem.assessment.unknown_advisories == ("foreign-warning",)
     assert problem.assessment.missing_advisories == admissible
+
+    for blank in ("", " "):
+        exceptions = dict.fromkeys(admissible, "Reviewed the advisory.") | {admissible[0]: blank}
+        review.write_text(json.dumps(data | {"exceptions": exceptions}))
+        refused = api.verify_evidence(bundle, review=review)
+        assert refused.review_binding == "passed"
+        assert refused.review_assessment == "failed"
+        (problem,) = refused.detached_problems
+        assert problem.code == "review-exception-invalid"
+        assert problem.assessment is not None
+        assert problem.assessment.advisories_without_rationale == admissible[:1]
+        assert problem.assessment.missing_advisories == ()
 
     review.write_text(json.dumps(data))
     assert api.verify_evidence(bundle, review=review).disposition == "eligible"
@@ -651,6 +783,20 @@ def test_requested_review_and_attachment_are_assessed_independently(
     assert failed.review_assessment == "passed"
     assert "reviewer rejected" in failed.reason
     assert "review blocker" in (failed.action or "")
+
+    approval.write_text(json.dumps(approved | {"reviewer": " "}), encoding="utf-8")
+    failed = api.verify_evidence(
+        production, review=approval, external_validator=(declaration, report)
+    )
+    assert failed.disposition == "incomplete"
+    assert failed.review_binding == "passed"
+    assert failed.review_assessment == failed.attachment_binding == "failed"
+    assert failed.reviewer_identity == "absent"
+    assert [problem.code for problem in failed.detached_problems] == [
+        "attachment-binding",
+        "review-reviewer-blank",
+    ]
+    assert failed.reason == failed.detached_problems[1].message
 
     approval.write_text("{", encoding="utf-8")
     failed = api.verify_evidence(

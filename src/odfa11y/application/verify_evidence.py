@@ -191,7 +191,7 @@ def _review_checks(
     if reviewed is None:
         return "unmeasured", "unmeasured", "absent"
     if isinstance(reviewed, ReviewAssessmentProblem):
-        return "passed", "failed", "declared"
+        return "passed", "failed", "declared" if reviewed.reviewer_declared else "absent"
     if isinstance(reviewed, DetachedRecordProblem):
         return "failed", "unmeasured", "absent"
     return "passed", "passed", "declared"
