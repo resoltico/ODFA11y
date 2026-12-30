@@ -78,7 +78,11 @@ finalize your decision, then verify the exact bundle with that review.
 ## Inspect workflow settings
 
 Use `odfa11y config show` to see each resolved value, where it came from and whether
-it applies to the selected profile. Command-line values take precedence over supported
+it applies to the selected profile. For PDF targets, inspection distinguishes an
+inactive selection from an unqualified pairing or a pairing that still needs a
+qualified Writer installation. The workflow options in `run --help` and
+`batch run --help` describe the same profile rules. Standalone `audit` can validate
+PDF targets independently of these native-export rules. Command-line values take precedence over supported
 environment values, named TOML and defaults. The application validates every supplied
 channel, including values later overridden. Named file tool paths are relative to that
 file. Native tool overrides on the command line and in Python apply only when the chosen

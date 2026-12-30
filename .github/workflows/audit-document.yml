@@ -55,9 +55,9 @@ jobs:
             --volume "$GITHUB_WORKSPACE:/source:ro" "$AUDIT_IMAGE")
           if ! protocol="$("${container[@]}" --json --version)" ||
              ! jq -es 'length == 1 and (.[0] | .kind == "version" and
-               .schema_version == 2 and .cli_contract == "odfa11y-cli/2" and
+               .schema_version == 3 and .cli_contract == "odfa11y-cli/3" and
                .capabilities.sarif == "sarif-stdout/2")' >/dev/null <<< "$protocol"; then
-            echo "ODFA11y CLI protocol mismatch. Pin this workflow to an image that advertises odfa11y-cli/2 and sarif-stdout/2." >&2
+            echo "ODFA11y CLI protocol mismatch. Pin this workflow to an image that advertises odfa11y-cli/3 and sarif-stdout/2." >&2
             exit 4
           fi
 
@@ -74,10 +74,12 @@ jobs:
             json)
               # shellcheck disable=SC2016 # jq owns the bound variable.
               filter='length == 1 and (.[0] |
-                .schema_version == 2 and
-                ((.kind == "result" and .command == "audit" and (.payload | type == "object")) or
+                .schema_version == 3 and
+                ((.kind == "result" and .command == "audit" and (.payload | type == "object") and
+                  (.publications | type == "object")) or
                  (.kind == "invocation-error" and .command == "audit" and (.failure | type == "object")) or
-                 (.kind == "internal-failure" and .command == "audit" and $code == 3)) and
+                 (.kind == "internal-failure" and .command == "audit" and $code == 3 and
+                  (.publications | type == "object"))) and
                 .outcome_kind == (["passed", "strict-warnings", "errors", "execution-failure", "usage-error"][$code]))'
               ;;
             sarif)

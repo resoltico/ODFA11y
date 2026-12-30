@@ -5,7 +5,7 @@ Registered facts and decisions are closed vocabularies.
 
 | Interface | Schema version | Schema |
 | --- | --- | --- |
-| `cli` | 2 | [cli.schema.json](../src/odfa11y/schemas/cli.schema.json) |
+| `cli` | 3 | [cli.schema.json](../src/odfa11y/schemas/cli.schema.json) |
 | `audit` | 3 | [audit.schema.json](../src/odfa11y/schemas/audit.schema.json) |
 | `invocation-failure` | 4 | [invocation-failure.schema.json](../src/odfa11y/schemas/invocation-failure.schema.json) |
 | `plan` | 3 | [plan.schema.json](../src/odfa11y/schemas/plan.schema.json) |
@@ -14,7 +14,7 @@ Registered facts and decisions are closed vocabularies.
 | `plan-diff` | 1 | [plan-diff.schema.json](../src/odfa11y/schemas/plan-diff.schema.json) |
 | `remediation` | 4 | [remediation.schema.json](../src/odfa11y/schemas/remediation.schema.json) |
 | `export` | 3 | [export.schema.json](../src/odfa11y/schemas/export.schema.json) |
-| `comparison` | 3 | [comparison.schema.json](../src/odfa11y/schemas/comparison.schema.json) |
+| `comparison` | 4 | [comparison.schema.json](../src/odfa11y/schemas/comparison.schema.json) |
 | `run` | 2 | [run.schema.json](../src/odfa11y/schemas/run.schema.json) |
 | `run-result` | 3 | [run-result.schema.json](../src/odfa11y/schemas/run-result.schema.json) |
 | `run-output-failure` | 3 | [run-output-failure.schema.json](../src/odfa11y/schemas/run-output-failure.schema.json) |
@@ -27,7 +27,7 @@ Registered facts and decisions are closed vocabularies.
 | `bulk-plan` | 2 | [bulk-plan.schema.json](../src/odfa11y/schemas/bulk-plan.schema.json) |
 | `batch-preview` | 1 | [batch-preview.schema.json](../src/odfa11y/schemas/batch-preview.schema.json) |
 | `evidence-verification` | 6 | [evidence-verification.schema.json](../src/odfa11y/schemas/evidence-verification.schema.json) |
-| `workflow-settings` | 2 | [workflow-settings.schema.json](../src/odfa11y/schemas/workflow-settings.schema.json) |
+| `workflow-settings` | 3 | [workflow-settings.schema.json](../src/odfa11y/schemas/workflow-settings.schema.json) |
 | `doctor` | 2 | [doctor.schema.json](../src/odfa11y/schemas/doctor.schema.json) |
 | `report` | 1 | [report.schema.json](../src/odfa11y/schemas/report.schema.json) |
 | `plan-file` | 2 | [plan-file.schema.json](../src/odfa11y/schemas/plan-file.schema.json) |

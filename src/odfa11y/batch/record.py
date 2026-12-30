@@ -2,7 +2,7 @@
 """Immutable batch snapshots derive acceptance from runs and preparation failures."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 lazy from pathlib import Path
 
@@ -12,7 +12,7 @@ from odfa11y.errors import RemedyAction
 from odfa11y.evidence.failure import RecordedFailure, RecordedRemedy
 from odfa11y.publish import publish_file
 from odfa11y.run.record import RunRecord, StageResult
-from odfa11y.status import OutcomeKind, Profile, WarningPolicy, combine_statuses
+from odfa11y.status import CommitObservation, OutcomeKind, Profile, WarningPolicy, combine_statuses
 lazy from odfa11y.contracts import JsonObject
 lazy from odfa11y.progress import ProgressDeliveryFailure, Stage
 
@@ -75,6 +75,26 @@ class BatchRecord:
     failure: RecordedFailure | None = None
     summary_failure: RecordedFailure | None = None
     _progress_failures: tuple[ProgressDeliveryFailure, ...] = ()
+
+    _summary_commit: CommitObservation = field(default=CommitObservation.UNKNOWN, compare=False)
+    _initial_summary_commit: CommitObservation = field(
+        default=CommitObservation.NOT_REQUESTED, compare=False
+    )
+
+    @property
+    def publications(self) -> dict[str, CommitObservation]:
+        """Report item evidence and each summary write separately."""
+        if any(item.evidence is not None for item in self.items):
+            items = CommitObservation.COMMITTED
+        elif any(item.status == "interrupted" for item in self.items):
+            items = CommitObservation.UNKNOWN
+        else:
+            items = CommitObservation.UNPUBLISHED
+        return {
+            "batch-items": items,
+            "batch-summary": self._summary_commit,
+            "batch-initial-summary": self._initial_summary_commit,
+        }
 
     @property
     def progress_failures(self) -> tuple[ProgressDeliveryFailure, ...]:

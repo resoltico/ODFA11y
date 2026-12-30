@@ -22,7 +22,7 @@ from .text import (
     terminal_text,
 )
 from .transport import (
-    PrimaryOutput,
+    Publications,
     Response,
     envelope,
     internal_error,
@@ -219,19 +219,20 @@ def _finding_response(args, result: api.AuditResult | api.ComparisonResult) -> R
             result.outcome_kind,
             diagnostic=lambda: _findings_diagnostic(result),
             raw=artifact.payload if artifact and artifact.payload is not None else b"",
-            primary_output="unpublished",
         )
     return Response(
         result.outcome_kind,
         result.as_dict,
         lambda: _render_findings(args, result),
         lambda: _findings_diagnostic(result, details=args.details),
-        primary_output=_commit(
-            artifact.output
-            if artifact
-            else result.difference_output
+        publications=(
+            result.publications
             if isinstance(result, api.ComparisonResult)
-            else None
+            else {
+                "sarif": artifact.commit_observation
+                if artifact
+                else api.CommitObservation.NOT_REQUESTED
+            }
         ),
     )
 
@@ -298,10 +299,10 @@ def _receipt_text(receipt: api.OutputReceipt) -> str:
     return f"Wrote {receipt.media_label} to {path}."
 
 
-def _commit(receipt: api.OutputReceipt | None) -> PrimaryOutput:
-    if receipt is None:
-        return "unknown"
-    return "committed" if receipt.published else "unpublished"
+def _commit(receipt: api.OutputReceipt | None, *, requested: bool = True) -> api.CommitObservation:
+    if receipt is not None:
+        return receipt.commit_observation
+    return api.CommitObservation.UNPUBLISHED if requested else api.CommitObservation.NOT_REQUESTED
 
 
 def _file_response(receipt: api.OutputReceipt) -> Response:
@@ -310,7 +311,7 @@ def _file_response(receipt: api.OutputReceipt) -> Response:
         receipt.as_dict,
         lambda: _receipt_text(receipt),
         lambda: _diagnostic(receipt.failure) if receipt.failure else "",
-        primary_output=_commit(receipt),
+        publications={"output": _commit(receipt)},
     )
 
 
@@ -356,7 +357,7 @@ def _plan_response(
         text=lambda: _receipt_text(receipt) if receipt else "No plan written.",
         diagnostic=diagnostic,
         raw=(artifact.payload or b"") if raw and artifact else b"" if raw else None,
-        primary_output=_commit(receipt),
+        publications={"plan": _commit(receipt, requested=not raw)},
     )
 
 
@@ -393,7 +394,11 @@ def _remediation_response(result: api.RemediationResult) -> Response:
         result.outcome_kind,
         result.as_dict,
         lambda: render_remediation(result),
-        primary_output="committed" if result.published else "unpublished",
+        publications={
+            "candidate": _commit(None, requested=result.intent != "preview")
+            if not result.published
+            else api.CommitObservation.COMMITTED
+        },
     )
 
 
@@ -410,7 +415,7 @@ def _export(args) -> Response:
         result.outcome_kind,
         result.as_dict,
         lambda: _render_export(result),
-        primary_output="committed",
+        publications={"pdf": api.CommitObservation.COMMITTED},
     )
 
 
@@ -451,8 +456,11 @@ def _render_findings(args, result: api.AuditResult | api.ComparisonResult) -> st
         )
     if (artifact := result.representation) and artifact.output:
         lines.append(_receipt_text(artifact.output))
-    if isinstance(result, api.ComparisonResult) and result.difference_output:
-        lines.append(_receipt_text(result.difference_output))
+    if isinstance(result, api.ComparisonResult):
+        if result.difference_output:
+            lines.append(_receipt_text(result.difference_output))
+        elif result.difference_state is api.CommitObservation.NO_IMAGES:
+            lines.append("The comparison produced no difference images.")
     if result.outcome_kind != result.inspection_outcome:
         lines.append(f"Command exit {command_exit(result.outcome_kind)}.")
     if result.next_action:
@@ -476,10 +484,8 @@ def _config(args) -> Response:
         applicability = settings.applicability
         return "\n".join(
             f"{name} = {terminal_text(values[name])} ({origin}). "
-            + (
-                "Applies."
-                if applicability[name].active
-                else f"Inactive. {applicability[name].reason}"
+            + " ".join(
+                filter(None, (applicability[name].state.meaning, applicability[name].reason))
             )
             for name, origin in settings.origins.items()
         )
@@ -507,7 +513,7 @@ def _run(args) -> Response:
                 error.record, args.output_dir, output_failure=error.outcome
             ),
             lambda error=error: "error: " + terminal_text(str(error)),
-            primary_output="committed",
+            publications=_run_publications(args, error.outcome),
         )
     return Response(
         result.outcome_kind,
@@ -516,8 +522,22 @@ def _run(args) -> Response:
             "evidence_directory": str(args.output_dir),
         },
         lambda: render_run(result, args.output_dir),
-        primary_output="committed",
+        publications=_run_publications(args),
     )
+
+
+def _run_publications(
+    args, failure: api.RunOutputFailure | api.RunInterrupted | None = None
+) -> Publications:
+    private = api.CommitObservation.NOT_REQUESTED
+    if args.private_validator_report is not None:
+        if failure is None:
+            private = api.CommitObservation.COMMITTED
+        elif isinstance(failure, api.RunOutputFailure):
+            private = failure.requested_private_commit
+        else:
+            private = api.CommitObservation.UNKNOWN
+    return {"evidence": api.CommitObservation.COMMITTED, "private-validator-report": private}
 
 
 def _batch_preview(args) -> Response:
@@ -540,7 +560,12 @@ def _render_batch_preview(preview: api.BatchPreview) -> str:
 
 def _batch_generate_plans(args) -> Response:
     product = api.bulk_plan(args.batch_file, args.output_dir)
-    return Response(product.outcome_kind, product.as_dict, lambda: _render_bulk_plan(product))
+    return Response(
+        product.outcome_kind,
+        product.as_dict,
+        lambda: _render_bulk_plan(product),
+        publications={"plans": product.commit_observation},
+    )
 
 
 def _batch(args) -> Response:
@@ -554,7 +579,10 @@ def _batch(args) -> Response:
         native_tools=args.native_tools,
     )
     return Response(
-        result.outcome_kind, result.as_dict, lambda: render_batch(result, args.output_dir)
+        result.outcome_kind,
+        result.as_dict,
+        lambda: render_batch(result, args.output_dir),
+        publications=result.publications,
     )
 
 

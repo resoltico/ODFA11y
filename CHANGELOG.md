@@ -13,8 +13,9 @@
 - Add the version 2 batch manifest header before creating new batch journals. Resume requires the original manifest, input bytes and effective settings.
 - Start batches in a fresh output directory when their journal predates the typed sealed ledger. Resume requires the original locale and run context.
 - Accept the `env` keyword in injected `NativeTools` version probes to receive the same locale as execution.
-- Import `odfa11y.api` for typed Python operations. Select CLI JSON with a leading `--json` and read the single effective outcome in the version 2 envelope.
+- Import `odfa11y.api` for typed Python operations. Select CLI JSON with a leading `--json` and read the single effective outcome in the version 3 envelope.
 - Use `evidence verify` for recorded evidence and a fresh detached review under the current review contract. Check disposition separately from exit status.
+- Read per-output publication states in CLI version 3, including in an internal failure response. A comparison can complete without difference images.
 - Read version 6 verification results for recorded readiness, current disposition, exact review IDs and permitted recovery.
 - Request `--sarif FILE` or `--sarif -` with `--source-root ROOT`. Accept the recorded inspection exit on successful SARIF 2.1.0 invocations too.
 - Select a destination with `plan create --output` and `plan format --output`. Use `--output -` for raw TOML on human stdout.
@@ -33,12 +34,13 @@
 - Request standalone veraPDF checks for PDF/UA-2 or WTPDF accessibility and reuse with `audit --pdf-target`.
 - Copy the bundled source with `example copy` for the installed-wheel walkthrough.
 - Prepare an indented detached review, finalize an explicit approval or early rejection, and bind an external validator report without replacing production checks.
-- Find each required warning exception alongside the questions in the offline checklist. The recorded report links each exception to its exact finding.
+- Review each required warning exception alongside its exact finding. Blocked offline checklists show these observations for reference.
 - Resume interrupted batches without repeating a matching sealed item, including one awaiting promotion. Optional invocation budgets limit elapsed work and staged evidence bytes.
 - Review generic Writer graphic alternatives and link labels with nearby prose. Read and print all grouped wording and contrast observations in the offline review sheet.
 - Measure registered language membership and bounded text contrast. Supply a versioned standards coverage map and profile-specific publication review.
 - Use the qualified macOS Writer stack for PDF/UA-2 production export. The native exporter omits PDF outline bookmarks in this mode.
-- Show workflow setting sources, rule explanations and concise filtered terminal findings. Use `--details` for additional observations.
+- Inspect workflow setting origins, profile-specific PDF target qualification, rule explanations and filtered terminal findings. Use `--details` for additional observations.
+- Read each offline stage's completion, gate and recorded detail under its own heading.
 - Keep machine audit output independent of terminal rendering. Human previews lead with proposed changes, and narrow output wraps long paths, help and command-specific usage.
 
 ### Fixed

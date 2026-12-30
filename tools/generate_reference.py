@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import cast
 
+from odfa11y.application.settings import SettingReason, SettingState
 from odfa11y.application.verify_evidence import DistributionReason
 from odfa11y.cli.exit_codes import command_exit
 from odfa11y.cli.parser import CLI_CONTRACT, TerminalParser, build_parser, command_scopes
@@ -20,6 +21,7 @@ from odfa11y.families.probes import CapabilityStatus, ProbeId
 from odfa11y.families.text.tables.classification import TableKind
 from odfa11y.glossary import TERMS
 from odfa11y.odf import Family, Layout, Part, Use
+from odfa11y.pdf.validation import PdfTarget
 from odfa11y.plans.codec import decision_reference
 from odfa11y.progress import Stage, Step, StepState
 from odfa11y.remediate.catalogue import registered_kinds
@@ -35,6 +37,7 @@ from odfa11y.run.review_plan import ReadinessReason
 from odfa11y.schemas import generated_schemas, registered_contracts
 from odfa11y.status import (
     OUTCOME_PRECEDENCE,
+    CommitObservation,
     OutcomeKind,
     SkipReason,
     StageCompletion,
@@ -48,6 +51,9 @@ FORMATS = {contract.name: contract.record for contract in registered_contracts()
 
 USER_ENUMS = (
     OutcomeKind,
+    CommitObservation,
+    SettingState,
+    SettingReason,
     AssuranceProfile,
     Stage,
     Step,
@@ -131,6 +137,28 @@ def _cli_schema(records: dict[str, JsonObject]) -> JsonObject:
     capabilities: JsonObject = {name: {"const": marker} for name, marker in CAPABILITIES.items()}
     outcome: JsonObject = {"enum": [kind.value for kind in OutcomeKind]}
     schema_version: JsonObject = {"const": SCHEMA_VERSION}
+    publications: JsonObject = {
+        "type": "object",
+        "propertyNames": {"pattern": "^[a-z]+(?:-[a-z]+)*$"},
+        "additionalProperties": {"enum": [state.value for state in CommitObservation]},
+    }
+    constraint: JsonObject = {
+        "$ref": (
+            "urn:odfa11y:schema:workflow-settings#/properties/applicability/additionalProperties"
+        ),
+    }
+    target_constraints = closed(**{target.value: constraint for target in PdfTarget})
+    argument_fields = closed(
+        id=primitive,
+        flags=strings,
+        arity={"type": ["integer", "string"]},
+        required={"type": "boolean"},
+        choices=strings,
+        default={"type": ["number", "string", "boolean", "null"]},
+    )
+    cast("JsonObject", argument_fields["properties"])["profile_constraints"] = closed(**{
+        profile.value: target_constraints for profile in AssuranceProfile
+    })
     results: list[JsonValue] = []
     definitions: JsonObject = {}
     for parser in command_scopes():
@@ -150,6 +178,7 @@ def _cli_schema(records: dict[str, JsonObject]) -> JsonObject:
                 command={"const": parser.scope},
                 outcome_kind=outcome,
                 payload={"$ref": reference},
+                publications=publications,
             )
         )
     return {
@@ -170,7 +199,8 @@ def _cli_schema(records: dict[str, JsonObject]) -> JsonObject:
                 kind={"const": "internal-failure"},
                 command=optional,
                 outcome_kind={"const": OutcomeKind.EXECUTION_FAILURE.value},
-                primary_output={"enum": ["committed", "unpublished", "unknown"]},
+                publications=publications,
+                next_action={"enum": ["verify-output", None]},
             ),
             closed(
                 schema_version=schema_version,
@@ -180,17 +210,7 @@ def _cli_schema(records: dict[str, JsonObject]) -> JsonObject:
                 descriptor=closed(
                     path=strings,
                     commands=strings,
-                    arguments={
-                        "type": "array",
-                        "items": closed(
-                            id=primitive,
-                            flags=strings,
-                            arity={"type": ["integer", "string"]},
-                            required={"type": "boolean"},
-                            choices=strings,
-                            default={"type": ["number", "string", "boolean", "null"]},
-                        ),
-                    },
+                    arguments={"type": "array", "items": argument_fields},
                     outputs={
                         "type": "array",
                         "items": {
@@ -255,8 +275,8 @@ def _argument_reference(parser: TerminalParser) -> list[str]:
         values = []
         if argument["default"] is not None:
             values.append(str(argument["default"]))
-        if action.choices is not None:
-            values.append("choices: " + ", ".join(str(value) for value in action.choices))
+        if argument["choices"]:
+            values.append("choices: " + ", ".join(argument["choices"]))
         help_text = (action.help or "").replace("|", "\\|").replace("\n", " ")
         lines.append(
             f"| `{name}` | {arity} | {'yes' if argument['required'] else 'no'} | "
@@ -371,6 +391,9 @@ def cli_reference() -> str:
         "output modes and the payload schema reference.",
         "Only the first token may select `--json`. Use `--` before literal option-like paths.",
         "Machine stdout is one UTF-8 envelope. A closed or failed stream can prevent delivery.",
+        "Result and internal-failure frames report publication separately for each output role.",
+        "Commit records visibility. Check the output receipt for durability details.",
+        "Verify any committed or unknown output before retrying an internal failure.",
         "Human audit and compare `--width` applies to results, usage and help once parsed.",
         "Overlong paths wrap for display. Machine payloads retain the original path.",
         "Values: 0 means a flag, 1 one value, + one or more, ? optional, * zero or more.",

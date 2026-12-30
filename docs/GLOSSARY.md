@@ -33,6 +33,34 @@
 | `execution-failure` | A tool or operating-system failure prevented completion. |
 | `usage-error` | The options, plan or output destination prevent the requested invocation. |
 
+## CommitObservation
+
+| Value | Meaning |
+| --- | --- |
+| `committed` | The output was committed. |
+| `unpublished` | The operation left the requested output unpublished. |
+| `unknown` | The operation could not establish publication. |
+| `not-requested` | The operation had no request for this output. |
+| `no-images` | The comparison produced no difference images. |
+
+## SettingState
+
+| Value | Meaning |
+| --- | --- |
+| `active` | Applies. |
+| `inactive` | Inactive. |
+| `unqualified` | Unqualified. |
+| `qualification-required` | Qualification required. |
+
+## SettingReason
+
+| Value | Meaning |
+| --- | --- |
+| `inactive-for-profile` | The setting does not apply to the selected profile. |
+| `native-pdf-target-requires-production` | Native PDF/UA-2 requires the production profile. |
+| `pdf-target-audit-only` | Audit an existing PDF for this target. |
+| `native-pdf-target-requires-qualified-stack` | Native PDF/UA-2 requires the qualified macOS Writer stack and production validation. |
+
 ## Profile
 
 | Value | Meaning |

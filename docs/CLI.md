@@ -6,6 +6,9 @@ Use `odfa11y --json COMMAND --help` for the command descriptor.
 The descriptor gives operand and flag IDs, arity, requiredness, choices, output modes and the payload schema reference.
 Only the first token may select `--json`. Use `--` before literal option-like paths.
 Machine stdout is one UTF-8 envelope. A closed or failed stream can prevent delivery.
+Result and internal-failure frames report publication separately for each output role.
+Commit records visibility. Check the output receipt for durability details.
+Verify any committed or unknown output before retrying an internal failure.
 Human audit and compare `--width` applies to results, usage and help once parsed.
 Overlong paths wrap for display. Machine payloads retain the original path.
 Values: 0 means a flag, 1 one value, + one or more, ? optional, * zero or more.
@@ -205,7 +208,7 @@ Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-run`.
 | `--output-dir` | 1 | yes |  | Evidence output directory. |
 | `--config` | 1 | no |  | Read a named workflow TOML file. |
 | `--profile` | 1 | no | pdf; choices: source, pdf, production | Assurance profile. Default: pdf. source: Inspect and remediate the OpenDocument source without native export. pdf: Inspect source, native PDF export and fidelity without requiring veraPDF. production: Include independent PDF validation for publication evidence. |
-| `--pdf-target` | 1 | no | ua1; choices: ua1, ua2, wt1a, wt1r | Native PDF target. Default: ua1. ua1: Validate against PDF/UA-1 (ISO 14289-1). ua2: Validate against PDF/UA-2 (ISO 14289-2). wt1a: Validate against WTPDF 1.0 at the accessibility level. wt1r: Validate against WTPDF 1.0 at the reuse level. |
+| `--pdf-target` | 1 | no | ua1; choices: ua1, ua2 | Native PDF target. Default: ua1. source: no native target. pdf: ua1. production: ua1, ua2 (qualification required). |
 | `--warning-policy` | 1 | no | review; choices: review, strict | Treatment of candidate warning findings. Default: review. review: Keep warnings as advisory observations for human review. strict: Reject warning findings as well as errors. |
 | `--timeout` | 1 | no | 120 | Timeout per native call. Default: 120. |
 | `--soffice` | 1 | no |  | LibreOffice executable. |
@@ -238,7 +241,7 @@ Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-batch-run`.
 | `--output-dir` | 1 | yes |  | Evidence output directory. |
 | `--config` | 1 | no |  | Read a named workflow TOML file. |
 | `--profile` | 1 | no | pdf; choices: source, pdf, production | Assurance profile. Default: pdf. source: Inspect and remediate the OpenDocument source without native export. pdf: Inspect source, native PDF export and fidelity without requiring veraPDF. production: Include independent PDF validation for publication evidence. |
-| `--pdf-target` | 1 | no | ua1; choices: ua1, ua2, wt1a, wt1r | Native PDF target. Default: ua1. ua1: Validate against PDF/UA-1 (ISO 14289-1). ua2: Validate against PDF/UA-2 (ISO 14289-2). wt1a: Validate against WTPDF 1.0 at the accessibility level. wt1r: Validate against WTPDF 1.0 at the reuse level. |
+| `--pdf-target` | 1 | no | ua1; choices: ua1, ua2 | Native PDF target. Default: ua1. source: no native target. pdf: ua1. production: ua1, ua2 (qualification required). |
 | `--warning-policy` | 1 | no | review; choices: review, strict | Treatment of candidate warning findings. Default: review. review: Keep warnings as advisory observations for human review. strict: Reject warning findings as well as errors. |
 | `--timeout` | 1 | no | 120 | Timeout per native call. Default: 120. |
 | `--soffice` | 1 | no |  | LibreOffice executable. |
@@ -396,7 +399,7 @@ Machine result schema: `urn:odfa11y:schema:cli#/$defs/result-config-show`.
 | `--version` | 0 | no |  | Show version and CLI contract. |
 | `--config` | 1 | no |  | Read a named workflow TOML file. |
 | `--profile` | 1 | no | pdf; choices: source, pdf, production | Assurance profile. Default: pdf. source: Inspect and remediate the OpenDocument source without native export. pdf: Inspect source, native PDF export and fidelity without requiring veraPDF. production: Include independent PDF validation for publication evidence. |
-| `--pdf-target` | 1 | no | ua1; choices: ua1, ua2, wt1a, wt1r | Native PDF target. Default: ua1. ua1: Validate against PDF/UA-1 (ISO 14289-1). ua2: Validate against PDF/UA-2 (ISO 14289-2). wt1a: Validate against WTPDF 1.0 at the accessibility level. wt1r: Validate against WTPDF 1.0 at the reuse level. |
+| `--pdf-target` | 1 | no | ua1; choices: ua1, ua2 | Native PDF target. Default: ua1. source: no native target. pdf: ua1. production: ua1, ua2 (qualification required). |
 | `--warning-policy` | 1 | no | review; choices: review, strict | Treatment of candidate warning findings. Default: review. review: Keep warnings as advisory observations for human review. strict: Reject warning findings as well as errors. |
 | `--timeout` | 1 | no | 120 | Timeout per native call. Default: 120. |
 | `--soffice` | 1 | no |  | LibreOffice executable. |

@@ -25,6 +25,13 @@ refuses ignored raster parameters. Booleans, NaN and infinities are invalid answ
 
 ## Interpret differences
 
+The machine result reports the publication of a requested difference directory
+separately from named SARIF output. A completed comparison with no difference
+images leaves the directory unwritten and reports that observation explicitly.
+Check both publication states before retrying a comparison that requested
+both outputs.
+
+
 `FIDELITY001` reports page-count changes, `FIDELITY002` geometry changes and `FIDELITY003`
 text changes. Missing URI targets are `FIDELITY004`; added targets are informational
 `FIDELITY006`. URI actions compare as a multiset with standard reference resolution under

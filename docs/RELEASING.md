@@ -203,7 +203,7 @@ positive packaging revision for each image and reference the published digest wh
 consuming it. The [reusable audit workflow](../.github/workflows/audit-document.yml)
 requires callers to pin both the workflow commit and the matching image digest. It
 probes the image under the same confinement before retaining any report. Images
-without the expected `odfa11y-cli/2` contract and `sarif-stdout/2` capability are refused. The workflow retains
+without the expected `odfa11y-cli/3` contract and `sarif-stdout/2` capability are refused. The workflow retains
 validated SARIF by default and propagates the audit exit, including ordinary findings.
 It uploads no empty or malformed transport output. Pass `format: json` to retain
 full audit details, including potentially private source content. Apply the repository's artifact access policy before selecting JSON. Callers

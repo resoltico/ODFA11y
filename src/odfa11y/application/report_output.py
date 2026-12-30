@@ -11,7 +11,7 @@ from odfa11y.report.command import local_failure
 from odfa11y.report.json import render_json
 from odfa11y.report.model import Report
 from odfa11y.report.sarif import SarifSources, sarif_diagnostic, sarif_log
-from odfa11y.status import OutcomeKind, combine_statuses
+from odfa11y.status import CommitObservation, OutcomeKind, combine_statuses
 
 SARIF_MEDIA_TYPE = "application/sarif+json"
 TOML_MEDIA_TYPE = "application/toml"
@@ -25,6 +25,16 @@ class ArtifactRepresentation:
     failure: Failure | None = None
     output: OutputReceipt | None = None
     _payload: bytes | None = None
+    _named_preparation_failed: bool = False
+
+    @property
+    def commit_observation(self) -> CommitObservation:
+        """Distinguish named delivery from an in-memory representation."""
+        if self.output is not None:
+            return self.output.commit_observation
+        if self._named_preparation_failed:
+            return CommitObservation.UNPUBLISHED
+        return CommitObservation.NOT_REQUESTED
 
     @property
     def payload(self) -> bytes | None:
@@ -157,7 +167,11 @@ def _diagnostic_sarif(
         payload = _encode_sarif(fallback)
     except OdfA11yError, OSError, UnicodeError:
         failure = IoFailure("A diagnostic-only SARIF representation could not be prepared.")
-        return ArtifactRepresentation(SARIF_MEDIA_TYPE, failure.as_record())
+        return ArtifactRepresentation(
+            SARIF_MEDIA_TYPE,
+            failure.as_record(),
+            _named_preparation_failed=request.output is not None,
+        )
     return deliver_artifact(
         payload,
         SARIF_MEDIA_TYPE,

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Closed workflow configuration with explicit precedence and provenance."""
 
+import platform
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -14,13 +15,153 @@ from odfa11y.application.tools import Tools
 from odfa11y.budget import MAX_EVIDENCE_BYTES, evidence_byte_limit
 from odfa11y.capture import capture_source
 from odfa11y.contracts import JsonObject, JsonProperty, record_dict
-from odfa11y.errors import InvalidOption, PackageError
+from odfa11y.errors import Failure, InvalidOption, PackageError
+from odfa11y.odf import Family
 from odfa11y.pdf.validation import PdfTarget
 from odfa11y.status import Profile, WarningPolicy
 from odfa11y.tool_timeout import Timeout
 
 MAX_CONFIG_BYTES = 64 * 1024
 type Origin = Literal["default", "config", "environment", "command-line", "python"]
+
+
+class SettingState(StrEnum):
+    """Whether an effective value applies and can be used as selected."""
+
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    UNQUALIFIED = "unqualified"
+    QUALIFICATION_REQUIRED = "qualification-required"
+
+    @property
+    def meaning(self) -> str:
+        """Name the state without interpreting its machine spelling."""
+        return {
+            self.ACTIVE: "Applies.",
+            self.INACTIVE: "Inactive.",
+            self.UNQUALIFIED: "Unqualified.",
+            self.QUALIFICATION_REQUIRED: "Qualification required.",
+        }[self]
+
+
+class SettingReason(StrEnum):
+    """Stable reason identities for settings inspection and execution."""
+
+    PROFILE_INACTIVE = "inactive-for-profile"
+    TARGET_REQUIRES_PRODUCTION = "native-pdf-target-requires-production"
+    TARGET_AUDIT_ONLY = "pdf-target-audit-only"
+    TARGET_STACK_REQUIRED = "native-pdf-target-requires-qualified-stack"
+
+    @property
+    def meaning(self) -> str:
+        """Explain the stable reason independently of its machine identifier."""
+        return {
+            self.PROFILE_INACTIVE: "The setting does not apply to the selected profile.",
+            self.TARGET_REQUIRES_PRODUCTION: "Native PDF/UA-2 requires the production profile.",
+            self.TARGET_AUDIT_ONLY: "Audit an existing PDF for this target.",
+            self.TARGET_STACK_REQUIRED: (
+                "Native PDF/UA-2 requires the qualified macOS Writer stack "
+                "and production validation."
+            ),
+        }[self]
+
+
+@dataclass(frozen=True, slots=True)
+class SettingApplicability:
+    """Profile qualification of a resolved value before a document or tool is inspected."""
+
+    state: SettingState
+    reason_code: SettingReason | None = None
+    reason: str | None = None
+
+    @JsonProperty
+    def active(self) -> bool:
+        """Report whether this setting participates in the selected profile."""
+        return self.state is not SettingState.INACTIVE
+
+    def as_dict(self) -> JsonObject:
+        """Serialize the setting state and its reason."""
+        return record_dict(self)
+
+
+class WorkflowSettingRefusal(InvalidOption):
+    """An effective setting is inactive or cannot be used for native workflow."""
+
+    def __init__(self, assessment: SettingApplicability) -> None:
+        """Retain the assessment that refused the execution request."""
+        self.assessment = assessment
+        super().__init__(assessment.reason or "The selected workflow setting cannot be used.")
+
+    def as_record(self) -> Failure:
+        """Use the same reason identity as effective settings inspection."""
+        reason = self.assessment.reason_code
+        return replace(super().as_record(), code=reason.value if reason else self.code)
+
+
+@dataclass(frozen=True, slots=True)
+class _NativeStack:
+    system: str
+    machine: str
+    family: Family
+    office_version: str
+
+
+@dataclass(frozen=True, slots=True)
+class _NativeTarget:
+    minimum_profile: Profile
+    stack: _NativeStack | None = None
+
+
+_NATIVE_TARGETS = {
+    PdfTarget.UA1: _NativeTarget(Profile.PDF),
+    PdfTarget.UA2: _NativeTarget(
+        Profile.PRODUCTION, _NativeStack("Darwin", "arm64", Family.TEXT, "26.8.4.1")
+    ),
+}
+_STACK_ASSESSMENT = SettingApplicability(
+    SettingState.QUALIFICATION_REQUIRED,
+    SettingReason.TARGET_STACK_REQUIRED,
+    SettingReason.TARGET_STACK_REQUIRED.meaning,
+)
+
+
+def _inactive(key: str, profile: Profile, minimum: Profile) -> SettingApplicability:
+    return SettingApplicability(
+        SettingState.INACTIVE,
+        SettingReason.PROFILE_INACTIVE,
+        f"Workflow {key} is inactive for the {profile.value} profile. "
+        f"This setting applies from the {minimum.value} profile.",
+    )
+
+
+def _native_target_applicability(profile: Profile, target: PdfTarget) -> SettingApplicability:
+    if profile is Profile.SOURCE:
+        return _inactive("pdf_target", profile, Profile.PDF)
+    policy = _NATIVE_TARGETS.get(target)
+    if policy is None:
+        return SettingApplicability(
+            SettingState.UNQUALIFIED,
+            SettingReason.TARGET_AUDIT_ONLY,
+            f"Native export is unqualified for {target.value}. "
+            + SettingReason.TARGET_AUDIT_ONLY.meaning,
+        )
+    if profile < policy.minimum_profile:
+        return SettingApplicability(
+            SettingState.UNQUALIFIED,
+            SettingReason.TARGET_REQUIRES_PRODUCTION,
+            SettingReason.TARGET_REQUIRES_PRODUCTION.meaning,
+        )
+    return (
+        _STACK_ASSESSMENT if policy.stack is not None else SettingApplicability(SettingState.ACTIVE)
+    )
+
+
+_NATIVE_TARGET_CONSTRAINTS = MappingProxyType({
+    profile: MappingProxyType({
+        target: _native_target_applicability(profile, target) for target in PdfTarget
+    })
+    for profile in Profile
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,11 +175,29 @@ class WorkflowOption:
     choices: tuple[str, ...] = ()
     minimum_profile: Profile | None = None
     environment: bool = True
+    profile_constraints: Mapping[Profile, Mapping[PdfTarget, SettingApplicability]] | None = None
 
     @property
     def flag(self) -> str:
         """Return the conventional command-line spelling."""
         return "--" + self.id.replace("_", "-")
+
+    @property
+    def profile_help(self) -> str:
+        """Summarize qualified profile choices from their binding policy."""
+        if self.profile_constraints is None:
+            return ""
+        lines = []
+        for profile, targets in self.profile_constraints.items():
+            qualified = []
+            for target, assessment in targets.items():
+                if assessment.state is SettingState.ACTIVE:
+                    qualified.append(target.value)
+                elif assessment.state is SettingState.QUALIFICATION_REQUIRED:
+                    qualified.append(f"{target.value} (qualification required)")
+            choices = ", ".join(qualified) if qualified else "no native target"
+            lines.append(f"{profile.value}: {choices}.")
+        return " ".join(lines)
 
 
 WORKFLOW_OPTIONS = (
@@ -47,8 +206,8 @@ WORKFLOW_OPTIONS = (
         "pdf_target",
         "Native PDF target.",
         PdfTarget.UA1,
-        choices=tuple(PdfTarget),
-        minimum_profile=Profile.PDF,
+        choices=tuple(_NATIVE_TARGETS),
+        profile_constraints=_NATIVE_TARGET_CONSTRAINTS,
     ),
     WorkflowOption(
         "warning_policy",
@@ -92,14 +251,6 @@ _ENV_SETTINGS = {option.id for option in WORKFLOW_OPTIONS if option.environment}
 
 
 @dataclass(frozen=True, slots=True)
-class SettingApplicability:
-    """Whether a resolved setting is used in the selected workflow profile."""
-
-    active: bool
-    reason: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class WorkflowSettings:
     """Effective workflow values and the input precedence that selected them."""
 
@@ -112,7 +263,7 @@ class WorkflowSettings:
     wall_time: float | None
     evidence_bytes: int | None
     origins: Mapping[str, Origin]
-    schema_version: Literal[2] = field(default=2, init=False)
+    schema_version: Literal[3] = field(default=3, init=False)
 
     def __post_init__(self) -> None:
         """Keep manually constructed settings subject to the same execution contract."""
@@ -144,7 +295,10 @@ class WorkflowSettings:
     @JsonProperty
     def applicability(self) -> dict[str, SettingApplicability]:
         """Qualify each inherited value independently of where it came from."""
-        return {option.id: _applicability(option, self.profile) for option in WORKFLOW_OPTIONS}
+        return {
+            option.id: _applicability(option, self.profile, self.pdf_target)
+            for option in WORKFLOW_OPTIONS
+        }
 
     @property
     def execution_pdf_target(self) -> PdfTarget:
@@ -205,11 +359,37 @@ def workflow_settings(
     return replace(settings, origins=origins)
 
 
-def _applicability(option: WorkflowOption, profile: Profile) -> SettingApplicability:
+def _applicability(
+    option: WorkflowOption, profile: Profile, target: PdfTarget
+) -> SettingApplicability:
+    if option.profile_constraints is not None:
+        return option.profile_constraints[profile][target]
     if option.minimum_profile is not None and profile < option.minimum_profile:
-        label = option.minimum_profile.value
-        return SettingApplicability(False, f"This setting applies from the {label} profile.")
-    return SettingApplicability(True)
+        return _inactive(option.id, profile, option.minimum_profile)
+    return SettingApplicability(SettingState.ACTIVE)
+
+
+def require_native_family(target: PdfTarget, family: Family) -> None:
+    """Reject an unqualified document family before native tool discovery."""
+    stack = _NATIVE_TARGETS[target].stack
+    if stack is not None and family is not stack.family:
+        raise WorkflowSettingRefusal(_STACK_ASSESSMENT)
+
+
+def require_native_office_version(target: PdfTarget, version: str | None) -> None:
+    """Match the resolved LibreOffice identity against the qualified stack."""
+    stack = _NATIVE_TARGETS[target].stack
+    if stack is not None and version != stack.office_version:
+        raise WorkflowSettingRefusal(_STACK_ASSESSMENT)
+
+
+def _require_native_host(target: PdfTarget) -> None:
+    stack = _NATIVE_TARGETS[target].stack
+    if stack is not None and (platform.system(), platform.machine()) != (
+        stack.system,
+        stack.machine,
+    ):
+        raise WorkflowSettingRefusal(_STACK_ASSESSMENT)
 
 
 def execution_settings(
@@ -240,22 +420,14 @@ def execution_settings(
         message = "Select resolved workflow settings or explicit overrides for this request."
         raise InvalidOption(message)
     selected = settings if settings is not None else workflow_settings(overrides=overrides)
-    for option in WORKFLOW_OPTIONS:
-        applicability = _applicability(option, selected.profile)
-        if not applicability.active and selected.origins[option.id] in {"command-line", "python"}:
-            message = f"Workflow {option.id} is inactive for the {selected.profile.value} profile."
-            raise InvalidOption(message)
-    if selected.profile >= Profile.PDF and selected.pdf_target not in {
-        PdfTarget.UA1,
-        PdfTarget.UA2,
-    }:
-        message = (
-            f"Native export is unqualified for {selected.pdf_target.value}. Audit an existing PDF."
-        )
-        raise InvalidOption(message)
-    if selected.profile is Profile.PDF and selected.pdf_target is PdfTarget.UA2:
-        message = "Native PDF/UA-2 requires the production profile."
-        raise InvalidOption(message)
+    for name, applicability in selected.applicability.items():
+        explicit_inactive = not applicability.active and selected.origins[name] in {
+            "command-line",
+            "python",
+        }
+        if explicit_inactive or applicability.state is SettingState.UNQUALIFIED:
+            raise WorkflowSettingRefusal(applicability)
+    _require_native_host(selected.execution_pdf_target)
     return selected
 
 

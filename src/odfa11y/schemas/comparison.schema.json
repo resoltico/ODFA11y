@@ -159,6 +159,15 @@
         }
       ]
     },
+    "difference_state": {
+      "enum": [
+        "committed",
+        "unpublished",
+        "unknown",
+        "not-requested",
+        "no-images"
+      ]
+    },
     "failure": {
       "anyOf": [
         {
@@ -16157,7 +16166,7 @@
     },
     "schema_version": {
       "enum": [
-        3
+        4
       ]
     },
     "secondary_failure": {
@@ -16277,6 +16286,7 @@
     "representation",
     "difference_output",
     "secondary_failure",
+    "difference_state",
     "failure",
     "inspection_outcome",
     "outcome_kind",

@@ -19,7 +19,7 @@ from odfa11y.publish import (
     require_file_destination,
 )
 from odfa11y.report.command import local_failure
-from odfa11y.status import OutcomeKind
+from odfa11y.status import CommitObservation, OutcomeKind
 
 
 def translate_io[**P, R](operation: Callable[P, R]) -> Callable[P, R]:
@@ -96,6 +96,11 @@ class OutputReceipt:
     def published(self) -> bool:
         """Whether the destination became visible before the operation returned."""
         return self.state in {"published", "durability-unconfirmed", "committed-secondary-failure"}
+
+    @property
+    def commit_observation(self) -> CommitObservation:
+        """Project the visibility fact independently of durability."""
+        return CommitObservation.COMMITTED if self.published else CommitObservation.UNPUBLISHED
 
     def as_dict(self) -> JsonObject:
         """Serialize the named output and its commit facts."""

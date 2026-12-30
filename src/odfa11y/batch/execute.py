@@ -36,9 +36,13 @@ from odfa11y.evidence.manifest import read_evidence_json
 from odfa11y.evidence.redact import Redactor
 from odfa11y.plans import MAX_PLAN_BYTES
 from odfa11y.progress import ProgressObserver, Step, StepState, step
-from odfa11y.publish import publish_directory
+from odfa11y.publish import (
+    CommittedOutputFailure,
+    PublicationInterruption,
+    publish_directory,
+)
 from odfa11y.run.record import RunRecord
-from odfa11y.status import OutcomeKind, Profile, WarningPolicy
+from odfa11y.status import CommitObservation, OutcomeKind, Profile, WarningPolicy
 
 MAX_CAPTURE_BYTES = 1024 * 1024 * 1024
 JOURNAL_CONTRACT = "schema-diagnostics-journal"
@@ -208,8 +212,13 @@ def _execute_items(
             replace(record, items=tuple(BatchItemResult(item.item.id) for item in prepared)),
             run.output,
         )
+        record = replace(record, _initial_summary_commit=initial._summary_commit)
         if initial.summary_failure is not None:
-            return initial
+            return replace(
+                initial,
+                _initial_summary_commit=initial._summary_commit,
+                _summary_commit=CommitObservation.NOT_REQUESTED,
+            )
     notify = run.observer
     try:
         for item in prepared:
@@ -243,9 +252,25 @@ def _execute_items(
 def _publish_summary(record: BatchRecord, output: Path) -> BatchRecord:
     try:
         record.publish(output)
-    except (KeyboardInterrupt, OSError, OdfA11yError) as error:
-        return replace(record, summary_failure=_stop_failure(error, output))
-    return record
+    except (CommittedOutputFailure, PublicationInterruption) as error:
+        return replace(
+            record,
+            summary_failure=_stop_failure(error, output),
+            _summary_commit=CommitObservation.COMMITTED,
+        )
+    except KeyboardInterrupt as error:
+        return replace(
+            record,
+            summary_failure=_stop_failure(error, output),
+            _summary_commit=CommitObservation.UNKNOWN,
+        )
+    except (OSError, OdfA11yError) as error:
+        return replace(
+            record,
+            summary_failure=_stop_failure(error, output),
+            _summary_commit=CommitObservation.UNPUBLISHED,
+        )
+    return replace(record, _summary_commit=CommitObservation.COMMITTED)
 
 
 def _stop_failure(
