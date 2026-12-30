@@ -35,6 +35,7 @@ class _Delivery:
     interrupted_progress: TextIO | None = None
     progress_scope: ExitStack = field(default_factory=ExitStack)
     progress_started: bool = False
+    posix_writer: posix_output.OutputWriter | None = None
 
     def check_output(self) -> None:
         if self.output_deadline is None:
@@ -134,7 +135,12 @@ def delivery(*, process_owned: bool, cancel: api.CancelRequest | None = None) ->
         with current.progress_scope:
             yield
     finally:
-        _delivery.reset(token)
+        try:
+            if current.posix_writer is not None:
+                with suppress(OSError):
+                    current.posix_writer.close()
+        finally:
+            _delivery.reset(token)
 
 
 def stopped_operation() -> bool:
@@ -181,7 +187,9 @@ def _raw_write(
             return windows_output.write_pipe(descriptor, data, check)
     elif pipe or stat.S_ISSOCK(mode) or raw.isatty():
         if os.get_blocking(descriptor):
-            return posix_output.write_blocking(descriptor, data, check)
+            if state.posix_writer is None:
+                state.posix_writer = posix_output.OutputWriter()
+            return state.posix_writer.write(descriptor, data, check)
         return _polling_write(descriptor, write, data, check)
     check()
     return write(data)

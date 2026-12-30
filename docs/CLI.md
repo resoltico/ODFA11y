@@ -21,7 +21,8 @@ The console owns terminal encoding for progress and diagnostics. Embedded caller
 Standalone entry points latch Ctrl+C and SIGTERM for cooperative cancellation. On Windows they also accept Ctrl+Break from the console.
 Cancellation is observed at safe work, native wait and delivery boundaries. A single library or filesystem call and caller-owned callbacks can take longer.
 After confirmed response delivery, a later cooperative stop preserves the exit status.
-On POSIX, a dedicated byte copier isolates blocking terminal, pipe and socket writes. It leaves the inherited descriptor mode and timers alone.
+On POSIX, an invocation-owned worker isolates blocking terminal, pipe and socket writes. It leaves inherited descriptor modes and timers alone and stops when the CLI disappears.
+A write already in progress can race with forced termination. Bytes the kernel already accepted can still be read.
 Windows checks for cancellation before and after a synchronous console write.
 Embedded CLI calls use the host's signal handlers.
 Help and refusal text can fall back to plain text if layout fails.
