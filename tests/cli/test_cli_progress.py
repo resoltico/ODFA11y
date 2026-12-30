@@ -334,6 +334,116 @@ def test_embedded_progress_uses_caller_text_writes_and_newlines(
     assert "(exit 0)" in capsys.readouterr().out
 
 
+class ProcessTerminalBuffer(io.RawIOBase):
+    def __init__(self) -> None:
+        super().__init__()
+        self.observed = bytearray()
+
+    def writable(self) -> bool:
+        return True
+
+    def isatty(self) -> bool:
+        return True
+
+    def write(self, data) -> int:
+        self.observed.extend(data)
+        return len(data)
+
+
+@pytest.mark.parametrize("mode", ["machine", "raw", "help", "quiet"])
+def test_console_commands_without_progress_do_not_reconfigure_terminal(
+    tmp_path, capsys, monkeypatch, mode
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    output = tmp_path / "copy.fodt"
+    arguments = {
+        "machine": ["--json", "example", "copy", str(output)],
+        "raw": ["audit", str(source), "--sarif", "-", "--source-root", str(tmp_path)],
+        "help": ["audit", "--help"],
+        "quiet": ["audit", str(source), "--quiet"],
+    }[mode]
+
+    def unexpected_reconfigure(**_kwargs):
+        pytest.fail("A no-progress command must never reconfigure stderr.")
+
+    raw = ProcessTerminalBuffer()
+    with (
+        io.TextIOWrapper(io.BufferedWriter(raw), encoding="utf-8") as terminal,
+        monkeypatch.context() as environment,
+    ):
+        environment.setattr(sys, "stderr", terminal)
+        environment.setattr(sys, "__stderr__", terminal)
+        environment.setattr(sys, "argv", ["odfa11y", *arguments])
+        environment.setattr(terminal, "reconfigure", unexpected_reconfigure)
+        assert console_main() == 0
+    assert not raw.observed
+    assert capsys.readouterr().out
+
+
+def test_failed_progress_configuration_keeps_stderr_usable(tmp_path, capsys, monkeypatch) -> None:
+    source = tmp_path / "not-a-document.txt"
+    source.write_text("An ordinary non-document fixture.", encoding="utf-8")
+    raw = ProcessTerminalBuffer()
+    calls = []
+
+    def refuse_configuration(*, write_through):
+        calls.append(write_through)
+        message = "Controlled terminal configuration failure."
+        raise OSError(message)
+
+    with (
+        io.TextIOWrapper(io.BufferedWriter(raw), encoding="utf-8") as terminal,
+        monkeypatch.context() as environment,
+    ):
+        environment.setattr(sys, "stderr", terminal)
+        environment.setattr(sys, "__stderr__", terminal)
+        environment.setattr(sys, "argv", ["odfa11y", "audit", str(source)])
+        environment.setattr(terminal, "reconfigure", refuse_configuration)
+        assert console_main() == 2
+    assert calls == [True]
+    assert b"Progress:" not in raw.observed
+    assert b"error:" in raw.observed
+    assert "Audit found errors" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_console_handles_progress_restoration_stop_before_result(
+    tmp_path, capsys, monkeypatch, interrupted
+) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt")
+    raw = ProcessTerminalBuffer()
+    calls = []
+    with io.TextIOWrapper(io.BufferedWriter(raw), encoding="utf-8-sig") as terminal:
+        reconfigure = terminal.reconfigure
+
+        def restore_with_fault(*, write_through):
+            calls.append(write_through)
+            if not write_through:
+                if interrupted:
+                    raise KeyboardInterrupt
+                message = "Controlled terminal restore failure."
+                raise OSError(message)
+            reconfigure(write_through=write_through)
+
+        with monkeypatch.context() as environment:
+            environment.setattr(sys, "stderr", terminal)
+            environment.setattr(sys, "__stderr__", terminal)
+            environment.setattr(sys, "argv", ["odfa11y", "audit", str(source)])
+            environment.setattr(terminal, "reconfigure", restore_with_fault)
+            assert console_main() == 3
+        assert terminal.isatty()
+        assert "write" not in vars(terminal.buffer)
+    assert not capsys.readouterr().out
+    assert calls == [True, False]
+    assert raw.observed.count(codecs.BOM_UTF8) == 1
+    text = raw.observed.decode("utf-8-sig")
+    assert text.count("Progress:") == 2
+    expected = (
+        "Response preparation interrupted." if interrupted else "Response preparation failed."
+    )
+    assert expected in text
+
+
 @pytest.mark.parametrize("flushed", [False, True])
 def test_console_terminal_keeps_the_started_encoder_and_flushes_startup_first(
     tmp_path, capsys, monkeypatch, flushed

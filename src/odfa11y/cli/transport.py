@@ -61,6 +61,7 @@ class Response:
 
     def _write_human(self, width: int | None) -> bool:
         try:
+            writer.finish_progress()
             text = (
                 _layout_human(self.text(), width, stderr=False, fallback=self.plain_text_fallback)
                 if self.raw is None and self.text is not None
@@ -225,6 +226,7 @@ def _write_frame(
     publications: Publications | None = None,
 ) -> bool:
     try:
+        writer.finish_progress()
         data = _encode(fields())
     except Exception, KeyboardInterrupt:
         writer.utf8(_internal_failure(command, publications))

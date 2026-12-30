@@ -5,7 +5,7 @@ import io
 import os
 import sys
 from collections.abc import Buffer, Callable, Generator
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TextIO
@@ -21,6 +21,8 @@ class _Delivery:
     terminal_stream: TextIO | None = None
     failed: list[TextIO] = field(default_factory=list)
     interrupted_progress: TextIO | None = None
+    progress_scope: ExitStack = field(default_factory=ExitStack)
+    progress_started: bool = False
 
     def abandon(self, target: TextIO) -> None:
         self.failed.append(target)
@@ -66,29 +68,31 @@ def _terminal_writes(delivery: _Delivery, stream: TextIO | None) -> Generator[No
         return size
 
     try:
-        # Flush any startup text through the original stream before changing delivery.
-        stream.reconfigure(write_through=True)
-    except OSError, ValueError:
-        delivery.abandon(stream)
-        yield
-        return
+        # Distinguish an actual startup write failure from a configuration fault.
+        with _writing(stream, abandon_on_interrupt=False):
+            stream.flush()
+        try:
+            stream.reconfigure(write_through=True)
+        except (OSError, ValueError) as error:
+            raise OutputUnavailable from error
 
-    try:
         # TextIOWrapper keeps its active encoder and newline translation. Each
         # encoded write goes directly to the raw terminal rather than waiting
         # in a byte buffer that could replay interrupted progress.
         buffer.write = write
         delivery.terminal_stream = stream
-        try:
-            yield
-        finally:
-            del buffer.write
+        yield
     finally:
-        if not any(stream is target for target in delivery.failed):
+        if attributes.get("write") is write:
+            del buffer.write
+        delivery.terminal_stream = None
+        if stream.write_through != write_through and not any(
+            stream is target for target in delivery.failed
+        ):
             try:
                 stream.reconfigure(write_through=write_through)
             except (OSError, ValueError) as error:
-                delivery.abandon(stream)
+                # A configuration failure alone does not establish a failed sink.
                 raise OutputUnavailable from error
 
 
@@ -113,7 +117,7 @@ def delivery(*, process_owned: bool) -> Generator[None]:
     current = _Delivery(owned)
     token = _delivery.set(current)
     try:
-        with _terminal_writes(current, sys.stderr):
+        with current.progress_scope:
             yield
     finally:
         _delivery.reset(token)
@@ -161,9 +165,18 @@ def err(text: str, *, end: str = "\n", flush: bool = False) -> None:
     _write(stream, text + end, flush=flush)
 
 
+def finish_progress() -> None:
+    """Finish terminal adaptation before preparing a command's final response."""
+    if (delivery := _delivery.get()) is not None:
+        delivery.progress_scope.close()
+
+
 def progress(text: str, *, stream: TextIO) -> None:
     """Emit one optional line without treating cancellation as failure of stderr."""
     delivery = _delivery.get()
+    if delivery is not None and not delivery.progress_started:
+        delivery.progress_started = True
+        delivery.progress_scope.enter_context(_terminal_writes(delivery, stream))
     began = False
 
     def write(value: str) -> int:
