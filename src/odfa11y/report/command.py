@@ -14,7 +14,7 @@ class InvocationFailure:
     """A command failure without an input or a completed result."""
 
     error: ReviewAssessmentFailure | Failure
-    schema_version: Literal[2] = field(default=2, init=False)
+    schema_version: Literal[3] = field(default=3, init=False)
     kind: Literal["invocation-failure"] = field(default="invocation-failure", init=False)
 
     def as_dict(self) -> JsonObject:

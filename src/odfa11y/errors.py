@@ -104,11 +104,22 @@ def _identifier_brief(label: str, ids: tuple[str, ...]) -> str:
     return f"{label} include {sample}{remaining}."
 
 
+@dataclass(frozen=True, slots=True)
+class ReviewFieldProblem:
+    """One invalid assessor field, described without disclosing its value."""
+
+    field: Literal["reviewer", "reviewed_at", "rationale"]
+    code: str
+    message: str
+    action: str
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ReviewAssessmentFailure(Failure):
     """An invocation refused because its bound detached decision is incomplete or invalid."""
 
     assessment: ReviewAssessmentIds
+    field_problems: tuple[ReviewFieldProblem, ...]
     action: str
 
 

@@ -651,7 +651,7 @@ def test_review_draft_and_final_assessment_publish_the_same_exact_ids(
     with pytest.raises(PackageError) as error:
         api.finalize_review(production, draft, final)
     invocation = assert_record_schema(api.invocation_failure(error.value))
-    assert invocation["schema_version"] == 2
+    assert invocation["schema_version"] == 3
     assert invocation["error"] == failure
 
     final.write_text(json.dumps(recorded), encoding="utf-8")
@@ -663,6 +663,80 @@ def test_review_draft_and_final_assessment_publish_the_same_exact_ids(
     assert problem["code"] == failure["code"]
     assert problem["assessment"] == failure["assessment"]
     assert verified["action"] == failure["action"]
+
+
+def test_multi_defect_review_has_one_assessment(tmp_path: Path, capsys) -> None:
+    source = make_minimal_odt(tmp_path / "source.odt", features={"with_plain_email": True})
+    bundle = tmp_path / "evidence"
+    run = api.run(
+        source,
+        api.Plan.for_source(source),
+        bundle,
+        profile=api.Profile.PRODUCTION,
+        native_tools=native_fakes(),
+    )
+    assert run.outcome_kind == "passed"
+    original = api.verify_evidence(bundle)
+    assert "pdf.usability" in original.questions
+    assert original.advisories
+
+    draft = tmp_path / "draft.json"
+    assert api.prepare_review(bundle, draft).state == "published"
+    template = json.loads(draft.read_bytes())
+    expected_advisories = sorted(template["exceptions"])
+    assert expected_advisories
+    invalid = {
+        "decision": "approve",
+        "reviewer": " ",
+        "reviewed_at": "private invalid timestamp",
+        "rationale": " ",
+        "answers": {},
+        "exceptions": {},
+    }
+    draft.write_text(json.dumps(template | invalid), encoding="utf-8")
+    final = tmp_path / "final.json"
+    final.write_text(json.dumps(review_document(original) | invalid), encoding="utf-8")
+    output = tmp_path / "must-not-write.json"
+    verify = ["evidence", "verify", str(bundle), "--review", str(final)]
+    finalize = ["evidence", "finalize-review", str(bundle), str(draft), "--output", str(output)]
+
+    assert main(["--json", *verify]) == 2
+    observed = assert_cli_schema(capsys.readouterr().out)["payload"]
+    assert observed["schema_version"] == 5
+    assert observed["review_binding"] == "passed"
+    assert observed["review_assessment"] == "failed"
+    assert observed["reviewer_identity"] == "absent"
+    assert observed["disposition"] == "incomplete"
+    (problem,) = observed["detached_problems"]
+    assert problem["code"] == "review-reviewer-blank"
+    assert [(item["field"], item["code"]) for item in problem["field_problems"]] == [
+        ("reviewer", "review-reviewer-blank"),
+        ("reviewed_at", "review-timestamp-invalid"),
+        ("rationale", "review-rationale-blank"),
+    ]
+    assert problem["assessment"]["missing_questions"] == sorted(original.questions)
+    assert problem["assessment"]["missing_advisories"] == expected_advisories
+
+    assert main(["--json", *finalize]) == 2
+    failure = assert_cli_schema(capsys.readouterr().out)["failure"]
+    for key in ("code", "action", "assessment", "field_problems"):
+        assert failure[key] == problem[key]
+    assert not output.exists()
+    _assert_multi_defect_text(verify, capsys, stderr=False)
+    _assert_multi_defect_text(finalize, capsys, stderr=True)
+    assert not output.exists()
+
+
+def _assert_multi_defect_text(arguments: list[str], capsys, *, stderr: bool) -> None:
+    assert main(arguments) == 2
+    captured = capsys.readouterr()
+    displayed = " ".join((captured.err if stderr else captured.out).split())
+    assert displayed.count("The bound review has no declared reviewer.") == 1
+    assert "missing or invalid timestamp" in displayed
+    assert "blank rationale" in displayed
+    assert "Unanswered questions" in displayed
+    assert "Advisories without exceptions" in displayed
+    assert "private invalid timestamp" not in displayed
 
 
 def test_detached_authoring_requires_an_explicit_decision_on_current_bytes(

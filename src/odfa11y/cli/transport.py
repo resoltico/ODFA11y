@@ -16,7 +16,7 @@ from .text import display_text, remedy_hint, terminal_text
 SCHEMA_VERSION = 1
 CAPABILITIES = {
     "sarif": "sarif-stdout/1",
-    "evidence": "detached-evidence/2",
+    "evidence": "detached-evidence/3",
     "batch": "batch-summary/3",
 }
 
