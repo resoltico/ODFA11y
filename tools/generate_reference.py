@@ -420,6 +420,7 @@ def cli_reference() -> str:
         "Machine stdout is one UTF-8 frame. A closed or failed stream can prevent delivery.",
         "Result and internal-failure frames report publication separately for each output role.",
         "Commit records visibility. Check the output receipt for durability details.",
+        "A named output withheld by cancellation is unpublished, even if staging never began.",
         "Verify any committed or unknown output before retrying an internal failure.",
         "Human and raw response failures report known publication facts on stderr when available.",
         "Delivery failure can leave a partial response. Stdout is written at most once.",
@@ -434,6 +435,9 @@ def cli_reference() -> str:
         "Cancellation is observed at safe work, native wait and delivery boundaries. "
         "A single library or filesystem call and caller-owned callbacks can take longer.",
         "After confirmed response delivery, a later cooperative stop preserves the exit status.",
+        "On POSIX, the console temporarily enables nonblocking writes on eligible descriptors and "
+        "restores blocking mode before waiting. A shared descriptor can observe that change "
+        "during a write.",
         "Embedded CLI calls use the host's signal handlers.",
         "Help and refusal text can fall back to plain text if layout fails.",
         "A diagnostic layout failure can use plain stderr while ready raw stdout is delivered.",
@@ -500,7 +504,10 @@ def schema_reference() -> str:
         )
     lines += [
         "",
-        "The `audit` result always contains an `inputs` array; each input retains its reports.",
+        "Audit v4 retains observed reports in `inputs`, including a built-in PDF report",
+        "whose validator was interrupted. `unmeasured_inputs` gives the remaining operand paths.",
+        "`interruption` describes an inspection stop. A SARIF-only stop belongs to the",
+        "independent representation, whose named output stays unpublished.",
         "The `comparison` result retains inspection and requested representation facts.",
         "The CLI envelope carries the invocation outcome and a command-specific payload.",
         "Successful version discovery uses its own schema. Capability names and revision "
