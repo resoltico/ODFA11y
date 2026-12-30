@@ -174,6 +174,17 @@ class _BatchStop:
     blocked: bool
 
 
+@dataclass(slots=True)
+class _SummaryPhase:
+    """The established checkpoint and observed visibility of its summary."""
+
+    record: BatchRecord
+    initial: bool = False
+    write: bool = True
+    summary: BatchSummary | None = None
+    commit: CommitObservation = CommitObservation.NOT_REQUESTED
+
+
 def execute(
     batch_file: str | Path,
     output_dir: str | Path,
@@ -377,6 +388,7 @@ def _execute_items(
     in_flight = None
     advanced = False
     admitted = False
+    final_phase = None
     notify = run.observer
     try:
         scan = _project_remaining(run, identity, prepared, check_deadline=True)
@@ -409,8 +421,15 @@ def _execute_items(
                 completed.append(BatchItemResult(id_, result, _started=True))
                 if isinstance(result, RecordedFailure):
                     progress.state = StepState.FAILED
+        final_phase = _completed_summary(record, completed, write=not resume or advanced)
+        return _observe_summary_phase(run, final_phase)
     except (KeyboardInterrupt, OdfA11yError, OSError) as error:
         offset = len(completed)
+        if offset == len(prepared):
+            phase = final_phase or _completed_summary(
+                record, completed, write=not resume or advanced
+            )
+            return _stopped_summary(run, phase, error)
         prior = checkpoints[offset:] if checkpoints is not None else None
         remaining = _after_stop(
             run,
@@ -427,23 +446,15 @@ def _execute_items(
             error=error,
             write_summary=admitted and (not resume or advanced or remaining.items != prior),
         )
-    return _finish_items(
-        run,
-        record,
-        tuple(completed),
-        write_summary=not resume or advanced or record._summary_pending,
+
+
+def _completed_summary(
+    record: BatchRecord, completed: list[BatchItemResult], *, write: bool
+) -> _SummaryPhase:
+    return _SummaryPhase(
+        replace(record, items=tuple(completed), _complete=True, _summary_pending=False),
+        write=write or record._summary_pending,
     )
-
-
-def _finish_items(
-    run: _Execution,
-    record: BatchRecord,
-    completed: tuple[BatchItemResult, ...],
-    *,
-    write_summary: bool,
-) -> BatchRecord:
-    result = replace(record, items=completed, _complete=True, _summary_pending=False)
-    return _finish_summary(run, result, write=write_summary)
 
 
 def _start_items(
@@ -457,7 +468,7 @@ def _start_items(
     if (retained := sum(checkpoint.byte_count for checkpoint in checkpoints)) > 0:
         run.budget.retain(retained)
     if first_summary:
-        return _finish_summary(run, record, initial=True)
+        return _observe_summary_phase(run, _SummaryPhase(record, initial=True))
     return record
 
 
@@ -512,7 +523,7 @@ def _finish_stopped(
     )
     if not write_summary or scan.unmeasured_ids:
         return replace(result, _summary_commit=CommitObservation.NOT_REQUESTED)
-    return _finish_summary(run, replace(result, _summary_pending=True))
+    return _observe_summary_phase(run, _SummaryPhase(replace(result, _summary_pending=True)))
 
 
 def _blocked_batch(
@@ -554,33 +565,37 @@ def _untouched(run: _Execution) -> bool:
     )
 
 
-def _finish_summary(
-    run: _Execution, record: BatchRecord, *, initial: bool = False, write: bool = True
-) -> BatchRecord:
+def _observe_summary_phase(run: _Execution, phase: _SummaryPhase) -> BatchRecord:
     """Observe preparation, an optional write, and the typed result of this phase."""
-    summary = None
-    commit = CommitObservation.NOT_REQUESTED
     try:
-        summary = run.project_summary(record)
-        if write:
-            commit = CommitObservation.UNKNOWN
-            publish_summary(run.output, summary)
-            commit = CommitObservation.COMMITTED
-        return _summary_result(record, summary, commit, initial=initial, write=write)
-    except (OSError, OdfA11yError, KeyboardInterrupt) as error:
-        if commit is CommitObservation.UNKNOWN:
-            if isinstance(error, CommittedOutputFailure | PublicationInterruption):
-                commit = CommitObservation.COMMITTED
-            elif not isinstance(error, KeyboardInterrupt):
-                commit = CommitObservation.UNPUBLISHED
+        phase.summary = run.project_summary(phase.record)
+        if phase.write:
+            phase.commit = CommitObservation.UNKNOWN
+            publish_summary(run.output, phase.summary)
+            phase.commit = CommitObservation.COMMITTED
         return _summary_result(
-            record,
-            summary,
-            commit,
-            initial=initial,
-            write=write,
-            stop=_observe_stop(error, run.output),
+            phase.record, phase.summary, phase.commit, initial=phase.initial, write=phase.write
         )
+    except (OSError, OdfA11yError, KeyboardInterrupt) as error:
+        return _stopped_summary(run, phase, error)
+
+
+def _stopped_summary(
+    run: _Execution, phase: _SummaryPhase, error: KeyboardInterrupt | OSError | OdfA11yError
+) -> BatchRecord:
+    if phase.commit is CommitObservation.UNKNOWN:
+        if isinstance(error, CommittedOutputFailure | PublicationInterruption):
+            phase.commit = CommitObservation.COMMITTED
+        elif not isinstance(error, KeyboardInterrupt):
+            phase.commit = CommitObservation.UNPUBLISHED
+    return _summary_result(
+        phase.record,
+        phase.summary,
+        phase.commit,
+        initial=phase.initial,
+        write=phase.write,
+        stop=_observe_stop(error, run.output),
+    )
 
 
 def _summary_result(
