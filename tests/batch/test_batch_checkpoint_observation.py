@@ -257,6 +257,38 @@ def test_cleanup_failure_has_independent_diagnostic_and_effective_exit(
         assert payload["cleanup_failure"] is None
 
 
+def test_stop_after_initial_summary_does_not_publish_a_second_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = _inputs(tmp_path, "first")
+    output = tmp_path / "out"
+    request = api.CancelRequest()
+    original_publish = runner.publish_summary
+    exposed = []
+
+    def commit_then_request(directory, summary, **options):
+        original_publish(directory, summary, **options)
+        exposed.append(summary)
+        request.request()
+
+    with monkeypatch.context() as fault:
+        fault.setattr(runner, "publish_summary", commit_then_request)
+        stopped = api.batch(manifest, output, profile=api.Profile.SOURCE, checkpoint=request.check)
+    assert stopped.status == "interrupted"
+    assert stopped.summary is not None
+    assert stopped.summary == exposed[0]
+    assert len(exposed) == 1
+    assert stopped.summary.status == "running"
+    assert stopped.summary.to_bytes() == (output / "batch.json").read_bytes()
+    assert stopped.publications["batch-initial-summary"] is api.CommitObservation.COMMITTED
+    assert stopped.publications["batch-summary"] is api.CommitObservation.NOT_REQUESTED
+    assert stopped.remaining_ids == ("first",)
+    assert not (output / "first").exists()
+
+    resumed = api.batch(manifest, output, profile=api.Profile.SOURCE, resume=True)
+    assert resumed.outcome_kind is api.OutcomeKind.PASSED
+
+
 def test_requested_stop_and_failed_capture_cleanup_retain_completed_summary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
