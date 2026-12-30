@@ -437,6 +437,7 @@ def cli_reference() -> str:
         "After confirmed response delivery, a later cooperative stop preserves the exit status.",
         "On POSIX, a dedicated byte copier isolates blocking terminal, pipe and socket writes. "
         "It leaves the inherited descriptor mode and timers alone.",
+        "Windows checks for cancellation before and after a synchronous console write.",
         "Embedded CLI calls use the host's signal handlers.",
         "Help and refusal text can fall back to plain text if layout fails.",
         "A diagnostic layout failure can use plain stderr while ready raw stdout is delivered.",

@@ -36,6 +36,13 @@ class _Delivery:
     progress_scope: ExitStack = field(default_factory=ExitStack)
     progress_started: bool = False
 
+    def check_output(self) -> None:
+        if self.output_deadline is None:
+            if self.cancel is not None:
+                self.cancel.check()
+        elif monotonic() >= self.output_deadline:
+            raise OutputUnavailable
+
     def abandon(self, target: TextIO) -> None:
         self.failed.append(target)
         if any(target is stream for stream in self.owned):
@@ -165,14 +172,7 @@ def _raw_write(
     cancel = state.cancel
     if cancel is None:
         return write(data)
-    deadline = state.output_deadline
-
-    def check() -> None:
-        if deadline is None:
-            cancel.check()
-        elif monotonic() >= deadline:
-            raise OutputUnavailable
-
+    check = state.check_output
     descriptor = raw.fileno()
     mode = os.fstat(descriptor).st_mode
     pipe = stat.S_ISFIFO(mode)
@@ -232,7 +232,6 @@ def _cancellable_file(state: _Delivery | None, stream: TextIO) -> Generator[None
     if (
         state is None
         or state.cancel is None
-        or stream is state.terminal_stream
         or not any(stream is target for target in state.owned)
         or not isinstance(stream, io.TextIOWrapper)
     ):
@@ -240,7 +239,14 @@ def _cancellable_file(state: _Delivery | None, stream: TextIO) -> Generator[None
         return
     buffer = stream.buffer
     raw = buffer.raw if isinstance(buffer, io.BufferedWriter | io.BufferedRandom) else buffer
-    if not isinstance(raw, io.FileIO) or "write" in vars(raw):
+    if os.name == "nt" and not isinstance(raw, io.FileIO):
+        # WindowsConsoleIO is synchronous. Retain the delivery checkpoint
+        # on each side without replacing its encoder or console handle.
+        state.check_output()
+        yield
+        state.check_output()
+        return
+    if stream is state.terminal_stream or not isinstance(raw, io.FileIO) or "write" in vars(raw):
         yield
         return
     write = raw.write
