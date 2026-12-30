@@ -121,7 +121,7 @@ def publish_evidence(
         if path := state.private_validator_report:
             _publish_private_report(state, path, target, record)
     except CommittedOutputFailure as error:
-        raise SealedRunSyncFailure(record, str(target), error.message) from error
+        raise SealedRunSyncFailure(record, str(target), redactor.text(error.message)) from error
     except KeyboardInterrupt as interruption:
         if sealed or isinstance(interruption, BundleCommitInterrupted):
             raise SealedRunInterruption(record, str(target)) from interruption
@@ -278,7 +278,11 @@ def _publish_private_report(state: RunState, path: Path, target: Path, record: R
     try:
         publish_bytes(path, state.validation.report.raw_xml.encode("utf-8"), private=True)
     except CommittedOutputFailure as error:
-        message = "The primary evidence and private validator report were written. " + error.message
+        redactor = Redactor.for_locations({"output": target, "private-report": path})
+        message = (
+            "The primary evidence and private validator report were written. "
+            + redactor.text(error.message)
+        )
         raise PrivateValidatorReportError(record, str(target), message, committed=True) from error
     except (IoFailure, OutputOccupied) as error:
         message = (

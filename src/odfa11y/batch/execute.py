@@ -231,7 +231,7 @@ def _execute_items(
         result = replace(
             record,
             items=(*completed, *remaining),
-            failure=_stop_failure(error),
+            failure=_stop_failure(error, run.output),
             _interrupted=isinstance(error, KeyboardInterrupt | BudgetExceeded),
         )
     else:
@@ -243,20 +243,19 @@ def _publish_summary(record: BatchRecord, output: Path) -> BatchRecord:
     try:
         record.publish(output)
     except (KeyboardInterrupt, OSError, OdfA11yError) as error:
-        return replace(record, summary_failure=_stop_failure(error))
+        return replace(record, summary_failure=_stop_failure(error, output))
     return record
 
 
-def _stop_failure(error: KeyboardInterrupt | OSError | OdfA11yError) -> Failure:
+def _stop_failure(error: KeyboardInterrupt | OSError | OdfA11yError, output: Path) -> Failure:
     if isinstance(error, KeyboardInterrupt):
         return Failure(
             "batch-interrupted",
             "The batch was interrupted. Verify recorded evidence before resuming.",
             OutcomeKind.EXECUTION_FAILURE,
         )
-    if isinstance(error, OSError):
-        return IoFailure.from_oserror(error).as_record()
-    return error.as_record()
+    failure = IoFailure.from_oserror(error) if isinstance(error, OSError) else error
+    return _redact_failure(failure.as_record(), Redactor.for_locations({"output": output}))
 
 
 def _project_remaining(
@@ -491,7 +490,10 @@ def _failure(item: BatchItem, target: Path, exc: OSError | OdfA11yError) -> Fail
         "inputs": item.source.parent,
         "output": target,
     })
-    failure = error.as_record()
+    return _redact_failure(error.as_record(), redactor)
+
+
+def _redact_failure(failure: Failure, redactor: Redactor) -> Failure:
     remedy = failure.remedy
     if remedy is not None:
         remedy = replace(

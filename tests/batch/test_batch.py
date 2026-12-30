@@ -611,13 +611,15 @@ def test_promotion_sync_failure_projects_item_and_resumes_without_charging_twice
         nonlocal triggered
         if not triggered and path == output and evidence.is_dir():
             triggered = True
-            raise OSError(errno.EIO, "Batch promotion directory sync fault.")
+            raise OSError(errno.EIO, f"Batch promotion sync fault at {output}/private/canary.")
         original(path)
 
     monkeypatch.setattr(publish, "_sync_directory", stop_after_promotion)
     stopped = api.batch(manifest, output, profile=Profile.SOURCE)
     assert stopped.failure is not None
     assert stopped.failure.code == "publication-sync-failed"
+    assert str(output) not in stopped.failure.message
+    assert str(output) not in (output / "batch.json").read_text()
     assert stopped.items[0].status == "recorded"
     assert stopped.items[0].evidence == "one"
     assert stopped.remaining_ids == ()
@@ -655,13 +657,14 @@ def test_summary_write_failure_does_not_replace_previous_snapshot_or_hide_item(
         nonlocal initial
         if destination == summary and (output / "one").is_dir():
             initial = summary.read_bytes()
-            raise PermissionError(errno.EACCES, "Summary update permission fault.")
+            raise PermissionError(errno.EACCES, f"Summary update permission fault at {summary}.")
         return original(path, destination)
 
     monkeypatch.setattr(Path, "replace", stop_final_update)
     result = api.batch(manifest, output, profile=Profile.SOURCE)
     assert result.summary_failure is not None
     assert result.summary_failure.code == "io-failure"
+    assert str(output) not in result.summary_failure.message
     assert result.outcome_kind is api.OutcomeKind.EXECUTION_FAILURE
     assert result.items[0].status == "recorded"
     assert check_bundle(output / "one") == []
