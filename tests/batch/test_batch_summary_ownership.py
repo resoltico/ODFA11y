@@ -155,7 +155,40 @@ def test_summary_failure_retains_the_projection_of_its_own_phase(
         assert after == retained
 
 
-@pytest.mark.parametrize("handoff", ["initial", "final", "current"])
+def _interrupt_summary_handoff(handoff: str, fault: pytest.MonkeyPatch) -> None:
+    project = _runner._Execution.project_summary
+    calls = []
+    summary_phase = _runner._observe_summary_phase
+    completed_summary = _runner._completed_summary
+
+    def interrupt_phase_entry(run, phase):
+        if not phase.initial:
+            raise KeyboardInterrupt
+        return summary_phase(run, phase)
+
+    def interrupt_checkpoint_construction(*args, **kwargs):
+        calls.append("checkpoint")
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return completed_summary(*args, **kwargs)
+
+    def interrupted_projection(execution, record):
+        calls.append(record.status)
+        if len(calls) == (1 if handoff == "initial" else 2):
+            raise KeyboardInterrupt
+        return project(execution, record)
+
+    if handoff == "phase-entry":
+        fault.setattr(_runner, "_observe_summary_phase", interrupt_phase_entry)
+    elif handoff == "checkpoint-construction":
+        fault.setattr(_runner, "_completed_summary", interrupt_checkpoint_construction)
+    else:
+        fault.setattr(_runner._Execution, "project_summary", interrupted_projection)
+
+
+@pytest.mark.parametrize(
+    "handoff", ["initial", "final", "current", "phase-entry", "checkpoint-construction"]
+)
 def test_summary_preparation_stop_retains_observed_publication_facts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handoff: str
 ) -> None:
@@ -165,17 +198,8 @@ def test_summary_preparation_stop_retains_observed_publication_facts(
     current = handoff == "current"
     if current:
         assert api.batch(manifest, target, profile=api.Profile.SOURCE).summary is not None
-    project = _runner._Execution.project_summary
-    calls = []
-
-    def interrupted_projection(execution, record):
-        calls.append(record.status)
-        if len(calls) == (1 if handoff == "initial" else 2):
-            raise KeyboardInterrupt
-        return project(execution, record)
-
     with monkeypatch.context() as fault:
-        fault.setattr(_runner._Execution, "project_summary", interrupted_projection)
+        _interrupt_summary_handoff(handoff, fault)
         stopped = api.batch(manifest, target, profile=api.Profile.SOURCE, resume=current)
 
     assert stopped.status == "interrupted"
@@ -186,7 +210,7 @@ def test_summary_preparation_stop_retains_observed_publication_facts(
     assert stopped.publications["batch-summary"] is api.CommitObservation.NOT_REQUESTED
     assert stopped.publications["batch-initial-summary"] is (
         api.CommitObservation.COMMITTED
-        if handoff == "final"
+        if handoff not in {"initial", "current"}
         else api.CommitObservation.NOT_REQUESTED
     )
     if handoff == "initial":
