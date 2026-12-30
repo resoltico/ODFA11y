@@ -82,9 +82,11 @@ def test_preservation_refusal_produces_no_candidate_export(tmp_path: Path, monke
         select_elements(document.tree(Part.CONTENT), "//text:p")[0].text = "Lost authored words"
         return EditResult((Outcome(decision.kind.id, Status.APPLIED, "Unallowed change"),))
 
-    def execute_fault(document, source, decisions, *, plan, source_audit):
+    def execute_fault(document, source, decisions, *, plan, source_audit, checkpoint):
         faulty = materialize(document, [fault_input(metadata_input(title="Reviewed"), corrupt)])
-        return execute_decisions(document, source, faulty, plan=plan, source_audit=source_audit)
+        return execute_decisions(
+            document, source, faulty, plan=plan, source_audit=source_audit, checkpoint=checkpoint
+        )
 
     monkeypatch.setattr(
         importlib.import_module("odfa11y.run.stages"), "execute_decisions", execute_fault

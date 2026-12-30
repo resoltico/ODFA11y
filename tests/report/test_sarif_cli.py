@@ -540,8 +540,8 @@ def test_raw_sarif_reports_post_commit_difference_failure_without_disclosing_pat
     comparison = importlib.import_module("odfa11y.application.compare")
     original = comparison.publish_directory
 
-    def commit_then_fail(staged, output):
-        original(staged, output)
+    def commit_then_fail(staged, output, **options):
+        original(staged, output, **options)
         message = "Controlled sync failure for https://user:secret@example.test/"
         raise publish.PublicationSyncFailure(output, OSError(message))
 
