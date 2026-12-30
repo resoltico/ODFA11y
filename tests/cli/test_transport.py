@@ -146,34 +146,57 @@ def test_broken_pipe_is_a_transport_failure_without_a_traceback() -> None:
 @pytest.mark.parametrize("pending", [False, True])
 def test_full_response_pipe_cancellation_does_not_replay(pending: bool) -> None:
     child_script = """
+import json
 import os
+import select
 import signal
 import sys
+from time import monotonic, sleep
 
 from odfa11y import api
 from odfa11y.cli import transport, writer
 
 cancel = api.CancelRequest()
 signal.signal(signal.SIGTERM, lambda *_: cancel.request())
+alarms = 0
+def alarm(*_):
+    global alarms
+    alarms += 1
+signal.signal(signal.SIGALRM, alarm)
+signal.setitimer(signal.ITIMER_REAL, 0.02, 0.02)
 ready, gate = map(int, sys.argv[1:3])
 prepare = sys.argv[3] == '1'
 if prepare:
     os.write(ready, b'ready')
     assert os.read(gate, 1) == b'x'
 else:
-    original = writer._raw_write
-    def marked(state, raw, write, data):
-        if raw.fileno() == 1:
-            def blocked(data):
+    poll = select.poll
+    class ObservedPoll:
+        def __init__(self):
+            self.poller = poll()
+            self.marked = False
+        def register(self, *args):
+            self.poller.register(*args)
+        def poll(self, timeout):
+            assert os.get_blocking(1)
+            if not self.marked:
+                self.marked = True
                 os.write(ready, b'ready')
-                return write(data)
-            return original(state, raw, blocked, data)
-        return original(state, raw, write, data)
-    writer._raw_write = marked
+            return self.poller.poll(timeout)
+    select.poll = ObservedPoll
 with writer.delivery(process_owned=True, cancel=cancel):
     response = transport.Response(api.OutcomeKind.PASSED, lambda: {},
                                   publications={'output': api.CommitObservation.COMMITTED})
-    raise SystemExit(response.write(machine=True, command='example copy'))
+    code = response.write(machine=True, command='example copy')
+previous_alarms = alarms
+deadline = monotonic() + 0.2
+while alarms == previous_alarms and monotonic() < deadline:
+    sleep(0.005)
+_, interval = signal.getitimer(signal.ITIMER_REAL)
+signal.setitimer(signal.ITIMER_REAL, 0)
+os.write(ready, json.dumps([signal.getsignal(signal.SIGALRM) is alarm,
+                            alarms > previous_alarms, interval == 0.02, alarms]).encode())
+raise SystemExit(code)
 """
     read, write = os.pipe()
     ready, mark = os.pipe()
@@ -194,8 +217,7 @@ with writer.delivery(process_owned=True, cancel=cancel):
             try:
                 assert select.select([ready], [], [], 10)[0]
                 assert os.read(ready, 5) == b"ready"
-                if not pending:
-                    sleep(0.1)
+                sleep(0.1)
                 process.send_signal(signal.SIGTERM)
                 if pending:
                     os.write(release, b"x")
@@ -205,6 +227,13 @@ with writer.delivery(process_owned=True, cancel=cancel):
                     process.kill()
                     process.wait(timeout=5)
         assert process.returncode == 3
+        assert select.select([ready], [], [], 5)[0]
+        same_handler, timer_active, same_interval, alarms = json.loads(os.read(ready, 1024))
+        assert same_handler
+        assert timer_active
+        assert same_interval
+        assert alarms > 0
+        assert os.get_blocking(write)
         assert b"Committed outputs: output." in diagnostic
         assert b"Verify output state before retrying." in diagnostic
         os.set_blocking(read, False)
@@ -216,6 +245,35 @@ with writer.delivery(process_owned=True, cancel=cancel):
     finally:
         for descriptor in (read, write, ready, mark, gate, release):
             os.close(descriptor)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX timer inherited through exec")
+@pytest.mark.parametrize("publication", [False, True])
+def test_standalone_delivery_with_an_inherited_alarm(tmp_path, publication: bool) -> None:
+    launch = """
+import os
+import signal
+import sys
+
+signal.signal(signal.SIGALRM, signal.SIG_IGN)
+signal.setitimer(signal.ITIMER_REAL, 30, 30)
+os.execv(sys.executable, [sys.executable, "-m", "odfa11y", "--json", *sys.argv[1:]])
+"""
+    target = tmp_path / "example.fodt"
+    args = ["example", "copy", str(target)] if publication else ["--version"]
+    result = subprocess.run(  # noqa: S603 Fixed interpreter and synthetic test arguments.
+        [sys.executable, "-c", launch, *args],
+        capture_output=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 0
+    assert not result.stderr
+    if publication:
+        assert assert_cli_schema(result.stdout.decode())["publications"]["output"] == "committed"
+        assert target.is_file()
+    else:
+        assert assert_discovery_schema(result.stdout.decode())["kind"] == "version"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows synchronous anonymous pipe I/O")
