@@ -687,6 +687,27 @@ def test_attachment_failure_does_not_replace_an_automated_block(noncompliant: Pa
     assert failed.outcome_kind == "errors"
 
 
+def test_attachment_verification_refuses_nonscalar_declarations(production: Path) -> None:
+    report = production.parent / "report"
+    report.write_bytes(b"Invented report")
+    declaration = production.parent / "attachment.json"
+    api.prepare_attachment(
+        production,
+        report,
+        declaration,
+        tool="Example",
+        scope="Synthetic",
+        privacy="No private data",
+    )
+    value = json.loads(declaration.read_bytes())
+    value["tool"] = "\ud800"
+    declaration.write_text(json.dumps(value), encoding="utf-8")
+    result = api.verify_evidence(production, external_validator=(declaration, report))
+    assert result.attachment_binding == "failed"
+    assert result.external_validator is None
+    assert [problem.code for problem in result.detached_problems] == ["attachment-invalid"]
+
+
 def test_prepare_refuses_impossible_final_or_draft_size(production: Path, monkeypatch) -> None:
     output = production.parent / "draft.json"
     with monkeypatch.context() as changes:

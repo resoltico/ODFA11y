@@ -405,6 +405,8 @@ def check_attachment(
         attachment = decode(
             ExternalValidatorAttachment, value, label="attachment", error=PackageError
         )
+        for field in (attachment.tool, attachment.scope, attachment.privacy):
+            field.encode("utf-8")
         with capture_source(payload, limit=MAX_EXTERNAL_REPORT_BYTES) as captured:
             matches_report = captured.digest == attachment.report_sha256
     except (OSError, ValueError, RecursionError, PackageError) as error:
