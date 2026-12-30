@@ -198,6 +198,6 @@ def test_failed_private_report_identifies_and_preserves_the_sealed_run(
         (verdict,) = [line for line in response.out.splitlines() if line.startswith("Run exit")]
         assert verdict.startswith("Run exit 3.")
 
-        assert "Private validator report publication failed." in response.err
+        assert "Private validator report publication failed." in " ".join(response.err.split())
     assert str(private) not in response.out + response.err
     assert "Private canary" not in response.out + response.err
