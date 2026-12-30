@@ -257,5 +257,8 @@ odfa11y evidence verify evidence --review review.json --external-validator decla
 
 The version 1 declaration records the manifest, PDF and report digests and the
 operator's tool, scope and privacy statements. Verification evaluates the attachment
-binding and detached review independently. An attachment neither evaluates the
+binding and detached review independently. The verification result identifies the
+primary blocker and its next action. When a bound review fails assessment, finalization
+and verification report the same exact missing or unknown identifiers. Human output
+shows a bounded sample. Machine output carries the typed differences. An attachment neither evaluates the
 report's content nor establishes the native validation stage or human approval.

@@ -11,12 +11,13 @@ from jsonschema import Draft202012Validator
 
 import odfa11y as api
 from odfa11y.application import detached
+from odfa11y.cli import main
 from odfa11y.errors import PackageError
 from odfa11y.evidence.manifest import write_manifest
 from odfa11y.progress import ProgressEvent, Step, StepState
 from tests.fixtures.documents import Variant, make_flat
 from tests.fixtures.native import native_fakes, validation_result
-from tests.fixtures.schema import assert_record_schema, read_schema
+from tests.fixtures.schema import assert_cli_schema, assert_record_schema, read_schema
 from tests.fixtures.verapdf import report_xml
 from tests.fixtures.writer import make_minimal_odt
 
@@ -389,15 +390,28 @@ def test_only_individually_bound_advisories_can_be_excepted(tmp_path: Path) -> N
         native_tools=native_fakes(),
     )
     observed = api.verify_evidence(bundle)
-    assert observed.advisories
+    admissible = tuple(sorted(item.id for item in observed.advisories))
+    assert admissible
     data = review_document(observed)
     review = tmp_path / "review.json"
 
     review.write_text(json.dumps({**data, "exceptions": {}}))
-    assert api.verify_evidence(bundle, review=review).disposition == "incomplete"
+    refused = api.verify_evidence(bundle, review=review)
+    assert refused.disposition == "incomplete"
+    (problem,) = refused.detached_problems
+    assert problem.code == "review-exception-unanswered"
+    assert problem.assessment is not None
+    assert problem.assessment.missing_advisories == admissible
+    assert "record their exceptions" in (refused.action or "")
 
     review.write_text(json.dumps({**data, "exceptions": {"foreign-warning": "reviewed"}}))
-    assert api.verify_evidence(bundle, review=review).review_assessment == "failed"
+    refused = api.verify_evidence(bundle, review=review)
+    assert refused.review_assessment == "failed"
+    (problem,) = refused.detached_problems
+    assert problem.code == "review-exception-invalid"
+    assert problem.assessment is not None
+    assert problem.assessment.unknown_advisories == ("foreign-warning",)
+    assert problem.assessment.missing_advisories == admissible
 
     review.write_text(json.dumps(data))
     assert api.verify_evidence(bundle, review=review).disposition == "eligible"
@@ -441,7 +455,81 @@ def test_detached_review_requires_the_exact_contrast_group(tmp_path: Path) -> No
     failed = api.verify_evidence(bundle, review=approval)
     assert failed.review_binding == "passed"
     assert failed.review_assessment == "failed"
-    assert [problem.code for problem in failed.detached_problems] == ["review-question-unknown"]
+    (problem,) = failed.detached_problems
+    assert problem.code == "review-question-unknown"
+    assert problem.assessment is not None
+    assert problem.assessment.unknown_questions == ("source.contrast.remaining.65.66.2",)
+    assert problem.assessment.missing_questions == (key,)
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_review_draft_and_final_assessment_publish_the_same_exact_ids(
+    production: Path, capsys, unknown: bool
+) -> None:
+    draft = production.parent / "draft.json"
+    final = production.parent / "review.json"
+    api.prepare_review(production, draft)
+    supplied = json.loads(draft.read_bytes())
+    recorded = review_document(api.verify_evidence(production))
+    answers = dict.fromkeys(supplied["answers"], "accept")
+    del answers["pdf.usability"]
+    supplied.update(
+        reviewer=recorded["reviewer"],
+        reviewed_at=recorded["reviewed_at"],
+        decision=recorded["decision"],
+        rationale=recorded["rationale"],
+        answers=answers,
+        exceptions=recorded["exceptions"],
+    )
+    if unknown:
+        supplied["answers"] = answers | {"foreign.question": None}
+        recorded["answers"] = answers | {"foreign.question": "accept"}
+    else:
+        recorded["answers"] = answers
+    draft.write_text(json.dumps(supplied), encoding="utf-8")
+    assert (
+        main([
+            "--json",
+            "evidence",
+            "finalize-review",
+            str(production),
+            str(draft),
+            "--output",
+            str(final),
+        ])
+        == 2
+    )
+    response = assert_cli_schema(capsys.readouterr().out)
+    failure = response["failure"]
+    assert failure["code"] == (
+        "review-question-unknown" if unknown else "review-question-unanswered"
+    )
+    expected_ids = {
+        "missing_questions": ["pdf.usability"],
+        "unknown_questions": ["foreign.question"] if unknown else [],
+        "rejected_questions": [],
+        "missing_advisories": [],
+        "unknown_advisories": [],
+        "disallowed_advisories": [],
+        "advisories_without_rationale": [],
+    }
+    assert failure["assessment"] == expected_ids
+    assert not final.exists()
+    with pytest.raises(PackageError) as error:
+        api.finalize_review(production, draft, final)
+    invocation = assert_record_schema(api.invocation_failure(error.value))
+    assert invocation["schema_version"] == 2
+    assert invocation["error"] == failure
+
+    final.write_text(json.dumps(recorded), encoding="utf-8")
+    assert main(["--json", "evidence", "verify", str(production), "--review", str(final)]) == 2
+    verified = assert_cli_schema(capsys.readouterr().out)["payload"]
+    (problem,) = verified["detached_problems"]
+    assert verified["review_binding"] == "passed"
+    assert verified["review_assessment"] == "failed"
+    assert problem["code"] == failure["code"]
+    assert problem["assessment"] == failure["assessment"]
+    assert verified["action"] == failure["action"]
 
 
 def test_detached_authoring_requires_an_explicit_decision_on_current_bytes(
@@ -496,7 +584,9 @@ def test_detached_authoring_requires_an_explicit_decision_on_current_bytes(
         api.finalize_review(production, draft, root / "new.json")
 
 
-def test_requested_review_and_attachment_are_assessed_independently(production: Path) -> None:
+def test_requested_review_and_attachment_are_assessed_independently(
+    production: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     root = production.parent
     approval, declaration, report = (
         root / "approval.json",
@@ -513,6 +603,7 @@ def test_requested_review_and_attachment_are_assessed_independently(production: 
     )
     assert valid.disposition == "eligible"
     assert valid.review_binding == valid.attachment_binding == "passed"
+    assert valid.action is None
 
     report.write_bytes(b"Changed bytes")
     failed = api.verify_evidence(
@@ -522,6 +613,34 @@ def test_requested_review_and_attachment_are_assessed_independently(production: 
     assert failed.attachment_binding == "failed"
     assert failed.disposition == "incomplete"
     assert failed.outcome_kind == "errors"
+    (problem,) = failed.detached_problems
+    assert problem.code == "attachment-binding"
+    assert failed.reason == problem.message
+    assert failed.action == problem.action
+    assert "prepare a matching attachment declaration" in (failed.action or "")
+    command = [
+        "evidence",
+        "verify",
+        str(production),
+        "--review",
+        str(approval),
+        "--external-validator",
+        str(declaration),
+        str(report),
+    ]
+    assert main(command) == 2
+    observed = " ".join(capsys.readouterr().out.split())
+    assert "Distribution incomplete. The external report declaration does not bind" in observed
+    assert "prepare a matching attachment declaration" in observed
+    assert "A detached review of the exact candidate PDF is required." not in observed
+    assert main(["--json", *command]) == 2
+    response = assert_cli_schema(capsys.readouterr().out)
+    assert response["payload"] == failed.as_dict()
+
+    absent = api.verify_evidence(production, external_validator=(declaration, report))
+    assert absent.review_binding == absent.review_assessment == "unmeasured"
+    assert absent.reason == failed.reason
+    assert absent.action == failed.action
 
     approval.write_text(json.dumps(approved | {"decision": "reject", "answers": {}}))
     failed = api.verify_evidence(
@@ -530,13 +649,42 @@ def test_requested_review_and_attachment_are_assessed_independently(production: 
     assert failed.disposition == "blocked"
     assert failed.attachment_binding == "failed"
     assert failed.review_assessment == "passed"
+    assert "reviewer rejected" in failed.reason
+    assert "review blocker" in (failed.action or "")
 
     approval.write_text("{", encoding="utf-8")
     failed = api.verify_evidence(
         production, review=approval, external_validator=(declaration, report)
     )
     assert failed.attachment_binding == failed.review_binding == "failed"
-    assert len(failed.detached_problems) == 2
+    assert [problem.code for problem in failed.detached_problems] == [
+        "attachment-binding",
+        "review-unreadable",
+    ]
+    assert failed.reason == "Cannot read bounded, unambiguous detached review JSON."
+    assert "finalize a review" in (failed.action or "")
+
+
+def test_attachment_failure_does_not_replace_an_automated_block(noncompliant: Path) -> None:
+    declaration = noncompliant.parent / "declaration.json"
+    report = noncompliant.parent / "report"
+    report.write_bytes(b"Invented external validator observation")
+    api.prepare_attachment(
+        noncompliant,
+        report,
+        declaration,
+        tool="External reader",
+        scope="Synthetic",
+        privacy="No private data",
+    )
+    initial = api.verify_evidence(noncompliant)
+    report.write_bytes(b"Changed bytes")
+    failed = api.verify_evidence(noncompliant, external_validator=(declaration, report))
+    assert failed.disposition == initial.disposition == "blocked"
+    assert failed.reason == initial.reason
+    assert failed.action == initial.action
+    assert failed.attachment_binding == "failed"
+    assert failed.outcome_kind == "errors"
 
 
 def test_prepare_refuses_impossible_final_or_draft_size(production: Path, monkeypatch) -> None:

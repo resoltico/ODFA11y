@@ -3,6 +3,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "action": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "advisories": {
       "items": {
         "additionalProperties": false,
@@ -72,6 +82,80 @@
       "items": {
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assessment": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "advisories_without_rationale": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "disallowed_advisories": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "missing_advisories": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "missing_questions": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "rejected_questions": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "unknown_advisories": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "unknown_questions": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "missing_questions",
+                  "unknown_questions",
+                  "rejected_questions",
+                  "missing_advisories",
+                  "unknown_advisories",
+                  "disallowed_advisories",
+                  "advisories_without_rationale"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "code": {
             "type": "string"
           },
@@ -81,7 +165,9 @@
         },
         "required": [
           "code",
-          "message"
+          "message",
+          "action",
+          "assessment"
         ],
         "type": "object"
       },
@@ -317,7 +403,7 @@
     },
     "schema_version": {
       "enum": [
-        3
+        4
       ]
     }
   },
@@ -334,6 +420,7 @@
     "reviewer_identity",
     "disposition",
     "reason",
+    "action",
     "manifest_sha256",
     "artifact_sha256",
     "review_policy",

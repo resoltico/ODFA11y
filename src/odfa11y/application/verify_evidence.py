@@ -12,13 +12,14 @@ from odfa11y.evidence.manifest import CheckedManifest, inspect_bundle
 from odfa11y.run.ledger import ArtifactRole, RunLedger
 from odfa11y.run.questions import ReviewGroup
 from odfa11y.run.record import ReviewQuestion
-from odfa11y.run.review_plan import Advisory, RunReview, project_review
+from odfa11y.run.review_plan import Advisory, ReviewReadiness, RunReview, project_review
 from odfa11y.run.verification import (
     REVIEW_POLICY,
+    DetachedProblem,
     DetachedRecordProblem,
-    Disposition,
     ExternalValidatorAttachment,
     ReviewAssessmentProblem,
+    ReviewVerdict,
     check_attachment,
     check_run_artifacts,
     evaluate_review,
@@ -30,19 +31,25 @@ from odfa11y.status import OutcomeKind
 type CheckState = Literal["passed", "failed", "unmeasured"]
 
 
-@dataclass(frozen=True, slots=True)
-class DetachedProblem:
-    """A rejected detached binding or assessment."""
+type Disposition = Literal["eligible", "blocked", "incomplete"]
+type SelectedReview = ReviewVerdict | DetachedRecordProblem | None
+type SelectedAttachment = ExternalValidatorAttachment | DetachedRecordProblem | None
 
-    code: str
-    message: str
+REJECTED = "The reviewer rejected distribution of the candidate."
+
+
+@dataclass(frozen=True, slots=True)
+class _Distribution:
+    state: Disposition
+    reason: str
+    action: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class VerificationResult:
     """Independent integrity, stage completeness and human decision evidence."""
 
-    schema_version: Literal[3] = field(default=3, init=False)
+    schema_version: Literal[4] = field(default=4, init=False)
     problems: tuple[str, ...]
     integrity: CheckState
     run_format: CheckState = "unmeasured"
@@ -54,6 +61,7 @@ class VerificationResult:
     reviewer_identity: Literal["absent", "declared"] = "absent"
     disposition: Disposition = "incomplete"
     reason: str = "Complete verified run evidence is required."
+    action: str | None = None
     manifest_sha256: str | None = None
     artifact_sha256: str | None = None
     review_policy: str | None = None
@@ -104,8 +112,6 @@ def inspect_evidence(root: Path) -> VerificationResult | VerifiedEvidence:
             result,
             run_format="passed",
             completeness="passed",
-            disposition="blocked" if projection.readiness.state == "blocked" else "incomplete",
-            reason=projection.readiness.reason,
             artifact_sha256=manifest.files.get(candidate or ""),
             review_policy=REVIEW_POLICY,
             questions=projection.question_ids,
@@ -128,55 +134,103 @@ def verify_evidence(
     snapshot = inspect_evidence(Path(directory))
     if isinstance(snapshot, VerificationResult):
         return snapshot
-    result = snapshot.result
-    problems: list[DetachedProblem] = []
-    if external_validator is not None:
-        descriptor, payload = external_validator
-        try:
-            attached = check_attachment(
-                descriptor,
-                payload,
-                snapshot.manifest,
-                snapshot.run.artifact(ArtifactRole.CANDIDATE_PDF),
-            )
-        except DetachedRecordProblem as error:
-            problems.append(DetachedProblem(error.problem_code, error.message))
-            result = replace(result, attachment_binding="failed")
-        else:
-            result = replace(result, attachment_binding="passed", external_validator=attached)
-    rejection = None
-    if review is not None:
-        try:
-            decision, reason = evaluate_review(
-                read_review(Path(review)),
-                snapshot.manifest,
-                snapshot.run.artifact(ArtifactRole.CANDIDATE_PDF),
-                snapshot.review,
-            )
-        except DetachedRecordProblem as error:
-            assessed = isinstance(error, ReviewAssessmentProblem)
-            problems.append(DetachedProblem(error.problem_code, error.message))
-            result = replace(
-                result,
-                review_binding="passed" if assessed else "failed",
-                review_assessment="failed" if assessed else "unmeasured",
-                reviewer_identity="declared" if assessed else "absent",
-            )
-        else:
-            result = replace(
-                result,
-                review_binding="passed",
-                review_assessment="passed",
-                reviewer_identity="declared",
-            )
-            if decision == "blocked":
-                rejection = reason
-                result = replace(result, disposition="blocked", reason=reason)
-            elif not problems and snapshot.review.readiness.state == "ready":
-                result = replace(result, disposition="eligible", reason=reason)
-    return replace(
-        result,
-        detached_problems=tuple(problems),
-        problems=tuple(problem.message for problem in problems)
-        + ((rejection,) if rejection else ()),
+    candidate = snapshot.run.artifact(ArtifactRole.CANDIDATE_PDF)
+    reviewed = _selected_review(review, snapshot, candidate)
+    attached = _selected_attachment(external_validator, snapshot.manifest, candidate)
+    decision = _distribution(snapshot.review.readiness, reviewed, attached)
+    detached_problems = tuple(
+        selected.problem
+        for selected in (attached, reviewed)
+        if isinstance(selected, DetachedRecordProblem)
     )
+    review_binding, assessment, reviewer = _review_checks(reviewed)
+    return replace(
+        snapshot.result,
+        review_binding=review_binding,
+        review_assessment=assessment,
+        reviewer_identity=reviewer,
+        attachment_binding=_attachment_check(attached),
+        external_validator=attached if isinstance(attached, ExternalValidatorAttachment) else None,
+        detached_problems=detached_problems,
+        problems=tuple(problem.message for problem in detached_problems)
+        + ((REJECTED,) if reviewed == "reject" else ()),
+        disposition=decision.state,
+        reason=decision.reason,
+        action=decision.action,
+    )
+
+
+def _selected_review(
+    review: str | Path | None, snapshot: VerifiedEvidence, candidate: str | None
+) -> SelectedReview:
+    if review is None:
+        return None
+    try:
+        return evaluate_review(
+            read_review(Path(review)), snapshot.manifest, candidate, snapshot.review
+        )
+    except DetachedRecordProblem as error:
+        return error
+
+
+def _selected_attachment(
+    selected: tuple[Path, Path] | None, manifest: CheckedManifest, candidate: str | None
+) -> SelectedAttachment:
+    if selected is None:
+        return None
+    descriptor, payload = selected
+    try:
+        return check_attachment(descriptor, payload, manifest, candidate)
+    except DetachedRecordProblem as error:
+        return error
+
+
+def _review_checks(
+    reviewed: SelectedReview,
+) -> tuple[CheckState, CheckState, Literal["absent", "declared"]]:
+    if reviewed is None:
+        return "unmeasured", "unmeasured", "absent"
+    if isinstance(reviewed, ReviewAssessmentProblem):
+        return "passed", "failed", "declared"
+    if isinstance(reviewed, DetachedRecordProblem):
+        return "failed", "unmeasured", "absent"
+    return "passed", "passed", "declared"
+
+
+def _attachment_check(attached: SelectedAttachment) -> CheckState:
+    if attached is None:
+        return "unmeasured"
+    return "failed" if isinstance(attached, DetachedRecordProblem) else "passed"
+
+
+def _distribution(
+    readiness: ReviewReadiness,
+    reviewed: SelectedReview,
+    attached: SelectedAttachment,
+) -> _Distribution:
+    if readiness.state == "blocked":
+        return _Distribution("blocked", readiness.reason, readiness.action)
+    if reviewed == "reject":
+        return _Distribution(
+            "blocked", REJECTED, "Resolve the recorded review blocker before another decision."
+        )
+    if readiness.state == "incomplete":
+        return _Distribution("incomplete", readiness.reason, readiness.action)
+    if isinstance(reviewed, DetachedRecordProblem):
+        return _Distribution(
+            "incomplete",
+            reviewed.message,
+            reviewed.problem.action or "Prepare and finalize a review for the verified bundle.",
+        )
+    if isinstance(attached, DetachedRecordProblem):
+        return _Distribution(
+            "incomplete",
+            attached.message,
+            attached.problem.action or "Check the attachment declaration and report. Verify again.",
+        )
+    if reviewed == "approve":
+        return _Distribution(
+            "eligible",
+            "Production gates and the bound review approved distribution of the candidate.",
+        )
+    return _Distribution("incomplete", readiness.reason, readiness.action)

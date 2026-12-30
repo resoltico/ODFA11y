@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+from collections.abc import Set
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import cache
@@ -15,7 +16,13 @@ from jsonschema.protocols import Validator
 
 from odfa11y.capture import capture_source
 from odfa11y.contracts import Length, Pattern, decode
-from odfa11y.errors import Failure, PackageError, ToolFailure
+from odfa11y.errors import (
+    Failure,
+    PackageError,
+    ReviewAssessmentFailure,
+    ReviewAssessmentIds,
+    ToolFailure,
+)
 from odfa11y.evidence.manifest import (
     CheckedManifest,
     DuplicateEvidenceKey,
@@ -50,7 +57,30 @@ REVIEW_POLICY = "production-2"
 ReviewContract = Literal["artifact-review-2026-12-explicit-decision"]
 REVIEW_CONTRACT = get_args(ReviewContract)[0]
 
-type Disposition = Literal["eligible", "blocked", "incomplete"]
+type ReviewVerdict = Literal["approve", "reject"]
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewEntryIds:
+    """IDs declared by the author, including unanswered draft entries."""
+
+    questions: Set[str]
+    advisories: Set[str]
+
+
+@dataclass(frozen=True, slots=True)
+class DetachedProblem:
+    """A rejected detached binding or assessment."""
+
+    code: str
+    message: str
+    action: str | None = None
+    assessment: ReviewAssessmentIds | None = None
+
+    @property
+    def details(self) -> tuple[str, ...]:
+        """Provide concise human diagnostic detail for this problem."""
+        return self.assessment.brief if self.assessment else ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,17 +200,42 @@ def _validation_problem(root: Path, run: RunLedger, manifest: CheckedManifest) -
 class DetachedRecordProblem(PackageError):
     """A detached record has a specific contract, binding or assessment defect."""
 
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.problem_code = code
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        action: str | None = None,
+        assessment: ReviewAssessmentIds | None = None,
+    ) -> None:
+        super().__init__(message, problems=assessment.brief if assessment else ())
+        self.problem = DetachedProblem(code, self.message, action, assessment)
 
     def as_record(self) -> Failure:
         """Expose the specific problem at the public failure boundary."""
-        return replace(super().as_record(), code=self.problem_code)
+        return replace(super().as_record(), code=self.problem.code)
 
 
 class ReviewAssessmentProblem(DetachedRecordProblem):
     """The decision binds to the evidence, but its assessment is invalid."""
+
+    def __init__(
+        self, code: str, message: str, *, action: str, assessment: ReviewAssessmentIds
+    ) -> None:
+        super().__init__(code, message, action=action, assessment=assessment)
+        self.assessment = assessment
+        self.action = action
+
+    def as_record(self) -> ReviewAssessmentFailure:
+        """Preserve exact assessment differences in the invocation failure."""
+        return ReviewAssessmentFailure(
+            self.problem.code,
+            self.message,
+            self.outcome_kind,
+            problems=self.problems,
+            assessment=self.assessment,
+            action=self.action,
+        )
 
 
 def read_review(path: Path) -> object:
@@ -202,7 +257,9 @@ def evaluate_review(
     manifest: CheckedManifest,
     candidate: str | None,
     projection: RunReview,
-) -> tuple[Disposition, str]:
+    *,
+    entries: ReviewEntryIds | None = None,
+) -> ReviewVerdict:
     if not isinstance(value, dict) or value.get("contract") != REVIEW_CONTRACT:
         raise DetachedRecordProblem(
             "review-contract",
@@ -211,7 +268,14 @@ def evaluate_review(
     try:
         record = decode(ReviewDecision, value, label="review", error=PackageError)
         timestamp = datetime.fromisoformat(record.reviewed_at)
-        for text in (record.reviewer, record.rationale, *record.exceptions.values()):
+        declared = entries or ReviewEntryIds(record.answers.keys(), record.exceptions.keys())
+        for text in (
+            record.reviewer,
+            record.rationale,
+            *record.exceptions.values(),
+            *declared.questions,
+            *declared.advisories,
+        ):
             text.encode("utf-8")
     except (ValueError, PackageError, RecursionError) as error:
         raise DetachedRecordProblem(
@@ -236,43 +300,71 @@ def evaluate_review(
         raise DetachedRecordProblem(
             "review-binding", "The review does not bind to this manifest and candidate PDF."
         )
-    return _assess_review(record, projection)
+    _assess_review(record, projection, declared)
+    return record.decision
 
 
-def _assess_review(record: ReviewDecision, projection: RunReview) -> tuple[Disposition, str]:
+def _assessment_ids(
+    record: ReviewDecision, projection: RunReview, entries: ReviewEntryIds
+) -> ReviewAssessmentIds:
     required = set(projection.question_ids)
+    known_advisories = {item.id for item in projection.advisories}
     allowed = projection.admissible_advisories
-    if record.answers.keys() - required:
-        raise ReviewAssessmentProblem(
-            "review-question-unknown", "The review names an unknown question ID."
+    approving = record.decision == "approve"
+    return ReviewAssessmentIds(
+        missing_questions=tuple(sorted(required - record.answers.keys())) if approving else (),
+        unknown_questions=tuple(sorted(entries.questions - required)),
+        rejected_questions=tuple(
+            sorted(key for key, answer in record.answers.items() if answer == "reject")
         )
-    if record.decision == "approve" and "reject" in record.answers.values():
+        if approving
+        else (),
+        missing_advisories=tuple(sorted(allowed - record.exceptions.keys())) if approving else (),
+        unknown_advisories=tuple(sorted(entries.advisories - known_advisories)),
+        disallowed_advisories=tuple(sorted((entries.advisories & known_advisories) - allowed)),
+        advisories_without_rationale=tuple(
+            sorted(key for key, rationale in record.exceptions.items() if not rationale.strip())
+        ),
+    )
+
+
+def _assess_review(record: ReviewDecision, projection: RunReview, entries: ReviewEntryIds) -> None:
+    ids = _assessment_ids(record, projection, entries)
+    if ids.unknown_questions:
+        raise ReviewAssessmentProblem(
+            "review-question-unknown",
+            "The review names an unknown question ID.",
+            action="Check the current review questions and remove unknown IDs from the decision.",
+            assessment=ids,
+        )
+    if ids.rejected_questions:
         raise ReviewAssessmentProblem(
             "review-contradiction",
             "The decision to approve contradicts a rejected review question.",
+            action="Resolve the rejected questions or record a decision to reject.",
+            assessment=ids,
         )
-    if record.exceptions.keys() - allowed or any(
-        not rationale.strip() for rationale in record.exceptions.values()
-    ):
+    if ids.unknown_advisories or ids.disallowed_advisories or ids.advisories_without_rationale:
         raise ReviewAssessmentProblem(
             "review-exception-invalid",
             "A review exception needs an admissible warning occurrence and a rationale.",
+            action="Check the current advisories and record only admissible, reasoned exceptions.",
+            assessment=ids,
         )
-    if record.decision == "reject":
-        return "blocked", "The reviewer rejected distribution of the candidate."
-    if record.answers.keys() != required:
+    if ids.missing_questions:
         raise ReviewAssessmentProblem(
-            "review-question-unanswered", "Approve only after every required question is accepted."
+            "review-question-unanswered",
+            "Approve only after every required question is accepted.",
+            action="Assess and explicitly accept the unanswered questions before approval.",
+            assessment=ids,
         )
-    if record.exceptions.keys() != allowed:
+    if ids.missing_advisories:
         raise ReviewAssessmentProblem(
             "review-exception-unanswered",
             "Every retained advisory warning requires an explicit exception.",
+            action="Assess the missing advisory occurrences and record their exceptions.",
+            assessment=ids,
         )
-    return (
-        "eligible",
-        "Production gates and the bound review approved distribution of the candidate.",
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -328,5 +420,6 @@ def check_attachment(
         raise DetachedRecordProblem(
             "attachment-binding",
             "The external report declaration does not bind to these report and publication bytes.",
+            action="Verify with the original report or prepare a matching attachment declaration.",
         )
     return attachment

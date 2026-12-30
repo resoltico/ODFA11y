@@ -63,6 +63,55 @@ class Failure:
     details: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class ReviewAssessmentIds:
+    """Canonical identifier differences for an assessment of a bound review."""
+
+    missing_questions: tuple[str, ...] = ()
+    unknown_questions: tuple[str, ...] = ()
+    rejected_questions: tuple[str, ...] = ()
+    missing_advisories: tuple[str, ...] = ()
+    unknown_advisories: tuple[str, ...] = ()
+    disallowed_advisories: tuple[str, ...] = ()
+    advisories_without_rationale: tuple[str, ...] = ()
+
+    @property
+    def brief(self) -> tuple[str, ...]:
+        """List a few identifiers per category for human output."""
+        categories = (
+            ("Unanswered questions", self.missing_questions),
+            ("Unknown question IDs", self.unknown_questions),
+            ("Rejected questions", self.rejected_questions),
+            ("Advisories without exceptions", self.missing_advisories),
+            ("Unknown advisory IDs", self.unknown_advisories),
+            ("Disallowed advisory IDs", self.disallowed_advisories),
+            ("Advisories without rationale", self.advisories_without_rationale),
+        )
+        return tuple(_identifier_brief(label, ids) for label, ids in categories if ids)
+
+
+_BRIEF_IDENTIFIERS = 3
+_BRIEF_ID_LENGTH = 100
+
+
+def _identifier_brief(label: str, ids: tuple[str, ...]) -> str:
+    sample = ", ".join(
+        repr(item[:_BRIEF_ID_LENGTH]) + ("…" if len(item) > _BRIEF_ID_LENGTH else "")
+        for item in ids[:_BRIEF_IDENTIFIERS]
+    )
+    count = len(ids) - _BRIEF_IDENTIFIERS
+    remaining = f" and {count} more" if count > 0 else ""
+    return f"{label} include {sample}{remaining}."
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReviewAssessmentFailure(Failure):
+    """An invocation refused because its bound detached decision is incomplete or invalid."""
+
+    assessment: ReviewAssessmentIds
+    action: str
+
+
 class OdfA11yError(Exception):
     """An expected failure that every application boundary can report."""
 
