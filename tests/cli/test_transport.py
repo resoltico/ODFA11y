@@ -1140,7 +1140,7 @@ def test_bash_completion_understands_root_and_leaf_terminators(words, choice) ->
         source "$1"
         shift
         COMP_WORDS=(odfa11y "$@")
-        COMP_CWORD=$(("${#COMP_WORDS[@]}" - 1))
+        COMP_CWORD=$#
         _odfa11y_complete
         printf '%s\n' "${COMPREPLY[@]}"
     """
