@@ -1,9 +1,10 @@
 # Application API
 
 Import `odfa11y.api` for in-process document and evidence operations. Use-case results have `as_dict()` and a typed
-`outcome_kind`. The CLI owns its numeric process exit mapping. Core calls produce
-no terminal output. The API does not import the CLI. Preparation and
-execution can raise the documented [outcome kinds](GLOSSARY.md#outcomekind).
+`outcome_kind`. The CLI owns its numeric process exit mapping. Core calls produce no
+terminal output. Preparation and execution can raise `OdfA11yError` with a typed outcome.
+Completed calls return the use case's result, including independently observed failures.
+See the [outcome kinds](GLOSSARY.md#outcomekind).
 
 ```python
 from odfa11y import api
@@ -17,7 +18,7 @@ integrity = api.verify_evidence("evidence")
 
 | Use case | Result |
 | --- | --- |
-| `audit` | `AuditResult`: input reports, check applicability, failures and plannability. |
+| `audit` | `AuditResult`: input reports, check applicability, failures, plannability and interruption observations. |
 | `plan` | `PlanResult`: source report and an optional bound unanswered template. |
 | `preview_remediation`, `publish_remediation` | `RemediationResult`: edit outcomes, findings, preservation guards and publication state. |
 | `export` | `ExportResult`: published PDF; validation remains a separate request. |
@@ -41,7 +42,9 @@ planning and edits remain unavailable. Unrelated inputs are refused.
 `AuditResult.as_dict()` contains an `inputs` array, for one or several sources.
 The [CLI envelope](CLI.md) owns the single invocation outcome and carries the distinct
 inspection facts in its payload. Each input retains completed
-reports through later failures and exposes core-owned `plannable`. Progress observers receive
+reports through later failures and exposes core-owned `plannable`. An interrupted audit
+identifies any unmeasured input paths in `unmeasured_inputs` and records its inspection
+stop in `interruption`. See [the audit schema](SCHEMAS.md). Progress observers receive
 fixed steps and terminal states, with batch item IDs. Run and batch expose bounded
 `progress_failures` for ordinary callback exceptions. Delivery faults leave assurance
 and committed evidence intact. `SealedRunInterruption` identifies an actual interruption
@@ -66,5 +69,5 @@ committed or confirmed current. Its identity comes from the established journal,
 and its item fields are the durable checkpoint facts in `batch.json`.
 A post-commit failure retains the typed snapshot for that write, including
 the running snapshot when startup stops. A failed final write exposes no
-summary if it did not commit, even if an earlier running checkpoint stays on
-disk. Blocked resumes and incomplete checkpoint scans also return `None`.
+summary if it did not commit. The durable running checkpoint can remain on disk.
+Blocked resumes and incomplete checkpoint scans also return `None`.

@@ -35,37 +35,28 @@ environments, immutable releases or private reporting.
 GitHub release creation uses the scoped workflow token and needs no package-registry
 credentials. Repository settings changes require corresponding authorization.
 
-## Qualify the release inputs
+## Prepare and start a release
 
-Inspect intended files, including hidden paths, for private documents, reports, environment
-files, credentials, virtual environments and build outputs. `.gitignore` limits accidental
-staging; it does not sanitize committed content. The release workflow runs the
-[required development checks](DEVELOPING.md#required-checks) and
-[audit hygiene scans](DEVELOPING.md#audit-hygiene) on the exact release commit.
-Local results do not establish hosted-platform behavior.
+Review the complete candidate commit for unintended files, including private documents,
+evidence, credentials, environments and build outputs. `.gitignore` helps with staging.
+Inspect the actual diff before merging. [Native pins](../tools/native_versions.toml) and
+the [Checks workflow](../.github/workflows/checks.yml) declare tool versions, archive
+digests, runner selection and cache policy. The [Linux installer](../tools/install_libreoffice.py)
+can retry a redirected LibreOffice mirror HTTP 403 while keeping the same archive digest.
 
-Dependency/tool constraints and the lockfile define Python inputs. Native installer pins,
-checksums, runner selection and cache policy are declared in
-[native pins](../tools/native_versions.toml) and [Checks](../.github/workflows/checks.yml). Some native/runner inputs follow their configured
-current distributions; a Python lockfile does not freeze the complete toolchain.
-The [Linux LibreOffice installer](../tools/install_libreoffice.py) retries a redirected mirror's HTTP 403 once at a listed mirror using the same pinned SHA-256.
-
-## Start a release
-
-Merge the intended package version and matching dated changelog section to `main`, then
-dispatch the release workflow once. It qualifies that exact commit before creating a draft;
-there is no separate manual preflight gate run. Automatic pull-request/main checks may also
-run, but their build outputs are not substituted for the release workflow's tested assets.
-
-Dispatch:
+Merge the intended package version and matching dated changelog section to `main`
+through the required PR check. Then dispatch **Checks** once with release enabled.
 
 ```bash
 gh workflow run checks.yml --ref main -f release=true
 ```
 
-The equivalent UI is *Actions → Checks → Run workflow*, selecting `main` and **release**.
-Only manual dispatch on `main` with that input creates a draft. Pushes, tags, pull requests
-and other manual runs run checks without starting a release.
+This dispatch runs all the [required checks](DEVELOPING.md#required-checks) on its
+own exact checkout and qualifies the distributions it attaches to the draft.
+Use the automatically triggered PR checks for merge eligibility. Separate local
+preflight runs and PR-produced packages are unnecessary for this release path.
+Ordinary pushes, tags and pull requests run checks only. The draft job runs only
+for a release-enabled manual dispatch on `main`.
 
 ## What the workflow does
 
@@ -92,38 +83,31 @@ The same [Checks workflow](../.github/workflows/checks.yml) qualifies and create
    with the current gate.
 6. Require the exact tag and release to be unused before attestation. The local bundle
    must still match the preserved identity before the GitHub query and again before
-   attachment. Attestation covers the two distributions. The qualification receipt stays
-   local, and the public `SHA256SUMS` covers the two downloadable distributions.
+   attachment. Attestation and the public `SHA256SUMS` cover the two distributions.
+   The qualification receipt stays in the workflow artifact outside the release assets.
 7. Create a draft targeting the tested full commit SHA with the exact notes, distributions
    and checksums. Re-query its identity and asset inventory, then download every asset and
    compare bytes with the preserved files. The verifier requires the tag to remain absent
    while the release is a draft.
+8. Save the verified bundle as `verified-release-draft-attempt-*` and record its
+   artifact ID and expected qualification identity in the workflow run summary.
 
-The draft job requires **CI gate** and the configured `release` environment. It alone gets
-repository-write and attestation permissions. Attestation failure must be resolved rather
-than bypassed. CodeQL default setup and the scheduled Dependency audit are separate
-repository/security controls; they are not additional jobs inside **CI gate**.
-
-Consumers can verify downloaded assets with:
-
-```bash
-gh attestation verify FILE --repo resoltico/ODFA11y
-sha256sum --check SHA256SUMS
-```
-
-Preserve the tested commit identity and successful workflow run. To recreate the draft
-bundle locally after the job ends, download the qualified `release-distributions-attempt-*` artifact
-from the successful producer attempt
-into `dist/` in a clean checkout of that commit. Run
-`tools.check release --draft-bundle DIRECTORY` in the locked environment and preserve
-the `identity=…` value it prints. Use that value to preflight and verify the bundle.
+The draft job requires **CI gate** and approval from an eligible reviewer in the
+protected `release` environment. CodeQL and the scheduled dependency audit are
+separate repository checks. Use the same workflow run for a failed-job rerun so
+its successful producer artifacts remain available. Rerun a producer only when
+its output is missing or expired.
 
 ## Publish the reviewed draft
 
-Publication requires separate maintainer authorization. The matching changelog section in
-the tested commit is the notes authority; commit history is not a release-note generator.
-Immediately before authorized publication, substitute the tested full commit SHA and
-preserved draft bundle path:
+Confirm the release workflow and its **Verify created draft target and exact tested
+assets** step succeeded for the intended version and commit. Check the draft's
+target, notes from that commit's changelog, and exact artifact inventory. Download
+the verified draft bundle from the successful workflow attempt. Read the tested
+commit from that run and the expected qualification identity from its summary.
+Use those recorded values for the local verifier instead of deriving an expected
+identity from the downloaded bundle. This is a read-only check of the hosted
+draft and needs no repeat build or qualification.
 
 ```bash
 uv run --no-sync python -m tools.github_release draft OWNER/REPO vVERSION \
@@ -131,19 +115,29 @@ uv run --no-sync python -m tools.github_release draft OWNER/REPO vVERSION \
   --expect-identity QUALIFIED_IDENTITY
 ```
 
-The verifier checks the preserved identity and requested tag before querying GitHub. Provenance uses
-its separate attestation check. After successful verification and authorization, publish
-through GitHub. Run the same
-command with `published` afterwards. It requires exact assets/notes and a lightweight or
-peeled annotated tag pointing to the tested commit. Draft verification alone does not
-establish publication; query/download failure leaves the state unverified.
+After successful checks and maintainer authorization, publish through GitHub. Use
+`published` in place of `draft` with the same bundle to verify the exact assets and
+notes and the tag's resolved commit. Confirm the release is public and immutable.
+An unsuccessful query or asset download leaves verification incomplete.
 
-To correct an unpublished draft, verify its draft status and target first. With explicit
-authorization, delete the draft and any unpublished tag created for it, commit the
-correction and rerun full qualification. The uniqueness gate refuses existing drafts;
-rerunning does not replace them. Do not edit notes independently in GitHub or change a
-published tag, release or asset. Published corrections require a new version. Draft/tag
-deletion and publication require corresponding authorization.
+For downloaded distributions, verify the checksums and build provenance:
+
+```bash
+sha256sum --check SHA256SUMS
+gh attestation verify FILE --repo resoltico/ODFA11y
+```
+
+If the saved draft bundle is unavailable, you can deliberately reconstruct it.
+Download the qualified `release-distributions-attempt-*` artifact from the
+successful producer into `dist/` in a clean checkout of the tested commit. Run
+`uv run --no-sync python -m tools.check release --draft-bundle DIRECTORY` and save
+the returned identity. This recovery path reruns local artifact qualification.
+
+To correct an unpublished draft, verify its draft status and target first. With
+explicit authorization, delete the draft and any unpublished tag created for it,
+commit the correction and dispatch qualification for that commit. The uniqueness
+gate refuses existing drafts. Publish corrections to an immutable release under
+a new version.
 
 ## Verify the PyPI handoff
 
@@ -156,26 +150,26 @@ the two distributions. PyPI hands both files to its publisher. The OCI build tak
 verified wheel. An interrupted download or failed verification leaves the destination
 free for a retry.
 
-With `publish` left off, the PyPI workflow prepares the distributions without requesting
-a publishing identity. Run the same preparation locally with Bash, Python 3.11 or newer,
+With `publish` left off, the PyPI workflow prepares the distributions using
+read-only GitHub access. Run the same preparation locally with Bash, Python 3.11 or newer,
 and an authenticated GitHub CLI with `release verify-asset` support:
 
 ```sh
 bash tools/prepare_registry_assets.sh resoltico/ODFA11y vVERSION /path/to/new-dist
 ```
 
-Publishing requires separate authorization, a `pypi` GitHub environment with required reviewers,
-and a PyPI Trusted Publisher configured for `resoltico/ODFA11y`, `pypi.yml` and that
-environment. Configure its protection rules before enrolling the publisher.
-The wheel remains available directly from the immutable GitHub release.
+The immutable GitHub release is the public distribution channel. PyPI promotion
+is unavailable until a protected `pypi` environment with required reviewers and a
+PyPI Trusted Publisher for `resoltico/ODFA11y`, `pypi.yml` and that environment
+are configured. Enable publication only after maintainer authorization.
 
 ## Build the native container locally
 
 Use a verified wheel in `dist/`, a Buildx builder with the OCI exporter, and the
 repository checkout matching the wheel. The image is Linux amd64. The Dockerfile
 pins the Python base and uv images, a Debian package snapshot, and the shared
-LibreOffice and veraPDF installers. The snapshot supplies Java, headless system
-libraries and Liberation fonts.
+LibreOffice and veraPDF installers. The image includes those applications, Java,
+headless system libraries and Liberation fonts. See the [third-party notices](../THIRD-PARTY-NOTICES.md).
 
 ```sh
 bash tools/build_oci.sh odfa11y:local /path/to/odfa11y.oci.tar
@@ -197,8 +191,9 @@ docker run --rm --platform linux/amd64 --network none --read-only \
 ```
 
 The [GHCR workflow](../.github/workflows/ghcr.yml) prepares and retains the verified OCI
-archive from an immutable release that includes the container recipe. The separately
-authorized publish job requires the `ghcr` GitHub environment with required reviewers.
+archive from an immutable release that includes the container recipe. GHCR promotion
+is unavailable until a protected `ghcr` GitHub environment with required reviewers
+is configured. Enable publication only after maintainer authorization.
 Use an independently managed
 positive packaging revision for each image and reference the published digest when
 consuming it. The [reusable audit workflow](../.github/workflows/audit-document.yml)

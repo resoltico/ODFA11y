@@ -15,7 +15,7 @@ TERMS = {
     "evidence bundle": "The declared artifacts of a run with their integrity manifest.",
     "manifest (evidence)": "The bundle version and hashes of its declared files.",
     "batch file": "A file listing independent document identifiers, sources and plans.",
-    "profile": "The selected level of assurance and acceptance strictness for a run.",
+    "profile": "The selected scope of source checks, PDF export and PDF validation for a run.",
     "fidelity": "Preservation of the source properties required by the reviewed policy.",
     "publication": "Making a completed artifact available at the chosen destination.",
     "refusal": "A policy or source condition that prevents the requested action safely.",

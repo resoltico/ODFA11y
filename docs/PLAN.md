@@ -1,7 +1,7 @@
 # Decision plans
 
 `odfa11y plan create SOURCE --output PLAN` writes finding-driven questions to a
-new UTF-8 file. Omit `--output` to print the plan. With shell redirection, the
+new UTF-8 file. Use `--output -` to print the plan. With shell redirection, the
 shell opens the destination and can overwrite an existing file.
 `--all` adds optional overrides for decisions with no raised finding.
 
@@ -11,7 +11,7 @@ target fingerprint. Run `odfa11y plan check SOURCE PLAN` to validate and compile
 the answers before previewing their application.
 
 Plans bind to the exact source bytes. After a source changes, create a fresh plan
-and review the answers against it. Version 1 plans are refused. An answered stale
+and review the answers against it. An answered stale
 fingerprint fails the check. Previews report stale unanswered blocks.
 
 Use `plan format reviewed.toml --output canonical.toml` for canonical rendering of
@@ -20,8 +20,7 @@ an existing plan. Compare independently reviewed answer sets with
 
 Configure your TOML editor to use the [bundled plan-file schema](../src/odfa11y/schemas/plan-file.schema.json)
 from the same checkout or distribution. In an immutable release, use the schema from the
-matching repository tag. The [v0.9.0 schema](https://github.com/resoltico/ODFA11y/blob/v0.9.0/src/odfa11y/schemas/plan-file.schema.json)
-describes the retired version 1 grammar.
+matching repository tag. Generate and review a fresh plan if the installed command refuses its format.
 
 `remediate preview` returns an in-memory candidate preview, resolved/remaining findings,
 unanswered blocks, all outcomes and schema assurance. A requested edit can succeed while
@@ -35,14 +34,13 @@ remain required.
 
 ## Example
 
-
 The SHA-256 value must identify the exact reviewed source bytes. Generate it with
 the `plan create` command; the value below is illustrative.
 
 ```toml
 [plan]
 schema_version = 2
-generator = "0.9.0"
+generator = "0.10.0"
 source.sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 [decisions."document.metadata"]
