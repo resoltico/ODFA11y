@@ -81,7 +81,7 @@ def install(version: str, sha256: str, destination: Path) -> Path:
             timeout=TIMEOUT_SECONDS,
         )
     # veraPDF-library #1663: concurrent first launches can race to create defaults.
-    # Remove after the pinned stable release passes concurrent cold-launch checks.
+    # Removal check: https://github.com/resoltico/ODFA11y/issues/61.
     launcher = destination / ("verapdf.bat" if sys.platform == "win32" else "verapdf")
     subprocess.run(  # noqa: S603  Use the exact installed launcher before parallel runs.
         [str(launcher), "--version"],

@@ -30,7 +30,8 @@ tools a specific profile requires.
 - Ordinary native Writer table tracing and real PAC use are unqualified.
   Review tables in the actual PDF and reader.
 
-On a fresh veraPDF installation, run `verapdf --version` once before invoking it in parallel.
+On a fresh veraPDF installation, run `verapdf --version` once with the same user and environment
+that will run the parallel jobs.
 The [pinned installer](../tools/install_verapdf.py) initializes the defaults in one process.
 See the [upstream concurrency issue](https://github.com/veraPDF/veraPDF-library/issues/1663).
 
