@@ -14,7 +14,9 @@ from odfa11y.native import process
 
 @pytest.fixture
 def required_verapdf(
-    external_tool: Callable[..., str], monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+    external_tool: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ) -> None:
     external_tool("verapdf")
     original = process._version_probe
