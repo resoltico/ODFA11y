@@ -212,6 +212,10 @@ def test_draft_creation_requires_successful_state_queries_and_verifies_downloade
     assert "2>&1" not in draft
     assert draft.index("tools.github_release absent") < draft.index("gh release create")
     assert draft.index("gh release create") < draft.index("tools.github_release draft")
+    assert draft.index("tools.github_release draft") < draft.index("Retain the verified draft bundle")
+    assert "name: verified-release-draft-attempt-${{ github.run_attempt }}" in draft
+    assert "QUALIFIED_DRAFT_IDENTITY: ${{ steps.bundle.outputs.identity }}" in draft
+    assert "DRAFT_ARTIFACT_ID: ${{ steps.retain-draft.outputs.artifact-id }}" in draft
 
 
 def test_release_qualification_uses_the_central_checker_and_clean_rebuild_smoke_path() -> None:
