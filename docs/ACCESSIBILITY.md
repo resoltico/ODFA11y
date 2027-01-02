@@ -34,8 +34,8 @@ relationships require native editing; no retargeting is inferred.
 
 Effective language resolves paragraph and nested inline styles through named, automatic
 and direct formatting, separately for western/Asian/complex channels. Target decisions
-create isolated verifiable styles and retain wording/unrelated overrides. No registry
-lookup, alias rewriting or language guessing occurs. Native reload can normalize language tags. Inspect actual PDF language separately; source
+create isolated verifiable styles and retain wording/unrelated overrides. Audit uses the bundled
+registry for membership. No network lookup, alias rewriting or language guessing occurs. Native reload can normalize language tags. Inspect actual PDF language separately; source
 preservation does not establish exact language-tag retention by the exporter.
 
 Target-language ordinals require a separate reviewed plan from linkification, spacer

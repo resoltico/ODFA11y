@@ -1,79 +1,84 @@
 # Document workflow
 
-Restore the [locked environment](../README.md#start-here) and keep the original source.
-Commands recognize packaged/flat ODF by declared media type and PDF by content.
+[Install ODFA11y](../README.md#start-here) and keep the original document. Use
+[the bundled walkthrough](WALKTHROUGH.md#installed-wheel-source-only-walkthrough)
+to practise without installing any native applications. Commands accept packaged
+and flat ODF, and audit recognizes PDF input by its contents.
 
 ## Audit
 
 ```sh
-uv run --no-sync odfa11y --json audit original.odt --schema > before.json
-uv run --no-sync odfa11y plan create original.odt --output reviewed.toml
+odfa11y audit original.odt --schema
+odfa11y plan create original.odt --output reviewed.toml
 ```
 
-Audit is read-only. Reports contain registered rules, [logical locations](RULES.md#locations),
-typed facts and open questions. Paragraph style diagnostics are part of text audits.
-Multiple inputs retain completed reports through later input/tool failures. CLI JSON is a
-single [CLI envelope](CLI.md) on stdout. Its audit payload contains the `inputs` array
-for one or several inputs, matching the [audit result](API.md).
-[SARIF](SARIF.md) requires source preflight and refuses partial output on execution failure.
+Audit reads the source and reports findings, [logical locations](RULES.md#locations),
+observations and review questions. Use `odfa11y --json audit` for one structured
+[CLI response](CLI.md). With multiple inputs, completed reports survive a later
+failure or interruption. [SARIF output](SARIF.md) requires source preflight.
 
 ## Review and apply
 
-Edit the [plan](PLAN.md): headers and fingerprints are already live. Replace the unanswered marker with
-reviewed values in each question you answer. Unanswered blocks remain inert. Source
-binding and fingerprints are mandatory; appearance does not establish intended semantics.
+Open the [plan](PLAN.md) in a text editor. Replace `unanswered = true` only in
+questions you can answer. Keep the generated source hash and fingerprints. Check
+the plan against the exact source before applying it.
 
 ```sh
-uv run --no-sync odfa11y remediate preview original.odt --plan reviewed.toml
-uv run --no-sync odfa11y remediate publish original.odt --plan reviewed.toml --output reviewed.odt
+odfa11y plan check original.odt reviewed.toml
+odfa11y remediate preview original.odt --plan reviewed.toml
 ```
 
-Outcomes are `applied`, `unchanged` or `failed`. A candidate with any operation,
-preservation or applicable schema failure is unpublished. Later independent outcomes
-remain recorded. A passing preview exits 0 with `publication="preview"`; a refusal exits 2.
-Use a separate reviewed plan for structural edits and ordinal language/link descriptions;
-see [preservation boundaries](ACCESSIBILITY.md#preservation-boundaries).
-
-## Check the publication
-
-```sh
-uv run --no-sync odfa11y doctor
-uv run --no-sync odfa11y export reviewed.odt reviewed.pdf
-uv run --no-sync odfa11y audit reviewed.pdf --pdf-target ua1 --strict
-uv run --no-sync odfa11y compare original.odt reviewed.odt --diff-dir differences
-```
-
-Export requests tagging/PDF/UA-1. Check the actual PDF, the independent validator and
-[fidelity](FIDELITY.md). [Native capability probes](CAPABILITIES.md) measure selected exporter behavior on the
-installed tools; their results never waive a document-level failure.
+Preview shows proposed changes and remaining findings without writing a candidate.
+An edit can be applied while a related finding remains. Inspect both before continuing.
 
 ## Retain evidence
 
+Use one run to apply the plan, inspect the candidate and retain the evidence. Select
+the profile required for your task. Start with `source` to review the ODF candidate.
+
 ```sh
-uv run --no-sync odfa11y run original.odt --plan reviewed.toml \
-  --output-dir evidence --profile production
-uv run --no-sync odfa11y evidence verify evidence
+odfa11y run original.odt --plan reviewed.toml --output-dir evidence --profile source
+odfa11y evidence verify evidence
 ```
 
-| Profile | Required assurance |
+| Profile | Required work |
 | --- | --- |
-| `source` | Source inspection, remediation and candidate audit. |
-| `pdf` (default) | Source work plus native export, PDF audit and fidelity checks. |
-| `production` | All stages plus required veraPDF. |
+| `source` | Source inspection, remediation, and candidate audit. |
+| `pdf` (default) | Source work, native export, PDF audit, and fidelity checks. |
+| `production` | All stages, including independent veraPDF validation. |
 
-The warning policy is independent of workflow depth. `review` records warnings for
-human disposition and `strict` makes them gate failures. The PDF target is selected
-separately. Native publication availability depends on the qualified toolchain and family.
+The warning policy is independent of profile. `review` records warnings for human
+disposition. `strict` makes them gate failures. Export targets depend on the document
+family and the [qualified native toolchain](QUALIFICATION.md).
 
-Source findings inform remediation; the candidate audit gates acceptance. Stages run whenever
-their declared inputs exist: candidate findings do not prevent export, and validator failures do
-not prevent fidelity. A refused candidate is never exported. Unsupported stages are
-`not-applicable`; production requires PDF assurance. Required tools and plans are checked
-before a run publishes output; batch preparation failures appear only in `batch.json`. [Evidence](EVIDENCE.md) retains completed artifacts and failures when the
-output location can be safely published. Integrity verification checks recorded bytes.
-Read the recorded `REVIEW.html` offline and perform the [human checks](ACCESSIBILITY.md#human-acceptance).
-Use the [detached workflow](EVIDENCE.md#record-the-review-of-a-publication) to prepare and
-finalize your decision, then verify the exact bundle with that review.
+Source findings inform remediation. Candidate findings gate acceptance. Independent
+stages can still run when their inputs exist, so a failed validator does not prevent
+fidelity comparison. A candidate refused by remediation guards is unavailable for
+export. Preparation failures have no item bundle and appear in the live batch result
+and `batch.json` for [batch runs](BATCH.md).
+
+Open the recorded `REVIEW.html` in a browser. Verification checks the retained bytes
+and reports distribution disposition separately. A verified bundle can still be
+blocked or incomplete for distribution. Perform the [human checks](ACCESSIBILITY.md#human-acceptance)
+and [record a detached review](EVIDENCE.md#record-the-review-of-a-publication) for
+a candidate PDF that is ready to review.
+
+## Check the publication
+
+Use standalone commands when you need one operation instead of an evidence run.
+Supply a reviewed source candidate and the appropriate native tools.
+
+```sh
+odfa11y doctor
+odfa11y remediate publish original.odt --plan reviewed.toml --output reviewed.odt
+odfa11y export reviewed.odt reviewed.pdf
+odfa11y audit reviewed.pdf --pdf-target ua1 --strict
+odfa11y compare original.odt reviewed.odt --diff-dir differences
+```
+
+A guarded remediation publishes to the selected destination. A native export asks
+LibreOffice for PDF/UA-1. Assess the actual result with the validator,
+[fidelity policy](FIDELITY.md), and a human review of the exported document.
 
 ## Inspect workflow settings
 

@@ -169,17 +169,7 @@ Untracked files are excluded from the build inventory. Contributor documentation
 can still require the whole inventory. `[project].version` is authoritative. Changing it
 is a separately authorized release action. See [Releasing](RELEASING.md).
 
-When `tools.check release` requests notes, `CHANGELOG.md` is an additional resolved
-input. It stays outside the distributions. The release checker uses the selected
-changelog bytes and project version, then writes notes atomically after the rebuild
-and installed-wheel checks pass. Choose a separate notes path away from the inputs
-and artifacts, including the lockfile and installed-wheel example. Artifact-only checks
-do not read the changelog unless notes are requested. Use the dedicated `release` stage
-for `--notes-output` or `--draft-bundle`. Choose one output mode and complete other
-requested checks first. Qualification captures one regular wheel and source archive
-and uses those bytes for inventory, rebuild and installation. `--draft-bundle` publishes
-the pair, `release-notes.md`, `SHA256SUMS`, and the local `qualification.json` together.
-Preserve the printed identity for local preflight and the subsequent release checks.
+For release notes or draft output, follow the [publication procedure](RELEASING.md). It owns output paths, the draft bundle's identity and the hosted release sequence.
 
 ## Audit hygiene
 

@@ -1,7 +1,9 @@
 # Evidence bundles
 
-Use `run --output-dir DIR` to retain decisions, stage outcomes and human-review needs.
-A failed run can produce a valid bundle; integrity does not imply passing gates.
+Use `run --output-dir DIR` to save the run's files together in an evidence bundle.
+Open `REVIEW.html` in your browser to see the run summary, available files, and
+next step. A run can save useful evidence even when a check blocks distribution.
+Keep the bundle together and write reviews or other new records outside it.
 
 ```text
 manifest.json        SHA-256 of every other declared published file
@@ -14,10 +16,38 @@ verapdf.xml          parsed validator XML with diagnostic paths redacted and the
 diff/                declared rendered difference images
 ```
 
-The destination must be absent or empty. A temporary sibling publishes with one rename.
-Completed artifacts survive later gate failures. Unsafe destinations or publication failures
-can prevent publication. [Batch](BATCH.md) requires a new output root; item preparation errors
-appear only in `batch.json`, without a fabricated run or an item bundle.
+Choose an absent or empty destination directory. ODFA11y stages the files next to it
+and publishes them together in one rename. Completed artifacts survive later gate failures.
+Unsafe destinations or write failures can prevent publication. [Batch](BATCH.md) requires
+a new output root. If preparation fails for an item, its error appears in the live batch
+result and, when written, `batch.json`. The item has no run record or evidence bundle.
+
+## Verification and distribution
+
+Start with the bundle's own files:
+
+```sh
+odfa11y evidence verify evidence
+```
+
+`REVIEW.html` shows readiness as recorded during the run. A bundle ready for detached
+review has passed the required production checks and needs a human decision.
+A blocked or incomplete run shows a reference checklist and a next step.
+
+The verifier checks the current files and any review or attachment you explicitly
+select. **Check the distribution disposition before sharing a candidate PDF.**
+
+| Disposition | What it means |
+| --- | --- |
+| `eligible` | Required production checks, a valid approval bound to this PDF, and checks on any selected attachment have passed. Distribution is your decision. |
+| `blocked` | An automated check blocked distribution, or the reviewer rejected this PDF. Follow the reported next step. |
+| `incomplete` | Required evidence or an approval is missing, or selected records failed verification. Follow the reported reason and next step. |
+
+Exit 0 means the selected inspection passed. An intact bundle can still have a
+`blocked` or `incomplete` distribution disposition. Modified files, inconsistent
+artifacts, and invalid selected reviews or attachments fail verification. A valid
+detached rejection also exits 2. In JSON, check `disposition` for the decision and
+`recorded_readiness` for the run's original assessment.
 
 ## Consume the record
 
@@ -77,27 +107,13 @@ export; validator failure does not block fidelity. A source audit that cannot es
 readability supplies no remediation/export input. A refused candidate is never exported.
 In the offline report, each stage heading groups its completion, gate and recorded detail.
 
-## Verification and distribution
-
-Exit 0 from verification means the selected inspection completed successfully. A sealed
-bundle can pass verification when its recorded gates block distribution or review is
-still incomplete. An invalid attachment or detached review, modified files, and inconsistent
-run artifacts fail verification. A valid detached rejection blocks distribution.
-
-Automate distribution decisions against the `disposition` field. Only `eligible` records
-the tested policy's approval for those exact bytes. Distribution remains an operator
-decision. The sealed candidate is evidence even when review is pending or rejected.
-Native Writer table tracing stays unqualified where the PDF lacks independently identifiable
-cell text and an explicit header association. The review sheet requires a separate answer
-for unresolved semantic observations.
-
 ## Contextual review and trace scope
 
 Review IDs include the artifact role and, where applicable, the finding, contrast or semantic
-occurrence. A review names the complete set of IDs from verification. Measured contrast below
-the applicable WCAG minimum is an advisory observation. An unmeasured area still requires
-human review. Standalone PDF audits expose bounded contrast and shared structure observations
-alongside a separate validator report when a target is selected.
+occurrence. An approval accounts for the complete required set of IDs from verification.
+Measured contrast below the applicable WCAG minimum is an advisory observation. An unmeasured
+area still requires human review. Standalone PDF audits expose bounded contrast and shared
+structure observations alongside a separate validator report when a target is selected.
 
 Writer figure and link traces preserve independently matched source and candidate locations,
 expected and observed values, PDF object numbers, and the identity and source fingerprint of
@@ -142,10 +158,6 @@ destinations or source-only inspection/remediation. See
 
 ## Verify recorded files
 
-```sh
-uv run --no-sync odfa11y evidence verify evidence
-```
-
 The manifest has exactly `{"bundle_version": 1, "files": {…}}`, with normalized relative
 paths and 64-hex digests. Missing, modified, unlisted, unsafe, linked or special files produce
 status 2. Only root `manifest.json` is exempt; nested manifests are ordinary data.
@@ -163,31 +175,50 @@ structured kind/family. Captured identity is recorded separately as `source_name
 
 ## Record the review of a publication
 
-Open the candidate PDF using the reader and assistive technology combination you
-are evaluating. The offline `REVIEW.html` shows the recorded readiness, inventory and
-work for reviewers. A blocked run shows its blocker before the reference checklist.
-When detached review cannot start, the reference checklist keeps the question and warning
-occurrence IDs visible. Those warning rows become required exceptions only for a review-ready
-bundle.
-The page is sealed for that run. Use `evidence verify` for current file
-integrity, review binding and distribution disposition.
+When verification reports “A detached review of the exact candidate PDF is required,”
+the production bundle is ready for human review. Open the candidate PDF using the reader
+and assistive technology you are evaluating.
+Use **Human checklist** in `REVIEW.html` to find the required tasks and any warning
+exceptions. A run that cannot start review instead shows **Checklist reference**,
+which keeps the question and warning IDs visible while you resolve the reported problem.
 
-Prepare an unanswered draft from a review-ready production bundle, then review the
-actual artifacts. Keep detached records outside the bundle and choose fresh destinations.
+Create a draft outside the evidence directory. Choose a filename that does not
+already exist:
 
 ```sh
 odfa11y evidence prepare-review evidence --output draft.json
-# Record your decision, reviewer, UTC time, rationale and assessed answers in draft.json.
+```
+
+Open `draft.json` in a text editor. Keep the generated IDs, file hashes, and
+other generated fields. Edit these values in the draft you have:
+
+| Field | What to enter |
+| --- | --- |
+| `reviewer` | Your name as a nonblank JSON string. This is a declaration of identity. |
+| `reviewed_at` | The actual review time in UTC, for example `"2027-01-02T14:30:00Z"`. |
+| `decision` | `"approve"` when you can accept all required observations, or `"reject"` when your review identifies a reason to block distribution. |
+| `rationale` | A nonblank explanation of the decision, including the decisive issue for a rejection. |
+| `answers` | Replace `null` with `"accept"` for every required question to approve. When rejecting, record only the answers you assessed as `"accept"` or `"reject"` and leave the rest as `null`. |
+| `exceptions` | For approval, replace each `null` with a nonblank explanation of why you accept that exact warning. Follow its link in the checklist to inspect the finding. For rejection, you may leave these values as `null`. |
+
+Under the review warning policy, each required exception belongs to one finding
+occurrence. The strict policy blocks warnings at the applicable gate and disallows
+review exceptions. Unanswered entries are excluded from a final rejection.
+
+Finalize the draft to a new file outside the bundle and verify the result:
+
+```sh
 odfa11y evidence finalize-review evidence draft.json --output review.json
 odfa11y evidence verify evidence --review review.json
 ```
 
-Approval requires explicit acceptance of every current question and a nonblank
-rationale for every admissible warning occurrence. The checklist displays one exception
-for each required occurrence, linked to that exact finding. For a rejection, record the
-decisive blocker and any answers actually assessed. Unanswered entries are excluded
-from a final rejection. The draft's displayed context helps reviewers find the
-occurrences. The UTF-8 draft is indented with each answer and exception on its own line.
+The [verification result](#verification-and-distribution) determines the current
+disposition for the exact PDF. The sealed report remains a record of the run and its
+original checklist. Use `--review review.json` each time you want to verify that review.
+
+### Draft and review formats
+
+The UTF-8 draft is indented with each answer and exception on its own line.
 Preparation checks that the initial and minimally completed drafts each fit 8 MiB
 and that the minimally completed final decision fits 512 KiB. Finalization measures
 the actual edited UTF-8 file, including its line endings, before checking the
@@ -199,8 +230,7 @@ decision against the bundle's current facts and digests. The
 manifest and PDF digests, the review policy, stable question and advisory references,
 required exception IDs, and grouped occurrence context. It separates recorded readiness
 from current disposition and provides a reason code and permitted recovery action.
-No approval file is selected implicitly. Both of the
-detached writing steps refuse an occupied destination.
+Both detached writing steps refuse an occupied destination.
 
 Regenerate evidence from the original source if verification refuses the run
 contract. Use a fresh output directory and prepare a new detached review against
@@ -227,22 +257,12 @@ or the `text-contrast` fact's `contrast` list, including any measured contrast p
 The source, candidate and PDF reports are in the `audit-source`, `audit-remediated`
 and `audit-pdf` stages respectively.
 
-Eligibility requires verified, passing production evidence, a valid bound approval
-and any requested attachment checks to pass. A definite automated or reviewer
-rejection blocks distribution; missing production assurance or approval otherwise
-leaves it incomplete. A verification exit of 0 means the selected inspection passed.
-Inspect disposition before distribution. A valid reviewer rejection exits 2. A
-reviewer name is a declaration. Distribution remains an operator action.
+## Evidence limits and private validator output
 
 The publisher and verifier both accept a maximum of 32 MiB for `run.json`. This
 limit counts the redacted UTF-8 bytes, including formatting and the last newline.
 An oversized record fails with `evidence-size-exceeded` before the bundle is sealed.
 Use smaller independently reviewed source documents to produce evidence.
-
-The verify output lists admissible advisory occurrences when the warning policy allows them.
-Under the review policy, an approval requires a nonblank rationale keyed by each listed
-occurrence in the detached record. The original observation and effective policy stay in
-evidence. The strict policy blocks on warning findings and does not accept review exceptions.
 
 For a separate private forensic copy, a production run can use
 `--private-validator-report /private/directory/report.xml`. Create and restrict that directory
@@ -261,6 +281,8 @@ The Python API raises `PrivateValidatorReportError` with the original `RunRecord
 structured `outcome`. Keep using the sealed evidence for verification and review.
 To obtain a new private report, run production again with a fresh evidence directory and a
 fresh private destination. Any new detached review must bind to its own evidence.
+
+## Attach an independent validator report
 
 An outside validator report can be bound as a detached attachment:
 

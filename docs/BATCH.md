@@ -31,8 +31,9 @@ when its bundle is promoted, including on recovery. Items execute serially
 with independent captures and destinations.
 
 The version 4 `batch.json` records the immutable journal identity, profile, lifecycle,
-pending and remaining IDs, typed item outcomes, failures and relative evidence references. A preparation failure appears there alone:
-there is no item bundle or fabricated run. Successfully prepared items are ordinary
+pending and remaining IDs, typed item outcomes, failures and relative evidence references.
+A preparation failure is recorded in the live result and summary. It creates no item bundle
+or run record. Successfully prepared items are ordinary
 [runs](EVIDENCE.md), including evidence for later gate failures. A settled run is
 `recorded` regardless of its gate outcome. A terminal preparation failure is `refused`.
 The strongest
@@ -67,9 +68,7 @@ Each entry may specify `options = { warning_policy = "strict", timeout = 30 }`.
 Those are the only per-item overrides. A timeout applies to native work in the
 `pdf` and `production` profiles. A source-profile item that explicitly sets a
 timeout is refused. Other items can still complete, and the journal retains the
-refusal. Restore a matching manifest and execution context for resume. Start a
-fresh batch when an earlier run ignored a timeout that the current profile
-refuses.
+refusal. Resume requires the same manifest and execution context.
 
 `odfa11y batch generate-plans manifest.toml --output-dir plans` creates fresh source-bound
 question files under their item IDs. The destination must be absent when the
@@ -98,11 +97,11 @@ written when execution starts or stops. Its `journal_sha256` hashes the canonica
 JSON identity used to bind each item. It is independent of journal file indentation and
 binds ownership within the local workflow. After a forced kill, the summary can lag the
 journal. Resume can repair a missing summary or refresh an earlier snapshot of the same
-journal. A foreign summary, even with the same item IDs, refuses replacement. A version 3
-summary has no journal binding and refuses resume. Start in a fresh output directory and keep
-the old evidence for separate verification. Once the resume identity matches, the command
-verifies existing item observations before continuing work. It adopts a matching bundle that
-already reached its final directory. It promotes matching sealed staging bytes
+journal. A present summary must be bound to the journal. A foreign summary, even with
+the same item IDs, refuses replacement. If the existing summary lacks that binding,
+start in a fresh output directory and retain its evidence for separate verification.
+After matching the identity, resume verifies existing item observations before
+continuing work. It adopts a matching bundle that already reached its final directory. It promotes matching sealed staging bytes
 only to an absent destination. A promotion receipt must match the bundle's
 manifest digest.
 

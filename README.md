@@ -1,55 +1,63 @@
 # ODFA11y
 
-Audit OpenDocument sources, record human decisions, apply guarded changes and check
-native PDF/UA-1 and qualified Writer PDF/UA-2 exports. ODFA11y supports text, spreadsheet, presentation, drawing,
-formula, chart, image and database source audits. Export support and measured limits
-are described in [Accessibility](docs/ACCESSIBILITY.md).
+ODFA11y finds accessibility issues in OpenDocument files and keeps a record of what
+was checked. It can apply reviewed edits to a separate copy, check a LibreOffice PDF
+export, and package the results for human review.
 
-Each invocation processes explicit inputs and outputs. Plans, sealed evidence and
-detached reviews are durable files the operator keeps. Batch recovery reads the
-journal in the chosen output directory when explicitly requested. See the [run
-state and native inputs](docs/ARCHITECTURE.md#runs-and-native-transport).
+Source audits cover text, spreadsheets, presentations, drawings, formulas, charts,
+images and databases. Native export and validation depend on the format and the tools
+installed. See [Accessibility](docs/ACCESSIBILITY.md) for supported combinations.
 
 ## Start here
 
-Install the published v0.9.0 wheel on Python 3.15 or newer. These commands use the
-immutable GitHub release and verify the downloaded wheel before installation.
+Install the wheel from the [GitHub release](https://github.com/resoltico/ODFA11y/releases/tag/v0.10.0)
+using Python 3.15 or newer. With an authenticated GitHub CLI and a POSIX shell:
 
 ```sh
-gh release download v0.9.0 --repo resoltico/ODFA11y --pattern '*.whl'
-gh release verify-asset v0.9.0 odfa11y-0.9.0-py3-none-any.whl --repo resoltico/ODFA11y
+gh release download v0.10.0 --repo resoltico/ODFA11y --pattern '*.whl'
+gh release verify-asset v0.10.0 odfa11y-0.10.0-py3-none-any.whl --repo resoltico/ODFA11y
 python3.15 -m venv .venv
-.venv/bin/python -m pip install ./odfa11y-0.9.0-py3-none-any.whl
-.venv/bin/odfa11y audit original.odt --schema
+.venv/bin/python -m pip install ./odfa11y-0.10.0-py3-none-any.whl
+. .venv/bin/activate
 ```
 
-The stable v0.9.0 wheel does not contain the bundled sample or the current plan grammar.
-The commands below are for this development checkout. Install
-[uv](https://docs.astral.sh/uv/getting-started/installation/) first.
+[Windows setup and the complete example](docs/WALKTHROUGH.md#installed-wheel-source-only-walkthrough)
+are in the walkthrough. To try the installed command in a fresh directory:
 
 ```sh
-uv sync --locked
-uv run --no-sync odfa11y audit original.odt --schema
-uv run --no-sync odfa11y plan create original.odt --output reviewed.toml
-# Replace unanswered markers only where you have a reviewed answer.
-uv run --no-sync odfa11y plan check original.odt reviewed.toml
-uv run --no-sync odfa11y remediate preview original.odt --plan reviewed.toml
-uv run --no-sync odfa11y run original.odt --plan reviewed.toml \
-  --output-dir evidence --profile pdf
-uv run --no-sync odfa11y evidence verify evidence
+odfa11y example copy first-run.fodt
 ```
 
-For a first run with the locally built development wheel, use the [bundled sample](docs/WALKTHROUGH.md#installed-wheel-source-only-walkthrough).
+The sample audit reports a missing title and exits 2.
 
-Python 3.15 or newer is required; [.python-version](.python-version) selects the development
-interpreter. Source audits need no office application. Native work needs
-LibreOffice 26.8 or newer; PDF validation needs [veraPDF](https://verapdf.org/) and Java.
-Run `uv run --no-sync odfa11y doctor` to identify tools and measure exporter capabilities.
+```sh
+odfa11y audit first-run.fodt --schema
+```
 
-Plans bind to the exact reviewed source. Remediation preserves protected content and
-publishes candidates passing preservation and schema guards to a separate destination.
-A preview leaves the candidate in memory. Production runs require veraPDF. Select strict warning enforcement with `--warning-policy strict`; review the retained
-`REVIEW.html` and actual publication before distribution. Machine checks do not certify accessibility.
+Create the plan:
+
+```sh
+odfa11y plan create first-run.fodt --output reviewed.toml
+```
+
+Open `reviewed.toml`, find the document metadata question, and replace
+`unanswered = true` in that block with
+`title = "Garden volunteer orientation"`. Then run:
+
+```sh
+odfa11y plan check first-run.fodt reviewed.toml
+odfa11y run first-run.fodt --plan reviewed.toml --output-dir evidence --profile source
+odfa11y evidence verify evidence
+```
+
+Open `evidence/REVIEW.html` in a browser. The source-only run keeps the original
+document and writes a candidate plus an evidence bundle. Verification checks the
+bundle and reports distribution disposition separately.
+
+The source-only example needs no office application. Native work requires
+LibreOffice 26.8 or newer. Independent PDF conformance validation uses
+[veraPDF](https://verapdf.org/) and Java. Run `odfa11y doctor` to identify the native
+tools. Use [Development](docs/DEVELOPING.md) to work from a checkout.
 
 ## Compare responsibilities
 
@@ -58,8 +66,8 @@ A preview leaves the candidate in memory. Production runs require veraPDF. Selec
 | Inspect ODF source | Read-only semantic, package and optional schema checks across eight families. | Review authored meaning, layout and unsupported structures in the editor. |
 | Repair source | Apply supplied decisions to a separate candidate through preservation/schema guards. | Choose truthful descriptions, intended structure and navigation. |
 | Export PDF | Invoke supported LibreOffice filters with private captures/profiles. | LibreOffice determines actual font, tagging and layout output. |
-| Validate PDF/UA | Built-in smoke checks plus requested/required veraPDF validation. | veraPDF checks machine-verifiable conformance; people assess usability. |
-| Compare and retain evidence | Compare text, URI targets and optional rendered ink; publish verifiable bundles. | Inspect actual differences, reading order and remaining review items. |
+| Validate PDF/UA | Inspect observable PDF features and run veraPDF when requested or required. | veraPDF checks machine-verifiable conformance; people assess usability. |
+| Compare and retain evidence | Compare text, link destinations and rendered output according to the selected policy. Keep verifiable evidence. | Inspect actual differences, reading order and remaining review items. |
 
 These responsibilities complement one another. A passing source audit, validator or evidence
 hash does not establish an accessible publication on its own.
@@ -88,5 +96,7 @@ Bundled unmodified OASIS schemas retain their [OASIS notice](src/odfa11y/odf/sch
 MathML retains its [W3C notice](src/odfa11y/odf/schemas/mathml/NOTICE.txt), and formula
 classifications their [OASIS notice](src/odfa11y/odf/formula_data/NOTICE.txt).
 [Schema provenance](src/odfa11y/odf/schemas/PROVENANCE.toml) records sources and digests.
-Dependencies and external applications retain their licenses. ODFA11y is not affiliated
-with OASIS, LibreOffice or veraPDF and does not redistribute those applications.
+Dependencies and external applications retain their licenses. The Python wheel and source
+distribution contain ODFA11y and its bundled resources. The optional [native container
+recipe](docs/RELEASING.md#build-the-native-container-locally) also installs LibreOffice and
+veraPDF under their respective licenses.

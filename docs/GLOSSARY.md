@@ -15,7 +15,7 @@
 | fingerprint | A short content identity that detects a target changing after review. |
 | manifest (evidence) | The bundle version and hashes of its declared files. |
 | plan | A source-bound set of human questions, answers and fidelity requirements. |
-| profile | The selected level of assurance and acceptance strictness for a run. |
+| profile | The selected scope of source checks, PDF export and PDF validation for a run. |
 | publication | Making a completed artifact available at the chosen destination. |
 | refusal | A policy or source condition that prevents the requested action safely. |
 | remedy | A typed next action supplied by the producer of an expected failure. |
