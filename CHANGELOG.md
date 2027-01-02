@@ -4,6 +4,7 @@
 
 ### Action required
 
+- Use Pillow 13.1.0 or newer for the imaging security fix (CVE-2026-137940).
 - Use lxml 6.2.1 or newer for XML memory-safety fixes (GHSA-59qx-3jjv-x996, GHSA-27mw-m39x-fm32, GHSA-23p9-v872-36p9, GHSA-p8vp-2pg3-qf7w).
 - Use pypdf 7.4.2 or newer for PDF memory-use fixes, including GHSA-q6rc-4jr6-xr5p, GHSA-qhwx-25gm-r8w7 and GHSA-cqgj-xrgp-fjxw.
 - Regenerate version 1 plans with `plan create` and review answers again. Use `plan check` to compile the new plan before previewing it.
@@ -76,6 +77,7 @@
 
 ### Contributors
 
+- Restore the refreshed lockfile for zizmor 1.34.0.
 - PyPI and GHCR preparation verifies the public checksum receipt and publishes the release distributions locally only after both pass verification.
 - Requalify older draft bundles with `tools.check release --draft-bundle DIRECTORY`. Preserve the returned identity to verify the exact version, notes and distributions.
 - Use `tools.check boundaries` for exact production imports, facade access and external dependency coverage. The optional local pre-commit hook runs the same stage.
