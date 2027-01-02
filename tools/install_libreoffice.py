@@ -19,7 +19,7 @@ RELEASES = "https://download.documentfoundation.org/libreoffice/stable"
 RELEASE_MIRROR = "https://ftp.osuosl.org/pub/tdf/libreoffice/stable"
 
 
-def _download_linux_release(path: str, sha256: str, destination: Path) -> None:
+def _download_release(path: str, sha256: str, destination: Path) -> None:
     try:
         download(f"{RELEASES}/{path}", sha256, destination)
     except HTTPError as error:
@@ -37,7 +37,7 @@ def _download_linux_release(path: str, sha256: str, destination: Path) -> None:
 def _download_macos_archive(destination: Path, pins: dict[str, str]) -> None:
     version = pins["version"]
     filename = f"LibreOffice_{version}_MacOS_aarch64.dmg"
-    download(f"{RELEASES}/{version}/mac/aarch64/{filename}", pins["macos_sha256"], destination)
+    _download_release(f"{version}/mac/aarch64/{filename}", pins["macos_sha256"], destination)
 
 
 def install(destination: Path, *, macos_archive: Path | None = None) -> Path:
@@ -50,7 +50,7 @@ def install(destination: Path, *, macos_archive: Path | None = None) -> Path:
     if sys.platform == "linux":
         archive = destination / "libreoffice.tar.gz"
         filename = f"LibreOffice_{version}_Linux_x86-64_deb.tar.gz"
-        _download_linux_release(f"{version}/deb/x86_64/{filename}", pins["linux_sha256"], archive)
+        _download_release(f"{version}/deb/x86_64/{filename}", pins["linux_sha256"], archive)
         with tarfile.open(archive) as bundle:
             bundle.extractall(destination / "unpacked", filter="data")
         packages = sorted((destination / "unpacked").glob("*/DEBS/*.deb"))
@@ -97,7 +97,7 @@ def install(destination: Path, *, macos_archive: Path | None = None) -> Path:
     if sys.platform == "win32":
         archive = destination / "libreoffice.msi"
         filename = f"LibreOffice_{version}_Win_x86-64.msi"
-        download(f"{RELEASES}/{version}/win/x86_64/{filename}", pins["windows_sha256"], archive)
+        _download_release(f"{version}/win/x86_64/{filename}", pins["windows_sha256"], archive)
         result = subprocess.run(  # noqa: S603  Fixed CI qualification commands; no shell or document-controlled executable.
             ["msiexec.exe", "/i", str(archive), "/qn", "/norestart"],  # noqa: S607  Windows system installer.
             check=False,
