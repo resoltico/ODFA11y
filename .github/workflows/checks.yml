@@ -340,3 +340,18 @@ jobs:
           uv run --no-sync python -m tools.github_release draft "$REPOSITORY" "$RELEASE_TAG"
           --target "$GITHUB_SHA" --bundle "$RUNNER_TEMP/release-draft"
           --expect-identity "$BUNDLE_IDENTITY"
+      - name: Retain the verified draft bundle
+        id: retain-draft
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-release-draft-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-draft/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Report the verified draft identity
+        env:
+          QUALIFIED_DRAFT_IDENTITY: ${{ steps.bundle.outputs.identity }}
+          DRAFT_ARTIFACT_ID: ${{ steps.retain-draft.outputs.artifact-id }}
+        run: |
+          printf 'Verified draft artifact ID %s\nVerified draft identity %s\n' \
+            "$DRAFT_ARTIFACT_ID" "$QUALIFIED_DRAFT_IDENTITY" | tee -a "$GITHUB_STEP_SUMMARY"
