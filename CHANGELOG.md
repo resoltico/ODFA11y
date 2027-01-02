@@ -86,7 +86,7 @@
 - Keep nested CLI modules in the CLI owner and qualify distributions from a staged or clean release snapshot.
 - Use the Python 3.15.3 development pin and uv 0.14.0 with the refreshed lockfile. CI uses Go 1.27.5 and updated setup actions.
 - CI queues macOS verification after other gates pass, using an independently checked LibreOffice installer and the qualified Linux distribution pair.
-- CI retries a refused Linux LibreOffice mirror redirect using the same pinned checksum.
+- CI retries a refused LibreOffice mirror redirect using the same pinned checksum.
 - Download the verified draft bundle and use its run-reported identity to verify release assets without rebuilding them locally.
 - Read Hypothesis statistics in the required CI logs and the weekly exploratory workflow's test artifacts.
 

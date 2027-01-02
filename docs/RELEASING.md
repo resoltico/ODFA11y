@@ -41,8 +41,8 @@ Review the complete candidate commit for unintended files, including private doc
 evidence, credentials, environments and build outputs. `.gitignore` helps with staging.
 Inspect the actual diff before merging. [Native pins](../tools/native_versions.toml) and
 the [Checks workflow](../.github/workflows/checks.yml) declare tool versions, archive
-digests, runner selection and cache policy. The [Linux installer](../tools/install_libreoffice.py)
-can retry a redirected LibreOffice mirror HTTP 403 while keeping the same archive digest.
+digests, runner selection and cache policy. The [LibreOffice installer](../tools/install_libreoffice.py)
+can retry a redirected mirror HTTP 403 while keeping the same archive digest.
 
 Merge the intended package version and matching dated changelog section to `main`
 through the required PR check. Then dispatch **Checks** once with release enabled.

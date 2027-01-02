@@ -106,11 +106,11 @@ def test_refused_libreoffice_mirror_retries_with_the_same_digest(
     digest = hashlib.sha256(content).hexdigest()
 
     if valid:
-        installer._download_linux_release(path, digest, target)
+        installer._download_release(path, digest, target)
         assert target.read_bytes() == content
     else:
         with pytest.raises(ValueError, match="SHA-256"):
-            installer._download_linux_release(path, digest, target)
+            installer._download_release(path, digest, target)
     assert calls == [f"{installer.RELEASES}/{path}", f"{installer.RELEASE_MIRROR}/{path}"]
 
 
@@ -129,7 +129,7 @@ def test_libreoffice_download_leaves_other_responses_as_failures(
 
     monkeypatch.setattr(native_download.urllib.request, "urlopen", response)
     with pytest.raises(HTTPError) as caught:
-        installer._download_linux_release("installer", "0" * 64, tmp_path / "installer")
+        installer._download_release("installer", "0" * 64, tmp_path / "installer")
     caught.value.close()
     assert caught.value.code == status
     assert calls == [f"{installer.RELEASES}/installer"]
