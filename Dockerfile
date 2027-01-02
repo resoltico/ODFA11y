@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:5e83ebcb04b0fe28e3107164df56ad3aac19530f4bc9cb95a60ab5ccf82a929e AS uv
-FROM python:3.15.2-slim-trixie@sha256:3c5426211a36454d7a58b31e306cfefaac2c63b016e9f1a067b652ec602a4d15
+FROM python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 COPY --from=uv /uv /usr/local/bin/uv
 ENV DEBIAN_FRONTEND=noninteractive \

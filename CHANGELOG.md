@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-02
+
 ### Action required
 
 - Use Pillow 13.1.0 or newer for the imaging security fix (CVE-2026-137940).
@@ -19,9 +21,8 @@
 - Use `evidence verify` for recorded evidence and a fresh detached review under the current review contract. Check disposition separately from exit status.
 - Read per-output publication states in CLI version 3, including in an internal failure response. A comparison can complete without difference images.
 - Validate `--json --version` with discovery schema v1 and require the selected capability. Current builds advertise `odfa11y-cli/4` and use v3 command envelopes.
-- Read Audit JSON using `audit-result/4`. Interrupted audits retain observed reports and list unmeasured inputs. Pin the matching workflow and container image.
+- Read JSON audit with `audit-result/4`. Read `unmeasured_inputs` and `interruption` alongside retained reports, and pin the matching workflow and image.
 - Read version 6 verification results for recorded readiness, current disposition, exact review IDs and permitted recovery.
-- Require `audit-result/4` for JSON audit and read `unmeasured_inputs` and `interruption` alongside completed inspection reports.
 - Request `--sarif FILE` or `--sarif -` with `--source-root ROOT`. Accept the recorded inspection exit on successful SARIF 2.1.0 invocations too.
 - Select a destination with `plan create --output` and `plan format --output`. Use `--output -` for raw TOML on human stdout.
 - Read live batch-result/4 for unmeasured IDs and cleanup failures. Use Python’s `BatchRecord.summary` property for the journal-bound summary.
@@ -83,8 +84,10 @@
 - Use `tools.check boundaries` for exact production imports, facade access and external dependency coverage. The optional local pre-commit hook runs the same stage.
 - Declare each owner's dependencies explicitly, including an empty list when appropriate. Keep production type annotations inline.
 - Keep nested CLI modules in the CLI owner and qualify distributions from a staged or clean release snapshot.
-- Use uv 0.14.0 and restore the refreshed lockfile for linting, type checking, tests and audits. CI uses Go 1.27.5 and updated setup actions.
+- Use the Python 3.15.3 development pin and uv 0.14.0 with the refreshed lockfile. CI uses Go 1.27.5 and updated setup actions.
 - CI queues macOS verification after other gates pass, using an independently checked LibreOffice installer and the qualified Linux distribution pair.
+- CI retries a refused Linux LibreOffice mirror redirect using the same pinned checksum.
+- Download the verified draft bundle and use its run-reported identity to verify release assets without rebuilding them locally.
 - Read Hypothesis statistics in the required CI logs and the weekly exploratory workflow's test artifacts.
 
 ## [0.9.0] - 2026-11-17
