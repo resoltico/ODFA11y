@@ -65,6 +65,7 @@ def install(version: str, sha256: str, destination: Path) -> Path:
         The installation directory, which holds the ``verapdf`` launcher.
 
     """
+    destination = destination.resolve()
     with tempfile.TemporaryDirectory(prefix="odfa11y-verapdf-") as scratch:
         work = Path(scratch)
         archive = work / "verapdf.zip"
@@ -79,6 +80,15 @@ def install(version: str, sha256: str, destination: Path) -> Path:
             stdout=sys.stderr,
             timeout=TIMEOUT_SECONDS,
         )
+    # veraPDF-library #1663: concurrent first launches can race to create defaults.
+    # Remove after the pinned stable release passes concurrent cold-launch checks.
+    launcher = destination / ("verapdf.bat" if sys.platform == "win32" else "verapdf")
+    subprocess.run(  # noqa: S603  Use the exact installed launcher before parallel runs.
+        [str(launcher), "--version"],
+        check=True,
+        stdout=sys.stderr,
+        timeout=TIMEOUT_SECONDS,
+    )
     return destination
 
 

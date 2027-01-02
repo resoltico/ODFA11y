@@ -30,6 +30,10 @@ tools a specific profile requires.
 - Ordinary native Writer table tracing and real PAC use are unqualified.
   Review tables in the actual PDF and reader.
 
+On a fresh veraPDF installation, run `verapdf --version` once before invoking it in parallel.
+The [pinned installer](../tools/install_verapdf.py) initializes the defaults in one process.
+See the [upstream concurrency issue](https://github.com/veraPDF/veraPDF-library/issues/1663).
+
 Use the current application policy for profile and target eligibility. Run
 `odfa11y config show` with the intended profile and target to inspect
 applicability. See [PDF evidence](EVIDENCE.md) for what the retained reports prove.
